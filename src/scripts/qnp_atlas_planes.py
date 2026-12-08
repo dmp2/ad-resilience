@@ -756,6 +756,8 @@ def run_evaluate(args, config, job, scan, out_dir: Path, record_file: Path | Non
 def run_graph(config, job, scan, out_dir: Path) -> None:
     """Edges of the Allen <-> QNP transformation graph, with their uncertainty."""
 
+    from section_mapping.regional_records import alignment_edge_status
+
     within = json.loads((resolve_path(config, job["alignment"]["output_dir"]) / "transforms.json").read_text())
     summary = json.loads((out_dir / "summary.json").read_text()) if (out_dir / "summary.json").exists() else {}
     nodes = {"mni_icbm2009b_symmetric": "AHRAv2 / MNI ICBM 2009b symmetric, mm",
@@ -764,11 +766,9 @@ def run_graph(config, job, scan, out_dir: Path) -> None:
     for stain, edge in within["edges"].items():
         node = f"qnp_slide_mm:{edge['slide']}"
         nodes[node] = "slide mm of one QNP slide (x right, y down)"
-        reliable = edge["structural"] or "halo_ribbon_dice_vs_reference" in edge["independent_checks"]
         edges.append({"from": node, "to": "qnp_local_mm", "type": "2-D rigid (+ reflection), scale 1",
                       "matrix_3x3": edge["slide_mm_to_local_mm"], "score": edge["score_fine"],
-                      "checks": edge["independent_checks"],
-                      "status": "accepted" if reliable and edge["score_fine"] < 0.25 else "unreliable (not used)"})
+                      "checks": edge["independent_checks"], "status": alignment_edge_status(edge)})
     hypotheses = []
     for export_file in sorted(out_dir.glob("export_*.json")):
         export = json.loads(export_file.read_text())

@@ -55,3 +55,7 @@ Calibration produces fixed and narrow searches with the reviewed orientation. An
 | `qnp --stage qc` | Regenerate the established regional QC. MTG renders profile and candidate reports and native fit QC. Hippocampus renders coronal RGB/HALO overlays and, after a reference is composed, 3D reference and multistain views. |
 
 Read the MTG `reference_based/consolidation.json` or hippocampal `localization/<donor>_<hemisphere>/consolidation.json` for the outcome. The `reference_based/` archives hold source particle coordinates and masses plus mapped MNI RAS coordinates. MTG uses the recorded atlas plane origin and basis. Hippocampus uses MNI x,z at the selected coronal depth. Review mapped ribbons or HALO contours where available alongside the whole-section transport.
+
+## Record the transformation graph
+
+`qnp --stage graph` writes `transform_graph.json` in the run directory from its saved records, without recomputation. It holds the acquisition implied by the slides, each alignment edge, the competing candidates and the review decision, with explicit acceptance. Compose along a named path only, and treat a path that is not accepted as exploratory. The [transformation graph guide](transform_graph.md) covers the independent, anchor-first and joint-specimen topologies and the prospective donor-MRI extension.

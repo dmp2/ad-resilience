@@ -1,0 +1,556 @@
+{
+  "format": "ad-resilience.transform_graph/1",
+  "description": "Prospective: QNP section -> reconstructed specimen -> donor-native MRI -> reference, with the direct QNP -> atlas path kept.",
+  "acquisition": {
+    "donor": "H20.33.034",
+    "blocks": {
+      "A7": {
+        "region": "middle-temporal-gyrus",
+        "membership": {
+          "status": "inferred",
+          "value": "one block for all six slides",
+          "source": "shared slide identifier token (A07 on NeuN, A7 on the others) and inter-stain outline agreement; the token does not establish the physical cassette, side or slab"
+        }
+      }
+    },
+    "sections": {
+      "section:H20.33.034-A07-NEUN": {
+        "block": "A7",
+        "slide": "H20.33.034-A07-NEUN",
+        "space": "qnp_slide_mm:H20.33.034-A07-NEUN",
+        "nominal_thickness_um": {
+          "status": "unknown"
+        }
+      },
+      "section:H20.33.034-A7-LFB": {
+        "block": "A7",
+        "slide": "H20.33.034-A7-LFB",
+        "space": "qnp_slide_mm:H20.33.034-A7-LFB",
+        "nominal_thickness_um": {
+          "status": "unknown"
+        }
+      },
+      "section:H20.33.034-A7-AT": {
+        "block": "A7",
+        "slide": "H20.33.034-A7-AT",
+        "space": "qnp_slide_mm:H20.33.034-A7-AT",
+        "nominal_thickness_um": {
+          "status": "unknown"
+        }
+      },
+      "section:H20.33.034-A7-ASYN": {
+        "block": "A7",
+        "slide": "H20.33.034-A7-ASYN",
+        "space": "qnp_slide_mm:H20.33.034-A7-ASYN",
+        "nominal_thickness_um": {
+          "status": "unknown"
+        }
+      },
+      "section:H20.33.034-A7-GFAP": {
+        "block": "A7",
+        "slide": "H20.33.034-A7-GFAP",
+        "space": "qnp_slide_mm:H20.33.034-A7-GFAP",
+        "nominal_thickness_um": {
+          "status": "unknown"
+        }
+      },
+      "section:H20.33.034-A7-I6": {
+        "block": "A7",
+        "slide": "H20.33.034-A7-I6",
+        "space": "qnp_slide_mm:H20.33.034-A7-I6",
+        "nominal_thickness_um": {
+          "status": "unknown"
+        }
+      },
+      "section:merfish:H20.33.034:MTG": {
+        "block": null,
+        "slide": null,
+        "space": "merfish_um:H20.33.034:MTG",
+        "nominal_thickness_um": {
+          "status": "unknown"
+        },
+        "note": "hypothetical section; a shared donor or region does not place it in block A7"
+      }
+    },
+    "channels": {
+      "NEUN": {
+        "section": "section:H20.33.034-A07-NEUN",
+        "stain": "NEUN",
+        "measure": {
+          "features": [
+            "gray_matter_area",
+            "white_matter_area"
+          ],
+          "mass": "sampled_section_area_mm2",
+          "unavailable": "unobserved"
+        }
+      },
+      "LFB": {
+        "section": "section:H20.33.034-A7-LFB",
+        "stain": "LFB",
+        "measure": {
+          "features": [
+            "gray_matter_area",
+            "white_matter_area"
+          ],
+          "mass": "sampled_section_area_mm2",
+          "unavailable": "unobserved"
+        }
+      },
+      "AT": {
+        "section": "section:H20.33.034-A7-AT",
+        "stain": "AT",
+        "measure": {
+          "features": [
+            "gray_matter_area",
+            "white_matter_area"
+          ],
+          "mass": "sampled_section_area_mm2",
+          "unavailable": "unobserved"
+        }
+      },
+      "ASYN": {
+        "section": "section:H20.33.034-A7-ASYN",
+        "stain": "ASYN",
+        "measure": {
+          "features": [
+            "gray_matter_area",
+            "white_matter_area"
+          ],
+          "mass": "sampled_section_area_mm2",
+          "unavailable": "unobserved"
+        }
+      },
+      "GFAP": {
+        "section": "section:H20.33.034-A7-GFAP",
+        "stain": "GFAP",
+        "measure": {
+          "features": [
+            "gray_matter_area",
+            "white_matter_area"
+          ],
+          "mass": "sampled_section_area_mm2",
+          "unavailable": "unobserved"
+        }
+      },
+      "I6": {
+        "section": "section:H20.33.034-A7-I6",
+        "stain": "I6",
+        "measure": {
+          "features": [
+            "gray_matter_area",
+            "white_matter_area"
+          ],
+          "mass": "sampled_section_area_mm2",
+          "unavailable": "unobserved"
+        }
+      },
+      "MERFISH": {
+        "section": "section:merfish:H20.33.034:MTG",
+        "stain": "MERFISH",
+        "measure": {
+          "features": [
+            "cell_type_counts"
+          ],
+          "mass": "sampled_section_area_mm2",
+          "unavailable": "unobserved"
+        }
+      }
+    },
+    "relative_geometry": {
+      "spacing_um": {
+        "status": "unknown",
+        "note": "consecutive 5 um sections (25 um span) and 400 um spacing (2 mm span) are both unverified"
+      },
+      "order": {
+        "status": "unknown"
+      },
+      "order_hypotheses": [
+        {
+          "status": "hypothesis",
+          "order": null,
+          "source": "historical Allen stain ordering; not verified SEA-AD provenance"
+        }
+      ],
+      "depth_mm": {
+        "section:H20.33.034-A07-NEUN": {
+          "status": "unknown"
+        },
+        "section:H20.33.034-A7-LFB": {
+          "status": "unknown"
+        },
+        "section:H20.33.034-A7-AT": {
+          "status": "unknown"
+        },
+        "section:H20.33.034-A7-ASYN": {
+          "status": "unknown"
+        },
+        "section:H20.33.034-A7-GFAP": {
+          "status": "unknown"
+        },
+        "section:H20.33.034-A7-I6": {
+          "status": "unknown"
+        },
+        "section:merfish:H20.33.034:MTG": {
+          "status": "unknown"
+        }
+      },
+      "common_plane": {
+        "status": "assumed",
+        "value": true,
+        "source": "the workflow places every stain in the NeuN slide's 2-D frame"
+      }
+    }
+  },
+  "nodes": {
+    "qnp_slide_mm:H20.33.034-A07-NEUN": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A07-NEUN",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-LFB": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-LFB",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-AT": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-AT",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-ASYN": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-ASYN",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-GFAP": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-GFAP",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-I6": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-I6",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_local_mm:H20.33.034-A07-NEUN": {
+      "kind": "section_common_2d",
+      "dim": 2,
+      "units": "mm",
+      "description": "QNP local frame: NeuN slide mm; common 2-D frame of the approximately coplanar stains"
+    },
+    "mni_coronal_planes": {
+      "kind": "atlas_plane_2d",
+      "dim": 2,
+      "units": "mm",
+      "description": "coronal AHRAv2 planes; the depth y is a localization parameter"
+    },
+    "mni_icbm2009b_symmetric": {
+      "kind": "reference_3d",
+      "dim": 3,
+      "units": "mm",
+      "description": "AHRAv2 on MNI ICBM 2009b symmetric, RAS mm"
+    },
+    "specimen_mm:H20.33.034-A7": {
+      "kind": "specimen_3d",
+      "dim": 3,
+      "units": "mm",
+      "status": "prospective",
+      "description": "reconstructed A7 specimen: section planes at relative depths z_i"
+    },
+    "mri_exvivo_mm:H20.33.034": {
+      "kind": "donor_native_3d",
+      "dim": 3,
+      "units": "mm",
+      "status": "prospective",
+      "description": "donor-native ex vivo MRI (for example 200 um)"
+    },
+    "mri_antemortem_mm:H20.33.034": {
+      "kind": "donor_native_3d",
+      "dim": 3,
+      "units": "mm",
+      "status": "prospective",
+      "description": "antemortem MRI"
+    },
+    "slab_photo_mm:H20.33.034": {
+      "kind": "photo_2d",
+      "dim": 2,
+      "units": "mm",
+      "status": "prospective",
+      "description": "slab photograph before and after blocking"
+    },
+    "merfish_um:H20.33.034:MTG": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "um",
+      "status": "prospective",
+      "section": "section:merfish:H20.33.034:MTG",
+      "description": "hypothetical MERFISH section, um"
+    }
+  },
+  "edges": [],
+  "requested": {
+    "topology": "joint_specimen",
+    "workflow": {
+      "config": "configs/qnp_regions.yaml",
+      "job": "H20.33.034_MTG"
+    },
+    "parameters": {
+      "P_NEUN": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_LFB": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_AT": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_ASYN": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_GFAP": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_I6": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "Phi_mri": {
+        "kind": "specimen_to_donor_mri",
+        "from": "specimen_mm:H20.33.034-A7",
+        "to": "mri_exvivo_mm:H20.33.034"
+      }
+    },
+    "operations": {
+      "prepare": {
+        "op": "prepare",
+        "status": "implemented"
+      },
+      "particles": {
+        "op": "particles",
+        "status": "implemented",
+        "depends_on": [
+          "prepare"
+        ]
+      },
+      "align": {
+        "op": "align_sections_2d",
+        "status": "implemented",
+        "depends_on": [
+          "particles"
+        ],
+        "observations": [
+          "NEUN",
+          "LFB",
+          "AT",
+          "ASYN",
+          "GFAP",
+          "I6"
+        ],
+        "from": [
+          "qnp_slide_mm:H20.33.034-A07-NEUN",
+          "qnp_slide_mm:H20.33.034-A7-LFB",
+          "qnp_slide_mm:H20.33.034-A7-AT",
+          "qnp_slide_mm:H20.33.034-A7-ASYN",
+          "qnp_slide_mm:H20.33.034-A7-GFAP",
+          "qnp_slide_mm:H20.33.034-A7-I6"
+        ],
+        "to": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "reference": "NEUN",
+        "note": "g_i: rigid 2-D section alignment to the reference slide; its origin does not fix stain order"
+      },
+      "locate": {
+        "op": "localize_planes",
+        "status": "implemented",
+        "depends_on": [
+          "align"
+        ],
+        "observations": [
+          "NEUN",
+          "LFB",
+          "AT",
+          "ASYN",
+          "GFAP",
+          "I6"
+        ],
+        "estimates": {
+          "P_NEUN": [
+            "NEUN"
+          ],
+          "P_LFB": [
+            "LFB"
+          ],
+          "P_AT": [
+            "AT"
+          ],
+          "P_ASYN": [
+            "ASYN"
+          ],
+          "P_GFAP": [
+            "GFAP"
+          ],
+          "P_I6": [
+            "I6"
+          ]
+        },
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "optimization": {
+          "template": "mni_coronal_planes",
+          "target": "qnp_local_mm:H20.33.034-A07-NEUN",
+          "note": "the atlas plane is moved and censored (template); the section is fixed (target)"
+        },
+        "note": "independent candidates per stain; feature QC assigns anchors, passengers' own candidates are diagnostics"
+      },
+      "embed": {
+        "op": "embed_plane",
+        "status": "implemented",
+        "depends_on": [
+          "locate"
+        ],
+        "from": "mni_coronal_planes",
+        "to": "mni_icbm2009b_symmetric",
+        "note": "world = origin + a u + b v; not invertible (its inverse is reslicing)"
+      },
+      "stack": {
+        "op": "embed_stack",
+        "status": "prospective",
+        "depends_on": [
+          "align"
+        ],
+        "sections": [
+          "section:H20.33.034-A07-NEUN",
+          "section:H20.33.034-A7-LFB",
+          "section:H20.33.034-A7-AT",
+          "section:H20.33.034-A7-ASYN",
+          "section:H20.33.034-A7-GFAP",
+          "section:H20.33.034-A7-I6"
+        ],
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "specimen_mm:H20.33.034-A7",
+        "note": "E_zi; prescribed, bounded or unknown relative depths use the same topology"
+      },
+      "photo": {
+        "op": "register_photo",
+        "status": "prospective",
+        "from": "slab_photo_mm:H20.33.034",
+        "to": "mri_exvivo_mm:H20.33.034",
+        "note": "places the slab and block in the donor MRI; it constrains Phi, it does not replace it"
+      },
+      "specimen_to_mri": {
+        "op": "register_specimen",
+        "status": "prospective",
+        "depends_on": [
+          "stack",
+          "photo"
+        ],
+        "initialized_from": [
+          "locate"
+        ],
+        "observations": [
+          "NEUN",
+          "LFB",
+          "AT"
+        ],
+        "estimates": {
+          "Phi_mri": [
+            "NEUN",
+            "LFB",
+            "AT"
+          ]
+        },
+        "from": "specimen_mm:H20.33.034-A7",
+        "to": "mri_exvivo_mm:H20.33.034",
+        "optimization": {
+          "template": "mri_exvivo_mm:H20.33.034",
+          "target": "specimen_mm:H20.33.034-A7"
+        }
+      },
+      "mri_to_reference": {
+        "op": "register_volume",
+        "status": "prospective",
+        "from": "mri_exvivo_mm:H20.33.034",
+        "to": "mni_icbm2009b_symmetric",
+        "optimization": {
+          "template": "mni_icbm2009b_symmetric",
+          "target": "mri_exvivo_mm:H20.33.034"
+        }
+      },
+      "antemortem": {
+        "op": "register_volume",
+        "status": "prospective",
+        "from": "mri_antemortem_mm:H20.33.034",
+        "to": "mri_exvivo_mm:H20.33.034"
+      },
+      "merfish": {
+        "op": "register_section_to_volume",
+        "status": "prospective",
+        "observations": [
+          "MERFISH"
+        ],
+        "from": "merfish_um:H20.33.034:MTG",
+        "to": "mri_exvivo_mm:H20.33.034",
+        "note": "its own path: not through the QNP specimen unless block membership is established"
+      }
+    },
+    "mappings": [
+      {
+        "from": "qnp_slide_mm:H20.33.034-A07-NEUN",
+        "to": "mni_icbm2009b_symmetric",
+        "through": [
+          "align",
+          "stack",
+          "specimen_to_mri",
+          "mri_to_reference"
+        ]
+      },
+      {
+        "from": "qnp_slide_mm:H20.33.034-A07-NEUN",
+        "to": "mni_icbm2009b_symmetric",
+        "through": [
+          "align",
+          "locate",
+          "embed"
+        ],
+        "note": "direct QNP -> atlas when donor imaging is unavailable"
+      },
+      {
+        "from": "merfish_um:H20.33.034:MTG",
+        "to": "mni_icbm2009b_symmetric",
+        "through": [
+          "merfish",
+          "mri_to_reference"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,291 @@
+{
+  "format": "ad-resilience.transform_graph/1",
+  "description": "B. Anchor-first localization: the reviewed anchor's placement is carried to the other stains through their alignment.",
+  "acquisition": "acquisition_H20.33.034_MTG.json",
+  "nodes": {
+    "qnp_slide_mm:H20.33.034-A07-NEUN": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A07-NEUN",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-LFB": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-LFB",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-AT": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-AT",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-ASYN": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-ASYN",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-GFAP": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-GFAP",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-I6": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-I6",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_local_mm:H20.33.034-A07-NEUN": {
+      "kind": "section_common_2d",
+      "dim": 2,
+      "units": "mm",
+      "description": "QNP local frame: NeuN slide mm; common 2-D frame of the approximately coplanar stains"
+    },
+    "mni_coronal_planes": {
+      "kind": "atlas_plane_2d",
+      "dim": 2,
+      "units": "mm",
+      "description": "coronal AHRAv2 planes; the depth y is a localization parameter"
+    },
+    "mni_icbm2009b_symmetric": {
+      "kind": "reference_3d",
+      "dim": 3,
+      "units": "mm",
+      "description": "AHRAv2 on MNI ICBM 2009b symmetric, RAS mm"
+    }
+  },
+  "edges": [],
+  "requested": {
+    "topology": "anchor_first",
+    "workflow": {
+      "config": "configs/qnp_regions.yaml",
+      "job": "H20.33.034_MTG"
+    },
+    "parameters": {
+      "P_NEUN": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_LFB": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_AT": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_ASYN": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_GFAP": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_I6": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_ref": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "reviewed anchor placement shared by all stains"
+      }
+    },
+    "operations": {
+      "prepare": {
+        "op": "prepare",
+        "status": "implemented"
+      },
+      "particles": {
+        "op": "particles",
+        "status": "implemented",
+        "depends_on": [
+          "prepare"
+        ]
+      },
+      "align": {
+        "op": "align_sections_2d",
+        "status": "implemented",
+        "depends_on": [
+          "particles"
+        ],
+        "observations": [
+          "NEUN",
+          "LFB",
+          "AT",
+          "ASYN",
+          "GFAP",
+          "I6"
+        ],
+        "from": [
+          "qnp_slide_mm:H20.33.034-A07-NEUN",
+          "qnp_slide_mm:H20.33.034-A7-LFB",
+          "qnp_slide_mm:H20.33.034-A7-AT",
+          "qnp_slide_mm:H20.33.034-A7-ASYN",
+          "qnp_slide_mm:H20.33.034-A7-GFAP",
+          "qnp_slide_mm:H20.33.034-A7-I6"
+        ],
+        "to": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "reference": "NEUN",
+        "note": "g_i: rigid 2-D section alignment to the reference slide; its origin does not fix stain order"
+      },
+      "locate": {
+        "op": "localize_planes",
+        "status": "implemented",
+        "depends_on": [
+          "align"
+        ],
+        "observations": [
+          "NEUN",
+          "LFB",
+          "AT",
+          "ASYN",
+          "GFAP",
+          "I6"
+        ],
+        "estimates": {
+          "P_NEUN": [
+            "NEUN"
+          ],
+          "P_LFB": [
+            "LFB"
+          ],
+          "P_AT": [
+            "AT"
+          ],
+          "P_ASYN": [
+            "ASYN"
+          ],
+          "P_GFAP": [
+            "GFAP"
+          ],
+          "P_I6": [
+            "I6"
+          ]
+        },
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "optimization": {
+          "template": "mni_coronal_planes",
+          "target": "qnp_local_mm:H20.33.034-A07-NEUN",
+          "note": "the atlas plane is moved and censored (template); the section is fixed (target)"
+        },
+        "note": "independent candidates per stain; feature QC assigns anchors, passengers' own candidates are diagnostics"
+      },
+      "embed": {
+        "op": "embed_plane",
+        "status": "implemented",
+        "depends_on": [
+          "locate"
+        ],
+        "from": "mni_coronal_planes",
+        "to": "mni_icbm2009b_symmetric",
+        "note": "world = origin + a u + b v; not invertible (its inverse is reslicing)"
+      },
+      "common_plane": {
+        "op": "embed_common_plane",
+        "status": "implemented",
+        "depends_on": [
+          "align"
+        ],
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "note": "E_i = identity: approximate coplanarity in the local frame (no microscopic offsets)"
+      },
+      "reference": {
+        "op": "compose_reference",
+        "status": "implemented",
+        "depends_on": [
+          "locate",
+          "common_plane"
+        ],
+        "initialized_from": [
+          "locate"
+        ],
+        "observations": [
+          "NEUN"
+        ],
+        "estimates": {
+          "P_ref": [
+            "NEUN"
+          ]
+        },
+        "review": "reviews/H20.33.034_MTG_reference.json",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "the anchor is the reviewed most informative stain (NeuN here; any anchor is allowed)"
+      },
+      "transport": {
+        "op": "inherit_placement",
+        "status": "implemented",
+        "depends_on": [
+          "reference"
+        ],
+        "observations": [
+          "LFB",
+          "AT",
+          "ASYN",
+          "GFAP",
+          "I6"
+        ],
+        "uses": {
+          "P_ref": [
+            "LFB",
+            "AT",
+            "ASYN",
+            "GFAP",
+            "I6"
+          ]
+        },
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "review": "reviews/H20.33.034_MTG_reference.json",
+        "note": "F_i = embed o P_ref o E_i o g_i through each stain's own alignment edge"
+      },
+      "qc": {
+        "op": "qc",
+        "status": "implemented",
+        "depends_on": [
+          "transport"
+        ]
+      }
+    },
+    "mappings": [
+      {
+        "from": "qnp_slide_mm:H20.33.034-A7-GFAP",
+        "to": "mni_icbm2009b_symmetric",
+        "through": [
+          "align",
+          "common_plane",
+          "reference",
+          "transport",
+          "embed"
+        ]
+      }
+    ]
+  }
+}
