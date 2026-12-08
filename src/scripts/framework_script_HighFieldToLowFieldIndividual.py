@@ -56,6 +56,7 @@ import csv
 import json
 import random
 import shutil
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -66,8 +67,10 @@ import torch
 
 from preprocess.particle_utils import load_particle_archive
 from config_setup.project_config import load_config, resolve_path, write_resolved_config
+from scripts.view_xiv_trajectory import has_pyvista, load_trajectory, render_registration, write_trajectory
 from preprocess.xmodmap_compat import (
     load_xmodmap,
+    resume_model,
     save_target_outputs,
     write_particle_vtk_xyz,
     write_vtk_xyz,
@@ -442,6 +445,9 @@ def run_registration(
     effective_dimension = int(model.get("effective_dimension", 3))
     single_scale = bool(model.get("isotropic_scale", True))
     shooting_steps = int(model.get("shooting_time_steps", 10))
+    # Named Hamiltonian components (xmodmap.deformation.TRANSFORMS); "affine+diffeo"
+    # is the historical full model.
+    transform = str(model.get("transform", "affine+diffeo"))
 
     # Save all normalization and model constants needed to interpret or replay the run.
     torch.save(
@@ -460,6 +466,7 @@ def run_registration(
             "gamma": gamma,
             "steps": steps,
             "shooting_time_steps": shooting_steps,
+            "transform": transform,
         },
         output_dir / "model_settings.pt",
     )
@@ -492,8 +499,9 @@ def run_registration(
     data_loss.normalize_across_scale(S_tilde, w_S, zeta_S, identity_features)
     data_loss.weight = float(model.get("data_loss_weight", 1.0))
 
-    # Hamiltonian controls include a smooth kernel velocity field plus global rotation,
-    # translation, and (when single=True) one isotropic scale degree of freedom.
+    # With "affine+diffeo", Hamiltonian controls include a smooth kernel velocity field
+    # plus global rotation, translation, and (when single=True) one isotropic scale
+    # degree of freedom.
     hamiltonian = xmodmap.deformation.Hamiltonian(
         sigma_rkhs,
         S_tilde,
@@ -502,18 +510,10 @@ def run_registration(
         cT=c_translation,
         dimEff=effective_dimension,
         single=single_scale,
+        transform=transform,
     )
     hamiltonian.weight = gamma
-    shooting = xmodmap.deformation.Shooting(
-        sigma_rkhs,
-        S_tilde,
-        cA=c_rotation,
-        cS=c_nonrigid,
-        cT=c_translation,
-        dimEff=effective_dimension,
-        single=single_scale,
-        nt=shooting_steps,
-    )
+    shooting = xmodmap.deformation.Shooting(hamiltonian, nt=shooting_steps)
 
     # p_x and p_w are the only optimized variables.  q_x and q_w begin at the source
     # positions and masses and are evolved by shooting.  zeta_S is fixed because this
@@ -536,28 +536,18 @@ def run_registration(
     loss.init(variables, ["px", "pw"], precond=preconditioner, savedir=str(output_dir))
     checkpoint = output_dir / "checkpoint.pt"
     if resume and checkpoint.is_file():
-        loss.resume(variables, str(checkpoint))
+        resume_model(loss, variables, checkpoint)
     loss.optimize(steps)
 
     optimized = loss.get_variables_optimized()
     torch.save(optimized, output_dir / "optimized_variables.pt")
-    px1, pw1, qx1, qw1 = shooting(
-        optimized["px"], optimized["pw"], optimized["qx"], optimized["qw"]
-    )[-1]
+    flow = shooting(optimized["px"], optimized["pw"], optimized["qx"], optimized["qw"])
+    px1, pw1, qx1, qw1 = flow[-1]
 
     # Integrate the target through the reverse flow.  This gives a useful inverse-space
     # QC view, although exact numerical inverse consistency should be assessed rather
     # than assumed.
-    shooting_back = xmodmap.deformation.ShootingBackwards(
-        sigma_rkhs,
-        S_tilde,
-        cA=c_rotation,
-        cS=c_nonrigid,
-        cT=c_translation,
-        dimEff=effective_dimension,
-        single=single_scale,
-        nt=shooting_steps,
-    )
+    shooting_back = xmodmap.deformation.ShootingBackwards(hamiltonian, nt=shooting_steps)
     _, _, _, _, target_deformed, target_weight_deformed = shooting_back(
         px1, pw1, qx1, qw1, T_tilde, w_T
     )[-1]
@@ -610,13 +600,32 @@ def run_registration(
         suffix="_full",
     )
 
+    # Upstream's source | target | deformed view (pyvista when installed); the flow is
+    # kept in trajectory.pt for scripts/view_xiv_trajectory.py.
+    to_mm = lambda q: resizeData(q.detach(), scale, minimum)
+    write_trajectory(
+        output_dir / "trajectory.pt",
+        {"S": to_mm(S_tilde), "w_S": w_S, "zeta_S": zeta_S, "T": to_mm(T_tilde), "w_T": w_T, "zeta_T": zeta_T},
+        [(to_mm(state[2]), state[3]) for state in flow],
+        stages=[transform],
+        units="mm, centered source/target frame",
+    )
+    try:
+        import xmodmap.plot  # noqa: F401  (registers xmodmap.plot)
+
+        render_registration(xmodmap, load_trajectory(output_dir / "trajectory.pt"), output_dir,
+                            viewer="3d" if has_pyvista() else "2d")
+    except Exception as error:  # noqa: BLE001 - figure output must not discard a finished fit
+        warnings.warn(f"registration figure not written: {error!r}")
+
     figure = loss.print_log()
     figure.savefig(output_dir / "loss.png", dpi=300, bbox_inches="tight")
     figure = loss.print_log(logScale=True)
     figure.savefig(output_dir / "logloss.png", dpi=300, bbox_inches="tight")
 
     # The public unpack branch does not support print_log(return_HD=True).  Loss values
-    # are available directly from Model.log, which stores [Hamiltonian, data] per step.
+    # are available directly from Model.log, which stores [Hamiltonian, data] per
+    # closure evaluation.
     if not loss.log:
         raise RuntimeError("Optimization finished without a recorded loss.")
     final_hamiltonian = float(loss.log[-1][0].item())

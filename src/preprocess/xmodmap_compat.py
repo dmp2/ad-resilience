@@ -1,21 +1,29 @@
 """Thin compatibility layer around the project-pinned :mod:`xmodmap` repository.
 
 This module intentionally does *not* reimplement xIV-LDDMM algorithms.  It centralizes
-three practical adaptations required by this project:
+four practical adaptations required by this project:
 
 1. Load the repository selected in ``project_config.yaml`` instead of relying on a
-   machine-specific ``PYTHONPATH``.
+   machine-specific ``PYTHONPATH``.  The default is the ``vendor/xIV-LDDMM-Particle``
+   submodule (bcharlier/xIV-LDDMM-Particle, branch ``unpack``).
 2. Call repository-native preprocessing and output functions whenever they already
    implement the desired operation.
 3. Make the historical VTK coordinate convention explicit.  ``xmodmap.io.getOutput``
    names its input ``YXZ`` and swaps the first two columns while writing.  Our modern
    particle archives store ordinary world ``XYZ`` coordinates, so the adapter swaps
    before calling xmodmap; the two swaps cancel and the VTK file remains XYZ.
+4. Bridge known upstream defects at the pinned commit (see :func:`load_xmodmap` and
+   :func:`instantiate_model`).  Each bridge is a no-op once the fix lands upstream.
 
 The adapters are deliberately small.  Project-specific extensions such as complete
 NIfTI-affine handling, self-describing NPZ metadata, arbitrary 3-D block aggregation,
 and reference-grid NIfTI reconstruction remain outside xmodmap because the public
 ``unpack`` branch does not provide those facilities.
+
+Deformation models are chosen by name: ``xmodmap.deformation.TRANSFORMS`` maps
+``rigid``, ``affine`` (rotation + translation + scale; a similarity in 2-D),
+``diffeo``, ``rigid+diffeo`` and ``affine+diffeo`` to Hamiltonian components.
+``affine+diffeo`` reproduces the pre-2026-11 Hamiltonian exactly.
 """
 
 from __future__ import annotations
@@ -45,6 +53,26 @@ class XmodmapAPI:
     make_pq: Callable[..., Any]
     resize_data: Callable[..., Any]
 
+    @property
+    def transforms(self) -> tuple[str, ...]:
+        """Deformation model names accepted by ``Hamiltonian(transform=...)``."""
+
+        return tuple(self.xmodmap.deformation.TRANSFORMS)
+
+
+def _ensure_torch_to_scalar() -> None:
+    """Provide ``torch.optim.optimizer._to_scalar`` on torch < 2.8.
+
+    ``xmodmap.optimizer.sLBFGS`` imports this private helper, so ``import xmodmap``
+    fails on older torch.  Same definition as torch 2.8; skipped when torch has it.
+    """
+
+    import torch
+    import torch.optim.optimizer as optimizer
+
+    if not hasattr(optimizer, "_to_scalar"):
+        optimizer._to_scalar = lambda x: x.squeeze() if isinstance(x, torch.Tensor) and x.dim() != 0 else x
+
 
 def load_xmodmap(config: dict[str, Any]) -> XmodmapAPI:
     """Import the exact xmodmap tree selected by the project configuration."""
@@ -53,14 +81,15 @@ def load_xmodmap(config: dict[str, Any]) -> XmodmapAPI:
     if not repository.is_dir():
         raise FileNotFoundError(
             "Configured xIV-LDDMM repository is missing: "
-            f"{repository}. Clone the public 'unpack' branch or, preferably for "
-            "reproduction, point the YAML to the colleague's exact copy."
+            f"{repository}. Run 'git submodule update --init vendor/xIV-LDDMM-Particle', "
+            "or point software.xiv_lddmm_repository to another checkout."
         )
     repository_text = str(repository)
     if repository_text not in sys.path:
         sys.path.insert(0, repository_text)
 
     try:
+        _ensure_torch_to_scalar()
         import xmodmap  # type: ignore
         from xmodmap.io.getInput import (  # type: ignore
             getFromFile,
@@ -93,6 +122,35 @@ def load_xmodmap(config: dict[str, Any]) -> XmodmapAPI:
         make_pq=makePQ,
         resize_data=resizeData,
     )
+
+
+def instantiate_model(model_class: Any, *components: Any) -> Any:
+    """Instantiate an ``xmodmap.model`` class with its per-instance loss logs.
+
+    At bcharlier/unpack 67a7538, ``CrossModalityBoundary.__init__`` does not call
+    ``Model.__init__``, so its first closure fails on the missing ``logs``.
+    """
+
+    from xmodmap.model.Model import Model  # type: ignore
+
+    model = model_class(*components)
+    if "logs" not in vars(model):
+        Model.__init__(model)
+    return model
+
+
+def resume_model(model: Any, variables: dict, checkpoint: str | Path) -> None:
+    """``Model.resume`` that also restores the loss logs used by ``stoppingCondition``.
+
+    At bcharlier/unpack 67a7538, ``resume`` restores ``log`` but not ``logs``, so the
+    first convergence check after resuming indexes an empty ``logs["steps"]``.  The
+    step history is seeded with the last closure total, which is only compared against
+    the next step's loss.
+    """
+
+    model.resume(variables, str(checkpoint))
+    if "logs" in vars(model) and model.logs["full"] is not model.log:
+        model.logs = {"full": model.log, "steps": [sum(model.log[-1])] if model.log else []}
 
 
 def _points_for_xmodmap_vtk(points: Any, coordinate_convention: str) -> Any:
