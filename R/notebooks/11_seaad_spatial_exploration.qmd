@@ -1,0 +1,1220 @@
+---
+title: "SEA-AD spatial tissue organization — first look at the MERFISH observations"
+subtitle: "Notebook 11 (exploratory, not frozen) — what the local MTG MERFISH sections contain, how the cortex is organized in them, and how donors with different cognitive and anatomical phenotypes look in tissue"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+jupyter: seaad-spatial
+execute:
+  echo: false
+  warning: false
+  cache: false
+---
+
+::: {.callout-note}
+**Status.** First exploratory pass, for scientific review. Not frozen, not committed. Full-resolution
+figures: `results/analysis/figures/11_spatial/`; a one-page atlas of every section (subclass map,
+local density, column, 1 mm window): `results/analysis/figures/11_spatial/section_atlas/`. Python engine
+(`seaad-spatial` env), because R here has no HDF5 reader. Heavy lifting is in
+`src/seaad/spatial/` and `python -m cli.spatial_mtg_build`; this document reads its products in
+`data/derivatives/sea-ad/spatial_exploration/` and draws every figure from them.
+:::
+
+```{python}
+#| label: setup
+import json, sys, warnings
+from pathlib import Path
+import numpy as np, pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.colors import LogNorm, TwoSlopeNorm
+from scipy.stats import spearmanr
+from IPython.display import Markdown, display
+
+warnings.filterwarnings("ignore")
+ROOT = Path.cwd()
+while not (ROOT / ".git").exists():
+    if ROOT.parent == ROOT:
+        raise SystemExit("project root (.git) not found above the working directory")
+    ROOT = ROOT.parent
+sys.path.insert(0, str(ROOT / "src/seaad"))
+from spatial import analysis as an, figures as fg, linkage as lk, manifest, mtg_merfish as mm, measures as ms
+
+D = ROOT / "data/derivatives/sea-ad/spatial_exploration"
+FIG = ROOT / "results/analysis/figures/11_spatial"
+FIG.mkdir(parents=True, exist_ok=True)
+plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 200, "font.size": 8, "axes.titlesize": 9,
+                     "axes.spines.top": False, "axes.spines.right": False})
+
+def save(fig, name, dpi=150):
+    """Write the full-resolution PNG (200 dpi) and embed a lighter copy in the report.
+
+    The Agg backend is forced so that the extracted script runs headless; it also disables
+    Jupyter's inline display, so the figure is embedded explicitly here.
+    """
+    import io
+    from IPython.display import Image
+    fig.savefig(FIG / f"{name}.png", bbox_inches="tight")
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    display(Image(data=buf.getvalue()))
+
+def md(text):
+    display(Markdown(text))
+
+def rho(x, y):
+    m = np.isfinite(x) & np.isfinite(y)
+    r, p = spearmanr(x[m], y[m])
+    return r, p, int(m.sum())
+
+def fmt_rho(x, y):
+    r, p, n = rho(np.asarray(x, float), np.asarray(y, float))
+    return f"ρ = {r:+.2f} (p = {p:.2g}, n = {n})"
+
+qc = pd.read_csv(D / "section_qc.csv")
+lc = pd.read_csv(D / "layer_counts.csv.gz")
+dc = pd.read_csv(D / "depth_counts.csv.gz")
+geo = {g["section"]: g for g in json.loads((D / "section_geometry.json").read_text())}
+canon = json.loads((D / "canonical_depth.json").read_text())
+targets = np.array(canon["targets"])
+flags = an.section_flags(qc, lc)
+usable = set(flags.loc[flags["usable_tissue"], "section"])
+provider = pd.read_csv(D / "donor_provider_metadata.csv")
+L = lk.donor_linkage(provider, qc)
+cells = pd.read_parquet(D / "cells_annotated.parquet")
+points = pd.read_parquet(D / "tissue_points.parquet")
+pal = fg.provider_palettes()
+SUB = pal["subclass"]
+build = json.loads((D / "nb11_build_provenance.json").read_text())
+```
+
+# Reading guide
+
+This notebook is the first contact with the actual tissue. It establishes what the local spatial
+files contain (§1), shows the tissue at several magnifications (§2), describes the cell taxonomy
+and laminar organization (§3), checks the geometry and detection quality against independent
+histology (§4), links donors to the frozen phenotypes (§5), builds donor galleries for the
+cognitive contrasts (§6), computes a small set of density, depth and neighbourhood measurements
+(§7), compares repeated sections (§8), and ends with the observations, competing explanations and
+next experiments (§9). Section §10 re-verifies the upstream frozen products.
+
+All densities are **cells per mm² of observed section area** (areal, 2-D). They describe what the
+sections contain, not neuronal loss: no measurement here is longitudinal.
+
+::: {.callout-warning}
+**Amended 2026-12-08** (the first look as reviewed is preserved, byte for byte, in
+`results/frozen/nb11_first_look_20261207/`; the extension is `11b_seaad_spatial_molecular.qmd`).
+
+1. **Transformed duplicate cells.** In seven sections (H20.33.015 ×3, H21.33.031 ×2, H21.33.040 3.03.01 and
+   3.03.03) the release lists every cell twice at identical coordinates: an integer-count copy (which
+   carries the provider column annotation) and a rescaled, independently re-labelled copy. Column
+   measures were never affected (the copies are never in the column), but whole-section cell totals,
+   section median spots and every neighbour count were. The build now keeps the integer copy only;
+   numbers that changed are listed in 11b §0.
+2. **The panel is 140 biological genes and 40 blank barcodes**, not 180 genes.
+3. Several interpretations were tightened (observed density vs population size, specimen-associated
+   vs technical variation, observed sparsity vs loss, depth-conditioned enrichment, two-donor block
+   contrasts). The endothelial–VLMC pair, which stays enriched under the depth-conditioned null, was
+   reported as "no cross-type enrichment" by a rounding of 2/420 ordered pairs to 0 %; corrected in §7.3.
+:::
+
+# 1. Local data inventory
+
+```{python}
+#| label: inventory
+import h5py
+rows = []
+def h5info(rel, donors_col=None, section_col=None):
+    with h5py.File(ROOT / rel, "r") as f:
+        X = f["X"]
+        shape = tuple(X.attrs["shape"]) if isinstance(X, h5py.Group) else X.shape
+        obs = list(f["obs"].keys())
+        def n_unique(col):
+            if col is None or col not in f["obs"]:
+                return None
+            g = f["obs"][col]
+            return len(g["categories"]) if isinstance(g, h5py.Group) else None
+        return {"file": rel.split("/")[-1], "bytes": (ROOT / rel).stat().st_size, "cells": shape[0], "genes": shape[1],
+                "donors": n_unique(donors_col), "sections": n_unique(section_col), "obsm": ", ".join(f["obsm"].keys()),
+                "morphology in obs": ", ".join(c for c in obs if any(k in c.lower() for k in ("volume", "area")))}
+rows.append({"assay / region": "MERFISH MTG (27 donors)"} | h5info("data/raw/sea-ad/merfish/SEAAD_MTG_MERFISH.2024-12-11.h5ad", "Donor ID", "Section"))
+rows.append({"assay / region": "MERFISH MEC (H24.30.005)"} | h5info("data/raw/sea-ad/merfish/MEC/1444201261_MEC_mapped.h5ad"))
+rows.append({"assay / region": "MERFISH HPF (H24.30.005)"} | h5info("data/raw/sea-ad/merfish/HPF/1444211893_HPF_mapped.h5ad"))
+rows.append({"assay / region": "Xenium caudate (CaH)"} | h5info("data/raw/sea-ad/xenium/CaH/CaH_Xenium.2026-01-07.h5ad", "Donor ID", "Section" ))
+inv = pd.DataFrame(rows)
+inv["MB"] = (inv.pop("bytes") / 1e6).round(0)
+display(inv)
+```
+
+Only the **MTG release links to the phenotyped cohort**: its 27 donors are SEA-AD donors with
+NB06–NB10 phenotypes, and none of them is a "severely affected" donor. The MEC and HPF files are
+one specimen each from H24.30.005, a donor outside the NB06 cognitive cohort, without layer
+annotation; the caudate Xenium release is outside the cortical question. They are inventoried here
+and not analysed further.
+
+**What is not local.** No images (DAPI/PolyT mosaics), no per-transcript coordinates and no
+segmentation boundaries exist locally for any MERFISH section: each cell is a centroid, a segmented
+**volume**, spot and gene counts and a 180-feature count vector (140 biological genes and 40 blank barcodes).
+Spots in Space and SCALPEL both need transcript coordinates (and SCALPEL images), so they are not
+applicable to the processed object. The native per-section assets (transcript tables, DAPI/PolyT
+mosaics) are public; a two-section pilot is in 11b §8.
+
+**Provider conventions, verified against the file** (not assumed; see `src/seaad/spatial/mtg_merfish.py`):
+
+| Item | What the file actually holds |
+|---|---|
+| `obsm['X_spatial_raw']` | per-section µm; identical to `obsm['spatial']`; `X_spatial_tiled` is a display layout |
+| `X` | per-cell spot counts (rows sum to `Number of spots`), although `uns['X_normalization']` says ln(spots/10k + 1) |
+| `Layer annotation` | non-missing exactly for cells inside the provider's **selection polygon** — Allen's `selected_cells` column used for every proportion analysis; the empty label inside it = below L6 (renamed WM here) |
+| `uns['layer_polygons' / 'selection_polygons']` | 74 keys that do not match the 69 `Section` names; matched here by containment of the selected cells (67/69 sections match with 100 % containment; two H20.33.001 sections have labelled cells but no polygons) |
+| polygon frame | `(-y, x)` of `X_spatial_raw`, identified by testing all 8 axis permutations / flips |
+| `Depth from pia` | projection on the selection geometry's `LineString` (reproduced to 1e-12 µm); its zero is the line's start, not the pial surface |
+| `Normalized depth from pia` | depth / strip length including white matter — **not** a cortical-thickness normalization |
+| layer polygons | usable (5 cortical rings whose majority labels agree with the cells' labels) in 58 sections; the rest carry fewer rings or disagree |
+
+```{python}
+#| label: hierarchy
+q = qc.copy()
+hier = pd.DataFrame({
+    "level": ["donors", "tissue blocks", "sections", "sections with provider column", "sections with usable layer polygons",
+              "sections usable for tissue-centred measures", "rows listed in the release",
+              "transformed duplicate copies (dropped)", "cells (unique)", "cells inside the provider column"],
+    "n": [q["donor"].nunique(), q.groupby("donor")["block"].nunique().sum(), len(q), int(q["has_strip"].sum()),
+          int(q["layer_polygons_usable"].sum()), len(usable), build["n_rows_listed"], build["n_transformed_copies_dropped"],
+          int(q["n_cells"].sum()), int(q["n_selected"].sum())]})
+display(hier)
+per = q.groupby("donor").agg(sections=("section", "size"), blocks=("block", "nunique")).value_counts().rename("donors").reset_index()
+display(per.sort_values(["sections", "blocks"]))
+```
+
+The sampling hierarchy is **donor → tissue block → serial section → provider column → cell**. Most
+donors contributed 2–3 sections, mostly serial neighbours from one block; four donors have sections
+from two blocks (H20.33.001, H20.33.004, H20.33.012, H21.33.028). The provider column (a strip
+≈ 2 mm wide running from pia into white matter) holds 20 % of the cells; the other 80 % of each
+section is unannotated cortex and white matter.
+
+# 2. The tissue
+
+```{python}
+#| label: fig-montage
+#| fig-cap: "All 69 MTG sections (raw frame, y down), excitatory (blue), inhibitory (red), non-neuronal (grey). Black: provider column; triangle: start of the depth axis. Scale bar 1 mm."
+secs = sorted(cells["section"].unique())
+fig, axs = plt.subplots(7, 10, figsize=(20, 15))
+for ax, s in zip(axs.ravel(), secs):
+    d = cells[cells["section"] == s]
+    order = d["cls"].map({"NonN": 0, "Exc": 1, "Inh": 2}).argsort()
+    d = d.iloc[order]
+    fg.section_map(ax, d, geo[s], d["cls"].astype(str).map(fg.CLASS_COLORS), size=0.08, show_layers=False,
+                   title=f"{s[:10]} {s.split('.007.')[-1]}  ({len(d)/1e3:.0f}k)" + ("" if s in usable else " *"))
+for ax in axs.ravel()[len(secs):]:
+    ax.axis("off")
+fig.tight_layout()
+save(fig, "fig01_all_sections")
+```
+
+\* = excluded from tissue-centred measurements (no column geometry, a fragment, or cortical
+detection < 0.6 × median; see §4).
+
+The sections cover 11–72 mm² of tissue (support mask, §4), often more white matter than cortex, and
+are cut at varying angles to the cortical surface. Cell yield per section ranges 11-fold (5.7k–64k
+unique cells); §4 shows that most of this is tissue size and white-matter content, not cortical cell
+density, which varies about 2.5-fold.
+
+```{python}
+#| label: fig-magnification
+#| fig-cap: "One section at four magnifications (H21.33.031, Global pTau PS 0.82). (a) whole section, coloured by provider layer inside the column and by class outside it; (b) the column in its own frame (pia up), cells by subclass, fitted layer boundaries (lines) and pia (dashed); (c) 1 mm window across L2/3–L4; (d) 250 µm window: each disc has the equivalent-sphere diameter of the cell's segmented volume."
+def magnification(s, win_c, win_d, fname):
+    d = cells[cells["section"] == s]
+    g = geo[s]
+    sel = d[d["selected"]]
+    fig = plt.figure(figsize=(16, 8.5))
+    gs = fig.add_gridspec(1, 4, width_ratios=[1.35, 0.75, 1, 1])
+    a = fig.add_subplot(gs[0])
+    col = d["layer"].astype(str).map(fg.LAYER_COLORS).where(d["selected"], d["cls"].astype(str).map(fg.CLASS_COLORS))
+    fg.section_map(a, d, g, col, size=0.15, title=f"(a) {s}")
+    b = fig.add_subplot(gs[1])
+    fg.column_map(b, sel, g, sel["subclass"].astype(str).map(SUB), size=0.35, title="(b) column (subclass)", scalebar_um=500)
+    b.add_patch(plt.Rectangle((win_c[0], win_c[2]), win_c[1] - win_c[0], win_c[3] - win_c[2], fill=False, ec="k", lw=1))
+    c = fig.add_subplot(gs[2])
+    fg.column_map(c, sel, g, sel["subclass"].astype(str).map(SUB), window=win_c, size=4, title="(c) 1 mm window", scalebar_um=200)
+    c.add_patch(plt.Rectangle((win_d[0], win_d[2]), win_d[1] - win_d[0], win_d[3] - win_d[2], fill=False, ec="k", lw=1))
+    e = fig.add_subplot(gs[3])
+    fg.column_map(e, sel, g, sel["subclass"].astype(str).map(SUB), window=win_d,
+                  diam=fg.equivalent_diameter(sel["volume"].to_numpy()), title="(d) 250 µm window, discs = segmented size",
+                  scalebar_um=50, alpha=0.85)
+    for _, r in sel[(sel["v"].between(win_d[0], win_d[1])) & (sel["u"].between(win_d[2], win_d[3]))].iterrows():
+        if r["cls"] != "NonN":
+            e.text(r["v"], r["u"], str(r["subclass"]).replace(" IT", "").replace("Microglia-PVM", "Mg"), fontsize=4.5,
+                   ha="center", va="center", zorder=6)
+    present = sel[(sel["v"].between(win_c[0], win_c[1])) & (sel["u"].between(win_c[2], win_c[3]))]["subclass"].astype(str).value_counts()
+    e.legend(handles=fg.legend_handles({k: SUB[k] for k in present.index[:16]}), fontsize=6, loc="upper left",
+             bbox_to_anchor=(1.0, 1.0), frameon=False)
+    fig.tight_layout()
+    save(fig, fname)
+
+g0 = geo["H21.33.031.CX24.MTG.02.007.1.01.01"]
+magnification("H21.33.031.CX24.MTG.02.007.1.01.01", (-600, 400, 1500, 2500), (-250, 0, 1900, 2150), "fig02_magnification_H21.33.031")
+```
+
+```{python}
+#| label: fig-magnification2
+#| fig-cap: "The same four views for a low-pathology, cognitively resilient donor (H20.33.012, Global pTau PS 0.15, CASI z +0.81)."
+magnification("H20.33.012.Cx24.MTG.02.007.1.03.03", (-500, 500, 1200, 2200), (-150, 100, 1600, 1850), "fig03_magnification_H20.33.012")
+```
+
+What the magnified views show directly: the layer boundaries are **visible in the cell types
+themselves** (the dense L4 IT band, the sparse L5 ET cells in deep L5, the L6/WM transition where
+oligodendrocytes take over); inhibitory cells are scattered singly, not clustered; and
+oligodendrocytes form short radial rows in deep layers. At 250 µm the cells are separated by
+cell-free space, not packed: each section samples a thin slab, so most neighbouring somata lie
+outside it.
+
+**Segmented size is not a soma-size readout.** The discs in (d) are drawn at the equivalent-sphere
+diameter of each cell's segmented volume, and they hardly differ by class: subclass median volumes
+span only 1,014–1,480 µm³ (table in §3), and L5 ET, the largest neurons in cortex, has the *smallest*
+median. The segmentation volume tracks the transcript cloud captured in the section, not the cell
+body; it is used below only as a detection/segmentation covariate.
+
+# 3. Cell taxonomy and laminar organization
+
+```{python}
+#| label: taxonomy
+sel_all = cells[cells["selected"]]
+tab = cells.groupby(["cls", "subclass"], observed=True).size().rename("cells").reset_index()
+tab["share of all cells"] = (tab["cells"] / len(cells)).round(4)
+tab["share inside column"] = tab["subclass"].map(sel_all["subclass"].value_counts() / len(sel_all)).round(4)
+tab["median supertype confidence"] = tab["subclass"].map(cells.groupby("subclass", observed=True)["supertype_conf"].median()).round(2)
+tab["median volume µm³"] = tab["subclass"].map(cells.groupby("subclass", observed=True)["volume"].median()).round(0)
+tab["median spots"] = tab["subclass"].map(cells.groupby("subclass", observed=True)["n_spots"].median()).round(0)
+display(tab.sort_values(["cls", "cells"], ascending=[True, False]))
+```
+
+```{python}
+#| label: fig-laminar
+#| fig-cap: "Laminar organization pooled over all sections with column geometry. Left: where each subclass sits along the layer-anchored cortical depth (0 = pia, 1 = L6|WM; columns sum to 1 per subclass). Dashed lines: canonical layer boundaries. Right: cell density by class along depth (median and IQR across sections; per mm² of strip support)."
+d = cells[cells["selected"] & cells["depth_anchored"].between(-0.05, 1.5)]
+bins = np.arange(-0.05, 1.5001, 0.025)
+order = ["L2/3 IT", "L4 IT", "L5 IT", "L5 ET", "L5/6 NP", "L6 IT", "L6 IT Car3", "L6 CT", "L6b",
+         "Lamp5", "Lamp5 Lhx6", "Pax6", "Sncg", "Vip", "Sst", "Sst Chodl", "Pvalb", "Chandelier",
+         "Astrocyte", "Microglia-PVM", "OPC", "Oligodendrocyte", "Endothelial", "VLMC"]
+H = np.stack([np.histogram(d.loc[d["subclass"] == s, "depth_anchored"], bins)[0] for s in order], 1).astype(float)
+H /= H.sum(0, keepdims=True)
+fig, (a, b) = plt.subplots(1, 2, figsize=(14, 6), gridspec_kw={"width_ratios": [1.6, 1]})
+a.imshow(H, aspect="auto", cmap="magma_r", extent=[-0.5, len(order) - 0.5, bins[-1], bins[0]], interpolation="nearest")
+a.set_xticks(range(len(order)), order, rotation=70, ha="right")
+for t, n in zip(targets, canon["knots"]):
+    a.axhline(t, color="tab:cyan", ls="--", lw=0.8)
+a.set_ylabel("layer-anchored depth (0 = pia, 1 = L6|WM)")
+for i, l in enumerate(mm.CORTICAL_LAYERS):
+    a.text(len(order) - 0.4, (targets[i] + targets[i + 1]) / 2, l, va="center", fontsize=8, color="tab:cyan")
+dcl = dc[(dc["level"] == "cls")].copy()
+dcl["density"] = dcl["n"] / dcl["area_mm2"]
+dcl = dcl[dcl["section"].isin(usable)]
+dcl["mid"] = dcl["depth_bin"].astype(float) + 0.025
+for k, c in fg.CLASS_COLORS.items():
+    s = dcl[dcl["population"] == k].groupby("mid")["density"].quantile([0.25, 0.5, 0.75]).unstack()
+    b.plot(s[0.5], s.index, color=c if k != "NonN" else "0.4", label=k)
+    b.fill_betweenx(s.index, s[0.25], s[0.75], color=c, alpha=0.2)
+for t in targets:
+    b.axhline(t, color="tab:cyan", ls="--", lw=0.8)
+b.invert_yaxis(); b.set_xlabel("cells per mm² (section support)"); b.legend(frameon=False)
+fig.tight_layout()
+save(fig, "fig04_laminar_organization")
+canon_txt = ", ".join(f"{n} {t:.2f}" for n, t in zip(canon["knots"], targets))
+md(f"Canonical relative boundary positions (median over sections with usable polygons): {canon_txt}.")
+```
+
+The Allen taxonomy reproduces textbook MTG lamination in situ: IT subclasses stack L2/3 → L4 →
+L5 → L6, L5 ET and L5/6 NP are confined to deep L5, L6b hugs the white-matter boundary, Lamp5 and
+the Vip/Sncg/Pax6 CGE-derived interneurons are superficial, Sst and Pvalb peak in L4–L5, and
+oligodendrocytes rise steadily with depth (median 60 → 128 → 142 → 210 → 364 cells/mm² from L2/3
+to WM). Two less expected features: **astrocytes and microglia are nearly uniform from L2/3 into
+white matter** (astrocytes 85–105, microglia 60–74 cells/mm²; both about half that in L1), and the
+**L4 excitatory density** (median 540 cells/mm²) is twice that of L2/3 (270), so any whole-column
+"excitatory density" depends on how much L4 a column contains. Supertype labels are uncertain: the
+median supertype confidence is only about 0.2–0.56 by subclass, so supertype-level statements below
+are provisional.
+
+```{python}
+#| label: fig-l23-supertypes
+#| fig-cap: "L2/3 IT supertypes (the populations of NB10 handoff C10-1) inside the column: depth distribution (left) and segmented volume (right). Supertypes ordered by median depth; n cells in labels."
+l23 = cells[cells["selected"] & (cells["subclass"] == "L2/3 IT") & cells["depth_anchored"].between(0, 1)]
+st = l23.groupby("supertype", observed=True).agg(n=("row", "size"), depth=("depth_anchored", "median"),
+                                                  vol=("volume", "median"), conf=("supertype_conf", "median"))
+st = st[st["n"] >= 300].sort_values("depth")
+fig, (a, b) = plt.subplots(1, 2, figsize=(13, 4.5))
+data = [l23.loc[l23["supertype"] == s, "depth_anchored"] for s in st.index]
+a.violinplot(data, showmedians=True, widths=0.8)
+a.set_xticks(range(1, len(st) + 1), [f"{s.replace('L2/3 IT_', '')}\n{n}" for s, n in zip(st.index, st["n"])], fontsize=7)
+for t in targets[1:4]:
+    a.axhline(t, color="tab:cyan", ls="--", lw=0.8)
+a.invert_yaxis(); a.set_ylabel("layer-anchored depth"); a.set_title("L2/3 IT supertype: depth")
+b.violinplot([np.log10(l23.loc[l23["supertype"] == s, "volume"]) for s in st.index], showmedians=True, widths=0.8)
+b.set_xticks(range(1, len(st) + 1), [s.replace("L2/3 IT_", "") for s in st.index], fontsize=7)
+b.set_ylabel("log10 segmented volume (µm³)"); b.set_title("L2/3 IT supertype: segmented volume")
+fig.tight_layout()
+save(fig, "fig05_l23it_supertypes")
+display(st.round(3))
+```
+
+L2/3 IT supertypes are **ordered in depth** — median layer-anchored depth IT_1 0.19, IT_6 0.21,
+IT_2 0.32, IT_10 and IT_12 0.34, IT_13 and IT_5 0.44–0.45, IT_3 0.47 (the L2/3|L4 boundary is at
+0.49). This is a gradient the snRNA pseudobulk of NB10 cannot see. It lines up with NB10's
+supertype yield pattern (C10-1, registered snapshot): the supertypes whose relative yield falls
+(IT_10, IT_12, IT_13, IT_5) sit in the middle and deep part of L2/3, and the IT_1 reference
+supertype is the most superficial. So "selective L2/3 IT decline" in NB10 may partly be a
+*laminar* statement — deep L2/3 versus superficial L2 — which the tissue can test directly (§9).
+Segmented volumes differ only modestly between supertypes.
+
+# 4. Geometry, detection and agreement with histology
+
+```{python}
+#| label: qc-table
+f = flags.copy()
+f["agree"] = f["section"].map(
+    (cells[cells["selected"] & cells["layer_fit"].notna()].assign(ok=lambda x: x["layer"].astype(str) == x["layer_fit"].astype(str))
+     .groupby("section")["ok"].mean()))
+show = f[["section", "n_cells", "tissue_mm2", "hull_mm2", "cortex_cells_per_mm2", "median_spots", "median_volume_um3",
+          "cortical_thickness_um", "boundary_tilt_deg", "pia_method", "agree", "exclusion"]].copy()
+show.columns = ["section", "cells", "tissue mm²", "convex hull mm²", "cortex cells/mm²", "median spots", "median volume µm³",
+                "column thickness µm", "boundary tilt °", "pia from", "layer agreement", "exclusion"]
+display(show.round(2))
+md(f"Tissue-mask area is {np.median(f['tissue_mm2'] / f['hull_mm2']):.0%} (median) of the convex hull of the cells "
+   f"(range {np.min(f['tissue_mm2'] / f['hull_mm2']):.0%}–{np.max(f['tissue_mm2'] / f['hull_mm2']):.0%}): a hull "
+   "would overstate the observed tissue by about a third and by up to a factor of two. Layer assignment from the "
+   f"fitted, tilt-aware boundaries agrees with the provider's labels for a median {f['agree'].median():.1%} of column cells "
+   f"(min {f['agree'].min():.1%}).")
+```
+
+**Tissue support.** The denominator of every density is a mask derived from the detected cells
+(occupied 20-µm pixels closed with a 75-µm disk; holes < 0.005 mm² filled), plus the band between
+the pia and the L1|L2/3 boundary inside the column, which is counted as tissue because L1 in a
+low-yield section can have cells 100–200 µm apart. Larger cell-free regions (tears, folds,
+detection voids) stay out. This is a *support* estimate: where tissue exists but no cell was
+detected over > 150 µm, it is excluded by construction, which is why sections whose column is
+mostly sparse are flagged rather than trusted.
+
+**Depth.** Depth along the provider axis blurs layers when the column is not perpendicular to them
+(boundary tilts of up to 11° here, and cuts oblique to the cortical surface that stretch the
+"column thickness" to 5.6 mm). The layer-anchored coordinate evaluates each boundary at the cell's
+own lateral position (constant, tilted or gently curved, chosen by misassignment) and maps
+pia → 0, L6|WM → 1 with canonical interior boundaries. Areal densities are unaffected by cut angle;
+physical thickness is not, so it is reported but not interpreted.
+
+```{python}
+#| label: fig-qc
+#| fig-cap: "Detection against independent histology. (a) MERFISH cortical cell density (column cortex, usable sections pooled per donor) vs QNP nuclei density (MTG grey matter, 5-µm sections, different tissue); (b) MERFISH excitatory density vs QNP NeuN-positive profile density, per layer; (c) median spots per cell vs QNP NeuN density; (d) section cortical density vs median segmented cell volume."
+lcu = lc[lc["section"].isin(usable)].copy()
+lcu["donor_id"] = lcu["section"].str[:10]
+ccls = an.complete_counts(lcu, "cls", ["section", "layer"])
+ccls["donor_id"] = ccls["section"].str[:10]
+dl = an.pooled_density(ccls, ["donor_id", "layer"])
+W = dl.pivot_table(index=["donor_id", "layer"], columns="population", values="density").reset_index()
+ctx_all = ccls[ccls["layer"].isin(an.CORTEX)].groupby("donor_id").apply(
+    lambda g: g["n"].sum() / g.drop_duplicates(["section", "layer"])["area_mm2"].sum()).rename("merfish_cortex_density")
+Ld = L.set_index("donor_id").join(ctx_all)
+Ld["median_spots"] = qc.groupby("donor")["median_spots"].mean()
+fig, ax = plt.subplots(1, 4, figsize=(17, 4))
+ax[0].scatter(Ld["qnp_nuclei_density"], Ld["merfish_cortex_density"], c="k", s=14)
+ax[0].set_xlabel("QNP nuclei / mm² (MTG GM)"); ax[0].set_ylabel("MERFISH cells / mm² (column cortex)")
+ax[0].set_title(fmt_rho(Ld["qnp_nuclei_density"], Ld["merfish_cortex_density"]), fontsize=8)
+qmap = {"L2/3": ["qnp_neun_density_L2", "qnp_neun_density_L3"], "L4": ["qnp_neun_density_L4"], "L5": ["qnp_neun_density_L5-6"],
+        "L6": ["qnp_neun_density_L5-6"]}
+txt = []
+for (lay, qcols), c in zip(qmap.items(), ["#1b9e77", "#d95f02", "#7570b3", "#e7298a"]):
+    w = W[W["layer"] == lay].set_index("donor_id").join(L.set_index("donor_id")[qcols])
+    qv = w[qcols].mean(1)
+    ax[1].scatter(qv, w["Exc"], s=12, color=c, label=lay)
+    r, p, n = rho(qv.to_numpy(), w["Exc"].to_numpy())
+    txt.append(f"{lay} ρ {r:+.2f}")
+ax[1].legend(frameon=False, fontsize=7); ax[1].set_title("; ".join(txt), fontsize=7)
+ax[1].set_xlabel("QNP NeuN+ profiles / mm² (matching layer)"); ax[1].set_ylabel("MERFISH excitatory / mm²")
+ax[2].scatter(Ld["qnp_neun_density"], Ld["median_spots"], c="k", s=14)
+ax[2].set_xlabel("QNP NeuN+ / mm² (MTG GM)"); ax[2].set_ylabel("MERFISH median spots per cell")
+ax[2].set_title(fmt_rho(Ld["qnp_neun_density"], Ld["median_spots"]), fontsize=8)
+ff = flags[flags["has_strip"]]
+ax[3].scatter(ff["median_volume_um3"], ff["cortex_cells_per_mm2"], c=np.where(ff["usable_tissue"], "k", "tab:red"), s=12)
+ax[3].set_xlabel("median segmented volume (µm³)"); ax[3].set_ylabel("section cortex cells / mm²")
+ax[3].set_title(fmt_rho(ff["median_volume_um3"], ff["cortex_cells_per_mm2"]) + "  (red = flagged)", fontsize=8)
+fig.tight_layout()
+save(fig, "fig06_detection_vs_histology")
+```
+
+Three points matter for everything that follows:
+
+1. **Cortical density is not where the 20-fold yield range comes from.** Within the column cortex of
+   usable sections, MERFISH density is 500–1,240 cells/mm² (median 780, CV ≈ 20 %). Donor-level
+   agreement of *total* density with QNP nuclei density is weak (panel a).
+2. **Excitatory density agrees with NeuN histology from different tissue of the same donor**
+   (ρ ≈ 0.6 in L2/3–L5, panel b). Two assays that share no section, no stain and no segmentation
+   rank donors alike, so a donor-level property of MTG is being measured, but see point 3 for what
+   that property may include.
+3. **Detection quality is itself donor-structured and correlates with histology.** Median spots per
+   cell tracks QNP NeuN density (panel c, ρ ≈ 0.57), and sections with larger median segmented volume
+   have lower cell density (panel d). RNA yield, NeuN labelling and segmentation therefore share a
+   tissue-condition component, the in-situ counterpart of NB09's "NeuN histology and NeuN sorting
+   share dependencies". The MERFISH–NeuN agreement in point 2 is consistent with real donor
+   differences in neuronal density *and* with a shared tissue-quality factor; these data alone do not
+   separate the two.
+
+```{python}
+#| label: fig-heterogeneity
+#| fig-cap: "Within-section detection heterogeneity. Local cell density (cells within 100 µm / tissue-covered disk area) for two flagged sections and one ordinary section, all cells; provider column outlined. The flagged columns lie on sparse territory while the same layers beside them are dense (H21.33.040), or contain a cell-poor stripe (H21.33.025)."
+ex = ["H21.33.040.Cx22.MTG.02.007.3.03.01", "H21.33.025.CX26.MTG.02.007.4.01.04", "H21.33.040.Cx22.MTG.02.007.3.03.03"]
+fig, axs = plt.subplots(1, 3, figsize=(17, 6))
+for a, s in zip(axs, ex):
+    d = cells[cells["section"] == s]
+    dens = (d["n_Exc_r100"] + d["n_Inh_r100"] + d["n_NonN_r100"] + 1) / d["cover_r100_mm2"]
+    sc = a.scatter(d["x"], d["y"], c=dens, s=0.4, cmap="viridis", norm=LogNorm(300, 4000), rasterized=True)
+    fg.ring_line(a, geo[s]["selection_ring"], color="w", lw=1.2)
+    a.set_aspect("equal"); a.invert_yaxis(); a.set_xticks([]); a.set_yticks([])
+    a.set_title(s + ("" if s in usable else "  (flagged)"), fontsize=8)
+fig.colorbar(sc, ax=axs, shrink=0.6, label="local cells / mm² (r = 100 µm)")
+save(fig, "fig07_detection_heterogeneity")
+display(flags.loc[~flags["usable_tissue"], ["section", "exclusion", "cortex_cells_per_mm2"]].round(0))
+```
+
+**Focal low-density territory exists, and much of it is not evidently biological.** The clearest
+examples look like detection or tissue-integrity patterns (the native pilot, 11b §8, shows the
+H21.33.025 "stripe" to be a physical tear with no transcripts at all): a column on a sparse patch next to dense cortex of the
+same layers, straight-edged sparse stripes, and a fragment with anomalous segmentation. Nine sections
+are excluded from tissue-centred summaries: the two H20.33.001 sections without column geometry, the
+H21.33.006 fragment, and six with cortical detection < 0.6 × median (all three H21.33.025 sections,
+two of three for H21.33.028, one of three for H21.33.040). They stay visible here (and in the section
+atlas) because "focal departures" (§7.3) must first be separated from them. **Consequence:**
+H21.33.025, one of the two NB09 "globally resilient despite substantial pathology" donors in this
+release, has no tissue-usable section.
+
+# 5. Donor–section–phenotype linkage
+
+```{python}
+#| label: linkage
+cols = ["donor_id", "Primary Study Name", "Age at Death", "Sex", "Braak", "Overall AD neuropathological Change",
+        "global_ptau_ps", "mtg_local_ptau_ps", "casi", "mem", "exf", "lan", "common3", "c_mem", "c_exf", "c_lan",
+        "casi_cat", "registry_group", "qnp_neun_density", "mri_ctx_mtg_cm3", "nb10_mtg_l23it_selective_yield",
+        "n_sections", "n_blocks", "n_sections_with_column"]
+Lu = L.copy()
+Lu["tissue-usable sections"] = Lu["donor_id"].map(flags.groupby("donor")["usable_tissue"].sum())
+display(Lu[cols + ["tissue-usable sections", "eligible_cognitive_spatial"]].round(2))
+elig = pd.Series({
+    "MERFISH donors": len(Lu),
+    "with cognition (ACT, NB06 M2)": int(Lu["has_cognition"].sum()),
+    "with provider column geometry": int(Lu["eligible_spatial"].sum()),
+    "cognition + column": int(Lu["eligible_cognitive_spatial"].sum()),
+    "cognition + ≥1 tissue-usable section": int((Lu["has_cognition"] & (Lu["tissue-usable sections"] > 0)).sum()),
+    "with QNP MTG measures": int(Lu["qnp_neun_density"].notna().sum()),
+    "with MRI (MTG cortex)": int(Lu["mri_ctx_mtg_cm3"].notna().sum()),
+    "NB09 informative-donor registry members": int(Lu["registry_group"].notna().sum()),
+    "severely affected donors": 0})
+display(elig.rename("donors").to_frame())
+```
+
+```{python}
+#| label: fig-phenotype-space
+#| fig-cap: "Where the MERFISH donors sit in the frozen NB06 phenotype space (grey: all 69 ACT donors with phenotypes; coloured: MERFISH donors). Left: CASI resilience vs Global pTau PS; middle: common (3-domain) level vs memory contrast; right: Global pTau PS vs MTG Local pTau PS."
+ph = pd.read_csv(ROOT / "data/derivatives/sea-ad/resilience/donor_resilience_phenotypes.csv", low_memory=False)
+ph = ph[(ph["model"] == "M2") & (ph["estimate_type"] == "in_sample")]
+Z = ph.pivot_table(index="donor_id", columns="phenotype", values="z")
+cps = pd.read_csv(ROOT / "data/raw/sea-ad/multiregion_2026/Global_and_Local_CPS.20260105.csv").groupby("Donor ID")["CPS_Global_pTau"].first()
+Z["ps"] = cps
+mer = Lu.set_index("donor_id")
+fig, ax = plt.subplots(1, 3, figsize=(16, 5))
+ax[0].scatter(Z["ps"], Z["global_casi_terminal"], c="0.85", s=14)
+ax[0].scatter(mer["global_ptau_ps"], mer["casi"], c=mer["common3"], cmap="coolwarm_r", s=30, edgecolor="k", lw=0.4, vmin=-2, vmax=2)
+for d, r in mer.iterrows():
+    if np.isfinite(r["casi"]):
+        ax[0].annotate(d[4:], (r["global_ptau_ps"], r["casi"]), fontsize=6, xytext=(2, 2), textcoords="offset points")
+ax[0].axhline(0, color="k", lw=0.5); ax[0].set_xlabel("Global pTau PS"); ax[0].set_ylabel("CASI resilience z (M2)")
+ax[1].scatter(Z["common3_level_mv"], Z["contrast_mem_level_mv"], c="0.85", s=14)
+ax[1].scatter(mer["common3"], mer["c_mem"], c=mer["global_ptau_ps"], cmap="viridis", s=30, edgecolor="k", lw=0.4)
+for d, r in mer.iterrows():
+    if np.isfinite(r["common3"]):
+        ax[1].annotate(d[4:], (r["common3"], r["c_mem"]), fontsize=6, xytext=(2, 2), textcoords="offset points")
+ax[1].axhline(0, color="k", lw=0.5); ax[1].axvline(0, color="k", lw=0.5)
+ax[1].set_xlabel("common level (3 domains)"); ax[1].set_ylabel("memory contrast (relative to own profile)")
+ax[2].scatter(mer["global_ptau_ps"], mer["mtg_local_ptau_ps"], c="k", s=20)
+ax[2].plot([0, 1], [0, 1], "k--", lw=0.5); ax[2].set_xlabel("Global pTau PS"); ax[2].set_ylabel("MTG Local pTau PS")
+fig.tight_layout()
+save(fig, "fig08_phenotype_space")
+```
+
+The 24 MERFISH donors with cognition span most of the NB06 CASI-resilience range (z −1.43 to +1.03)
+and Global pTau PS 0–0.82 (Braak 0–VI), but only **four have Global pTau PS > 0.6** (H21.33.040,
+H20.33.004, H21.33.013 and the cognition-less H21.33.031), so the high-pathology end is thin.
+Three donors are in the NB09 informative-donor registry: H21.33.022 and H21.33.025 ("globally
+resilient despite substantial pathology", tier A+) and H21.33.040 (no stable global classification,
+tier C domain-specific resilience). H21.33.025 has no tissue-usable section (§4). No member of the
+NB09 vulnerable group is here. MTG Local pTau PS runs below Global pTau PS for most donors (MTG is a
+late-involved neocortex).
+
+# 6. Donor galleries
+
+Galleries are chosen by rule, not by eye: (A) **comparable pathology, different common cognition** —
+among donors with tissue-usable sections, pairs with |Δ Global pTau PS| ≤ 0.10 and the largest
+|Δ common level|; (B) **comparable common cognition, different selective (memory) phenotype** —
+pairs with |Δ common| ≤ 0.35 and |Δ Global pTau PS| ≤ 0.20 and the largest |Δ memory contrast|. Pairs
+are disjoint within a gallery; a donor may appear in both.
+
+```{python}
+#| label: gallery-pick
+cand = Lu[Lu["has_cognition"] & (Lu["tissue-usable sections"] > 0)].set_index("donor_id")
+pairs_a, pairs_b = [], []
+ids = cand.index.tolist()
+for i, x in enumerate(ids):
+    for y in ids[i + 1:]:
+        a, b = cand.loc[x], cand.loc[y]
+        if abs(a["global_ptau_ps"] - b["global_ptau_ps"]) <= 0.10:
+            pairs_a.append((abs(a["common3"] - b["common3"]), x, y))
+        if abs(a["common3"] - b["common3"]) <= 0.35 and abs(a["global_ptau_ps"] - b["global_ptau_ps"]) <= 0.20:
+            pairs_b.append((abs(a["c_mem"] - b["c_mem"]), x, y))
+def top_disjoint(pairs, k):
+    out, used = [], set()
+    for score, x, y in sorted(pairs, reverse=True):
+        if x in used or y in used:
+            continue
+        out.append((x, y, score)); used |= {x, y}
+        if len(out) == k:
+            break
+    return out
+GA = top_disjoint(pairs_a, 3)
+GB = top_disjoint(pairs_b, 2)
+pick = pd.DataFrame([("A", x, y, s) for x, y, s in GA] + [("B", x, y, s) for x, y, s in GB],
+                    columns=["gallery", "donor 1", "donor 2", "|difference|"])
+for c in ("donor 1", "donor 2"):
+    for v in ("global_ptau_ps", "casi", "common3", "c_mem"):
+        pick[f"{c} {v}"] = pick[c].map(cand[v]).round(2)
+display(pick.round(2))
+```
+
+```{python}
+#| label: gallery-func
+LAYER_ORDER = mm.LAYER_ORDER
+def best_section(donor):
+    f = flags[(flags["donor"] == donor) & flags["usable_tissue"]]
+    f = f.assign(agree=f["section"].map(show.set_index("section")["layer agreement"]))
+    return f.sort_values(["agree", "n_selected"], ascending=False)["section"].iloc[0]
+
+def donor_profile(donor, pop="cls"):
+    x = dc[(dc["level"] == pop) & dc["section"].isin(usable) & (dc["section"].str[:10] == donor)].copy()
+    n = x.groupby(["depth_bin", "population"])["n"].sum().unstack(fill_value=0)
+    a = x.drop_duplicates(["section", "depth_bin"]).groupby("depth_bin")["area_mm2"].sum()
+    dens = n.div(a, axis=0)[a >= 0.02]          # bins with < 0.02 mm² of support are too noisy to draw
+    dens.index = dens.index.astype(float) + 0.025
+    return dens.sort_index()
+
+ref_prof = {}
+for k in ("Exc", "Inh", "NonN"):
+    allp = pd.concat({d: donor_profile(d)[k] for d in cand.index if k in donor_profile(d)}, axis=1)
+    ref_prof[k] = allp.median(axis=1).sort_index()
+
+def gallery(pairs, fname, title):
+    n = len(pairs)
+    fig = plt.figure(figsize=(18, 6.2 * n))
+    gs = fig.add_gridspec(n, 6, width_ratios=[0.9, 1.0, 1.0, 0.9, 1.0, 1.0], hspace=0.25)
+    for i, (x, y, _) in enumerate(pairs):
+        for j, donor in enumerate((x, y)):
+            s = best_section(donor)
+            d = cells[(cells["section"] == s) & cells["selected"]]
+            r = cand.loc[donor]
+            lab = (f"{donor}  PS {r['global_ptau_ps']:.2f}  Braak {str(r['Braak']).replace('Braak ', '')}\n"
+                   f"CASI z {r['casi']:+.2f}  common {r['common3']:+.2f}  mem-contrast {r['c_mem']:+.2f}\n{s.split('.007.')[-1]}")
+            a = fig.add_subplot(gs[i, 3 * j])
+            fg.column_map(a, d, geo[s], d["cls"].astype(str).map(fg.CLASS_COLORS), size=0.5, title=lab, scalebar_um=500)
+            kn = [ms.eval_curve(np.array(geo[s]["curves"][n_]), np.array([geo[s]["v0"]]), geo[s]["v0"])[0] for n_ in ("pia", "L6|WM")]
+            a.set_ylim(kn[1] + 600, kn[0] - 250)
+            b = fig.add_subplot(gs[i, 3 * j + 1])
+            k1 = np.array(geo[s]["curves"]["L2/3|L4"]); mid = ms.eval_curve(k1, np.array([0.0]), geo[s]["v0"])[0]
+            win = (-200, 200, mid - 260, mid + 140)
+            fg.column_map(b, d, geo[s], d["subclass"].astype(str).map(SUB), window=win,
+                          diam=fg.equivalent_diameter(d["volume"].to_numpy()), title="L2/3–L4, 400 µm (subclass, segmented size)",
+                          scalebar_um=50, alpha=0.85)
+            c = fig.add_subplot(gs[i, 3 * j + 2])
+            prof = donor_profile(donor)
+            for k, col in fg.CLASS_COLORS.items():
+                c.plot(ref_prof[k].values, ref_prof[k].index, color=col if k != "NonN" else "0.5", lw=0.8, ls=":")
+                if k in prof:
+                    c.plot(prof[k].values, prof[k].index, color=col if k != "NonN" else "0.3", lw=1.5, label=k)
+            for t in targets:
+                c.axhline(t, color="tab:cyan", ls="--", lw=0.6)
+            c.set_ylim(1.4, -0.05); c.set_xlim(0, 1400); c.set_xlabel("cells / mm²"); c.set_title("depth profile (dotted: cohort median)", fontsize=8)
+            if i == 0 and j == 0:
+                c.legend(frameon=False, fontsize=7)
+    fig.subplots_adjust(top=0.95)
+    fig.suptitle(title, y=0.985, fontsize=11)
+    save(fig, fname)
+```
+
+```{python}
+#| label: fig-gallery-a
+#| fig-cap: "Gallery A — comparable pathology, different common cognition. Each row is a pair; per donor: the column coloured by class (the best-agreeing usable section), a 400-µm window across L2/3–L4 (subclass colours, discs at segmented size), and the donor's density profile by class against the cohort median (dotted)."
+gallery(GA, "fig09_gallery_A_pathology_matched", "Comparable Global pTau PS, different common cognition")
+```
+
+```{python}
+#| label: fig-gallery-b
+#| fig-cap: "Gallery B — comparable common cognition, different memory contrast. Same layout."
+gallery(GB, "fig10_gallery_B_selective_memory", "Comparable common level, different memory contrast")
+```
+
+What the galleries show (pairs from the table above; each donor's best-agreeing usable section, and
+a depth profile pooled over all of that donor's usable sections):
+
+- **Every column has the same architecture.** Lamination, the L4 excitatory band (the blue peak at
+  depth ≈ 0.55–0.6), single scattered interneurons and the deep rise of non-neuronal cells are present
+  in all ten donors, whatever their cognition.
+- **The visible differences are in overall density and non-neuronal content, not in a layer.**
+  In pair A1, the low-cognition donor H20.33.004 (common −1.60) has more non-neuronal cells in L5–L6
+  than the resilient H21.33.040 (common +0.26), whose non-neuronal profile is low throughout. In pair
+  A2 the *resilient* donor H21.33.028 (common +0.65) has the sparsest excitatory profile in the
+  gallery; its only usable section (1.02.02) is uniformly sparse (observed sparsity; whether low detection or low cell numbers is not established), and
+  its other two sections are excluded for low detection (§4). In gallery B, H21.33.038 is sparse
+  across all classes.
+- **None of these differences lines up with the cognitive side of the pair.** The cohort does not
+  repeat the A1 contrast: microglial and non-neuronal departures do not track common cognition
+  (§7.2). Differences of this size also occur between sections of one donor (§8) and between
+  sections of different detection quality (§4).
+
+# 7. Basic spatial measurements
+
+## 7.1 Layer densities and neuronal composition
+
+```{python}
+#| label: fig-layer-density
+#| fig-cap: "Layer densities (cells per mm² of observed column support; usable sections pooled per donor) against Global pTau PS, by class. Spearman ρ per panel. Donors without cognition included (pathology only)."
+Wd = W.merge(Lu[["donor_id", "global_ptau_ps", "casi", "common3"]], on="donor_id")
+fig, axs = plt.subplots(3, 6, figsize=(18, 8), sharex=True)
+for i, k in enumerate(["Exc", "Inh", "NonN"]):
+    for j, lay in enumerate(LAYER_ORDER):
+        w = Wd[Wd["layer"] == lay]
+        a = axs[i, j]
+        a.scatter(w["global_ptau_ps"], w[k], s=12, c=fg.CLASS_COLORS[k] if k != "NonN" else "0.4")
+        a.set_title(f"{k} {lay}: " + fmt_rho(w["global_ptau_ps"], w[k]).split(" (")[0], fontsize=8)
+        if j == 0:
+            a.set_ylabel("cells / mm²")
+        if i == 2:
+            a.set_xlabel("Global pTau PS")
+fig.tight_layout()
+save(fig, "fig11_layer_density_vs_ps")
+```
+
+```{python}
+#| label: fig-composition
+#| fig-cap: "Neuronal composition inside the column cortex (Allen convention: share of all neurons per donor) against Global pTau PS for the subclasses that move most, plus L2/3 IT. Spearman ρ in titles."
+sc = an.complete_counts(lcu, "subclass", ["section", "layer"])
+sc["donor_id"] = sc["section"].str[:10]
+ctx = sc[sc["layer"].isin(an.CORTEX)].groupby(["donor_id", "population"])["n"].sum().unstack(fill_value=0)
+glia = ["Astrocyte", "Oligodendrocyte", "OPC", "Microglia-PVM", "Endothelial", "VLMC"]
+neur = [c for c in ctx.columns if c not in glia]
+prop = ctx[neur].div(ctx[neur].sum(axis=1), axis=0).join(Lu.set_index("donor_id")[["global_ptau_ps", "casi", "common3"]])
+rhos = pd.DataFrame({s: rho(prop["global_ptau_ps"].to_numpy(), prop[s].to_numpy())[:2] for s in neur}, index=["rho", "p"]).T
+rhos["rho_casi"] = [rho(prop["casi"].to_numpy(), prop[s].to_numpy())[0] for s in neur]
+show_s = ["Pvalb", "Chandelier", "Sst", "Sncg", "L5 IT", "L2/3 IT"]
+fig, axs = plt.subplots(1, len(show_s), figsize=(18, 3.3))
+for a, s in zip(axs, show_s):
+    a.scatter(prop["global_ptau_ps"], prop[s] * 100, s=14, c=SUB[s])
+    a.set_title(f"{s}: " + fmt_rho(prop["global_ptau_ps"], prop[s]), fontsize=7.5)
+    a.set_xlabel("Global pTau PS"); a.set_ylabel("% of neurons")
+fig.tight_layout()
+save(fig, "fig12_composition_vs_ps")
+display(rhos.sort_values("rho").round(2))
+```
+
+**No supported decline in observed density, a composition shift.** Across Global pTau PS 0–0.82, no
+layer has lower *observed areal* excitatory or inhibitory density at higher pathology (this is not
+the same as unchanged neuronal numbers: areal density in a 2-D section also depends on cortical
+thickness, shrinkage, cut angle and on which cells pass detection, and there is no longitudinal
+measurement); L6 excitatory density is *higher*
+(ρ = +0.49, p = 0.01) and non-neuronal density in L1 also rises (ρ ≈ +0.43). As *shares of neurons*,
+the fast-spiking lineage falls (Pvalb ρ = −0.44, p = 0.02; Chandelier −0.36, p = 0.07), Sst falls
+weakly (−0.28, p = 0.17), and the CGE-derived Sncg rises (+0.42, p = 0.03; Pax6 +0.18). This is the
+direction of the Gabitto et al. MERFISH/snRNA result for Sst and of their "vulnerable" list, at the
+uncertainty of 26 donors with no correction for the ~20 subclasses examined; read it as
+descriptive. No composition variable tracks CASI resilience convincingly (column `rho_casi`; the
+largest are Sncg +0.36 and L5 ET −0.33).
+
+## 7.2 Depth profiles and departures from expected organization
+
+The proposition $D_{ik}(a)=\rho_{ik}(a)-E[\rho_k(a)\mid P_i]$ is estimated as simply as possible:
+$\rho_{ik}(a)$ is donor $i$'s density of population $k$ in layer (or depth bin) $a$, pooled over
+tissue-usable sections; $E[\cdot]$ is a leave-one-donor-out linear fit of $\log\rho$ on Global pTau
+PS among the other donors, so $D$ is a log ratio (D_sd = D / residual SD). No registration or atlas
+is used: the anatomical correspondence is the provider's layer labels (compartments) and the
+layer-anchored depth (profiles). The physical densities are kept beside every deviation.
+
+```{python}
+#| label: deviations
+pops_sub = ["L2/3 IT", "L4 IT", "L5 IT", "L6 IT", "Sst", "Pvalb", "Vip", "Lamp5", "Astrocyte", "Microglia-PVM", "Oligodendrocyte", "OPC"]
+dsub = an.pooled_density(sc[sc["population"].isin(pops_sub)], ["donor_id", "layer"])
+dall = pd.concat([dl, dsub], ignore_index=True)
+dall = dall.merge(Lu[["donor_id", "global_ptau_ps"]], on="donor_id")
+dev = an.loo_reference(dall[dall["layer"].isin(an.CORTEX)], "density", "global_ptau_ps", ["population", "layer"])
+dev.to_csv(D / "nb11_layer_deviations.csv", index=False)
+pat = an.deviation_pattern(dev)
+P_ = pat[pat["population"] == "Exc"].set_index("donor_id").join(Lu.set_index("donor_id")[["global_ptau_ps", "casi", "common3", "c_mem"]])
+md(f"Excitatory deviation pattern vs cognition: broad component vs CASI {fmt_rho(P_['broad'], P_['casi'])}; "
+   f"vs common level {fmt_rho(P_['broad'], P_['common3'])}; laminar range vs CASI {fmt_rho(P_['laminar_range'], P_['casi'])}.")
+# what do the broad components follow? detection, each other, cognition
+B = pat.pivot_table(index="donor_id", columns="population", values="broad")
+LR = pat.pivot_table(index="donor_id", columns="population", values="laminar_range")
+spots_d = qc[qc["section"].isin(usable)].groupby("donor")["median_spots"].median()
+cov = Lu.set_index("donor_id")[["casi", "common3", "c_mem"]].join(spots_d.rename("median_spots"))
+tbl = []
+for k in ["Exc", "Inh", "NonN", "L2/3 IT", "Sst", "Pvalb", "Astrocyte", "Microglia-PVM", "Oligodendrocyte"]:
+    row = {"population": k}
+    for c_ in ["median_spots", "casi", "common3", "c_mem"]:
+        r_, p_, n_ = rho(B[k].reindex(cov.index).to_numpy(), cov[c_].to_numpy())
+        row[f"broad vs {c_}"] = f"{r_:+.2f} ({p_:.2g})"
+    r_, p_, n_ = rho(LR[k].reindex(cov.index).to_numpy(), cov["casi"].to_numpy())
+    row["laminar range vs casi"] = f"{r_:+.2f} ({p_:.2g})"
+    tbl.append(row)
+md("**Broad and laminar deviation components against detection and cognition** (Spearman ρ, p in brackets; "
+   "donors with tissue-usable sections; no multiplicity correction):")
+display(pd.DataFrame(tbl).set_index("population"))
+md(f"Broad components move together across classes: Exc vs Inh {fmt_rho(B['Exc'], B['Inh'])}; "
+   f"NonN vs microglia {fmt_rho(B['NonN'], B['Microglia-PVM'])}; NonN vs oligodendrocytes {fmt_rho(B['NonN'], B['Oligodendrocyte'])}.")
+```
+
+```{python}
+#| label: fig-deviation-heatmap
+#| fig-cap: "Departures from the progression-expected layer density, D_sd (leave-one-donor-out; blue = fewer cells than donors at the same Global pTau PS, red = more). Rows: donors ordered by CASI resilience (top = most resilient; no cognition at the bottom). Columns: population × layer. Numbers in the companion table are the physical densities."
+popsH = ["Exc", "Inh", "NonN", "L2/3 IT", "Sst", "Pvalb", "Astrocyte", "Microglia-PVM"]
+M = dev[dev["population"].isin(popsH)].pivot_table(index="donor_id", columns=["population", "layer"], values="D_sd")
+M = M.reindex(columns=pd.MultiIndex.from_product([popsH, an.CORTEX]))
+orderd = Lu.set_index("donor_id")["casi"].reindex(M.index).sort_values(ascending=False, na_position="last").index
+M = M.loc[orderd]
+fig, a = plt.subplots(figsize=(17, 8))
+im = a.imshow(M.to_numpy(), cmap="RdBu_r", norm=TwoSlopeNorm(0, -3, 3), aspect="auto")
+a.set_yticks(range(len(M)), [f"{d}  CASI {Lu.set_index('donor_id').loc[d, 'casi']:+.2f}  PS {Lu.set_index('donor_id').loc[d, 'global_ptau_ps']:.2f}"
+                              for d in M.index], fontsize=6.5)
+a.set_xticks(range(M.shape[1]), [l for _, l in M.columns], fontsize=6.5, rotation=90)
+for k in range(1, len(popsH)):
+    a.axvline(k * 5 - 0.5, color="k", lw=0.8)
+for k, p in enumerate(popsH):
+    a.text(k * 5 + 2, -1.2, p, ha="center", fontsize=8)
+fig.colorbar(im, ax=a, shrink=0.6, label="D_sd")
+save(fig, "fig13_layer_deviations")
+phys = dall[dall["population"].isin(["Exc", "Inh", "L2/3 IT", "Sst"])].pivot_table(index="donor_id", columns=["population", "layer"], values="density")
+phys = phys.reindex(columns=pd.MultiIndex.from_product([["Exc", "Inh", "L2/3 IT", "Sst"], an.CORTEX])).round(0)
+display(phys)
+```
+
+```{python}
+#| label: fig-profiles
+#| fig-cap: "Observed depth profiles (layer-anchored depth, 0.05 bins; usable sections pooled per donor), coloured by Global pTau PS, for excitatory, inhibitory and L2/3 IT cells, with the leave-one-out expected profile range shown as the deviation map (right). Deviation map: donor × depth bin, D (log ratio) for excitatory cells."
+pr = {}
+for d_ in Lu["donor_id"]:
+    p_ = donor_profile(d_)
+    ps_ = donor_profile(d_, "subclass")
+    if len(p_):
+        pr[d_] = p_.join(ps_[["L2/3 IT"]] if "L2/3 IT" in ps_ else None)
+fig, axs = plt.subplots(1, 4, figsize=(18, 5.5), gridspec_kw={"width_ratios": [1, 1, 1, 1.6]})
+cmap = plt.get_cmap("viridis")
+for a, k in zip(axs[:3], ["Exc", "Inh", "L2/3 IT"]):
+    for d_, p_ in pr.items():
+        if k in p_:
+            a.plot(p_[k].values, p_.index, color=cmap(Lu.set_index("donor_id").loc[d_, "global_ptau_ps"] / 0.85), lw=0.9, alpha=0.8)
+    for t in targets:
+        a.axhline(t, color="tab:cyan", ls="--", lw=0.6)
+    a.set_ylim(1.45, -0.05); a.set_title(k); a.set_xlabel("cells / mm²")
+axs[0].set_ylabel("layer-anchored depth")
+prof = []
+for d_, p_ in pr.items():
+    t_ = p_[["Exc"]].rename(columns={"Exc": "density"}).reset_index(names="bin")
+    t_["donor_id"] = d_
+    prof.append(t_)
+prof = pd.concat(prof).merge(Lu[["donor_id", "global_ptau_ps"]], on="donor_id")
+prof["population"] = "Exc"
+devb = an.loo_reference(prof[prof["bin"].between(0, 1.2)], "density", "global_ptau_ps", ["population", "bin"])
+Mb = devb.pivot_table(index="donor_id", columns="bin", values="D").reindex(orderd)
+im = axs[3].imshow(Mb.T.to_numpy(), cmap="RdBu_r", norm=TwoSlopeNorm(0, -1.2, 1.2), aspect="auto",
+                   extent=[-0.5, len(Mb) - 0.5, Mb.columns.max() + 0.025, Mb.columns.min() - 0.025])
+axs[3].set_xticks(range(len(Mb)), [d[4:] for d in Mb.index], rotation=90, fontsize=6)
+for t in targets:
+    axs[3].axhline(t, color="k", ls="--", lw=0.5)
+axs[3].set_title("Exc deviation D (log ratio), donors by CASI resilience →"); fig.colorbar(im, ax=axs[3], shrink=0.7)
+fig.tight_layout()
+save(fig, "fig14_depth_profiles_and_deviations")
+```
+
+**What kind of departures are there?** Classified as the amendment asks:
+
+- **Broad** departures dominate. A donor tends to be high or low in all layers and all classes at
+  once (whole rows of one colour in the heatmap). The broad components of excitatory, inhibitory,
+  Sst, Pvalb, astrocyte and oligodendrocyte density all follow the section's median spots per cell
+  (ρ +0.56 to +0.72, table above), and they move together across classes (Exc vs Inh ρ +0.72).
+  That is the signature of a shared, specimen-associated factor acting on all classes. It is not
+  evidence of selective loss, and it is not demonstrated to be technical: measurement, tissue
+  condition and donor biology could each contribute (11b §3 decomposes it). None of them relates to CASI, the common level or the memory contrast
+  (|ρ| ≤ 0.38, all p > 0.05).
+- **Laminar** departures exist but are small and rarely shared across populations. One donor stands
+  out: H21.33.013 (Global pTau PS 0.75) has an L2/3 dip in every population, which a detection
+  factor would not produce layer-selectively. The L2/3 IT laminar range correlates with CASI
+  (ρ +0.60, p = 0.002), but the range of a 5-layer profile from 1–3 sections is noise-prone and the
+  test was one of many. It is a lead to check, not a finding.
+- **Focal** low-density territory is real but mostly technical (§4, §7.3).
+- **Mixed** (preserved and affected territories side by side within a column) does not appear
+  beyond the section-to-section variation of §8.
+
+## 7.3 Cell-centred neighbourhoods versus tissue-centred coverage
+
+Two questions with the same radius (100 µm), the same edge correction (tissue-covered disk area) and
+the same layer: *what surrounds the cells that are there* (cell-centred: mean local density of a
+target population around each focal cell) and *what does the tissue contain* (tissue-centred: the
+same local density on a 40-µm lattice over the column support). Their ratio is 1 when focal cells
+sit in ordinary tissue of their layer. A *depleted territory* is a lattice point whose local
+excitatory density is below half of the pooled median for its layer (under homogeneous Poisson
+counts at the reference rate this happens at ~3 % of points).
+
+```{python}
+#| label: neighbourhood
+cs = cells[cells["section"].isin(usable) & cells["selected"] & cells["in_strip"].fillna(False).astype(bool)]
+pts = points[points["section"].isin(usable)]
+combos = [("Exc", "Inh"), ("Exc", "Exc"), ("Inh", "Exc"), ("Inh", "Inh"), ("Exc", "Micro"), ("Exc", "Astro"), ("Exc", "Oligo")]
+nb = pd.concat([an.cell_vs_tissue(cs, pts, f_, t_, 100) for f_, t_ in combos], ignore_index=True)
+nb["donor_id"] = nb["section"].str[:10]
+nbs = nb.groupby(["focal", "target", "layer_fit"])["ratio"].median().unstack().reindex(columns=an.CORTEX)
+display(nbs.round(3))
+p_ = pts[pts["layer_fit"].isin(an.CORTEX)].copy()
+p_["dens"] = an.local_density(p_, "Exc", 100)
+ref = p_.groupby("layer_fit")["dens"].median()
+ref = ref[ref > 0]
+dep = an.depleted_fraction(pts, "Exc", ref, 0.5, 100)
+dep["donor_id"] = dep["section"].str[:10]
+depd = dep.groupby("donor_id").apply(lambda g: np.average(g["depleted"], weights=g["points"])).rename("depleted").to_frame()
+ei = nb[(nb["focal"] == "Exc") & (nb["target"] == "Inh")].groupby("donor_id").apply(
+    lambda g: np.average(g["cell_centred"], weights=g["n_focal"])).rename("inh_around_exc")
+eit = nb[(nb["focal"] == "Exc") & (nb["target"] == "Inh")].groupby("donor_id").apply(
+    lambda g: np.average(g["tissue_centred"], weights=g["n_points"])).rename("inh_in_tissue")
+eir = nb[(nb["focal"] == "Exc") & (nb["target"] == "Inh")].groupby("donor_id").apply(
+    lambda g: np.average(g["ratio"], weights=g["n_focal"])).rename("ratio")
+NB = depd.join([ei, eit, eir]).join(Lu.set_index("donor_id")[["global_ptau_ps", "casi", "common3", "c_mem"]])
+NB.to_csv(D / "nb11_neighbourhood_donor.csv")
+```
+
+```{python}
+#| label: fig-neighbourhood
+#| fig-cap: "Cell-centred vs tissue-centred. (a) Inhibitory density around excitatory cells vs inhibitory density over the tissue, per donor (identity dashed); (b) their ratio vs Global pTau PS; (c) share of column cortex that is excitatory-depleted vs Global pTau PS; (d) the same share vs CASI resilience; (e–f) maps for the donors with the lowest and highest depleted share: tissue lattice coloured by local excitatory density, excitatory cells overlaid."
+fig = plt.figure(figsize=(18, 9))
+gs = fig.add_gridspec(2, 4)
+a = fig.add_subplot(gs[0, 0]); a.scatter(NB["inh_in_tissue"], NB["inh_around_exc"], s=14, c="tab:red")
+lim = [NB[["inh_in_tissue", "inh_around_exc"]].min().min() * 0.95, NB[["inh_in_tissue", "inh_around_exc"]].max().max() * 1.05]
+a.plot(lim, lim, "k--", lw=0.6); a.set_xlabel("Inh / mm², tissue-centred"); a.set_ylabel("Inh / mm² around Exc cells"); a.set_title("(a)")
+b = fig.add_subplot(gs[0, 1]); b.scatter(NB["global_ptau_ps"], NB["ratio"], s=14, c="k"); b.axhline(1, color="k", lw=0.5)
+b.set_xlabel("Global pTau PS"); b.set_ylabel("cell-centred / tissue-centred"); b.set_title("(b) " + fmt_rho(NB["global_ptau_ps"], NB["ratio"]), fontsize=8)
+c = fig.add_subplot(gs[0, 2]); c.scatter(NB["global_ptau_ps"], NB["depleted"], s=14, c="tab:blue")
+c.set_xlabel("Global pTau PS"); c.set_ylabel("Exc-depleted share of cortex"); c.set_title("(c) " + fmt_rho(NB["global_ptau_ps"], NB["depleted"]), fontsize=8)
+e = fig.add_subplot(gs[0, 3]); e.scatter(NB["casi"], NB["depleted"], s=14, c="tab:blue")
+e.set_xlabel("CASI resilience z"); e.set_ylabel("Exc-depleted share"); e.set_title("(d) " + fmt_rho(NB["casi"], NB["depleted"]), fontsize=8)
+lo_d, hi_d = NB["depleted"].idxmin(), NB["depleted"].idxmax()
+for k, dd_ in enumerate([lo_d, hi_d]):
+    s = best_section(dd_)
+    ax_ = fig.add_subplot(gs[1, 2 * k:2 * k + 2])
+    pp = pts[pts["section"] == s].copy()
+    pp["dens"] = an.local_density(pp, "Exc", 100)
+    sc_ = ax_.scatter(pp["v"], pp["u"], c=pp["dens"], s=6, marker="s", cmap="Blues", vmin=0, vmax=900)
+    ex_ = cells[(cells["section"] == s) & cells["selected"] & (cells["cls"] == "Exc")]
+    ax_.scatter(ex_["v"], ex_["u"], s=0.3, c="k", alpha=0.5)
+    ax_.set_ylim(pp["u"].max() + 50, pp["u"].min() - 50); ax_.set_aspect("equal"); ax_.set_xticks([]); ax_.set_yticks([])
+    ax_.set_title(f"({'ef'[k]}) {s}: depleted {NB.loc[dd_, 'depleted']:.0%}", fontsize=8)
+fig.colorbar(sc_, ax=fig.axes[-2:], shrink=0.6, label="local Exc / mm²")
+save(fig, "fig15_cell_vs_tissue_centred")
+```
+
+The two views answer different questions; here they mostly agree.
+
+- **Cell-centred.** Inhibitory density around excitatory cells is within a few percent of the
+  layer's tissue average in L2/3–L6 (ratios 1.01–1.05; L1, where excitatory cells are rare, is the
+  exception). Exc around Exc is 5–12 % above tissue. Every cell-centred ratio sits slightly above 1,
+  and that is what shared support predicts: cells are by definition where detected tissue is, while
+  the lattice also samples sparse, poorly detected territory inside the mask. So the excess is not
+  evidence of clustering. The Exc→Inh ratio drifts slightly lower with pathology (panel b,
+  ρ = −0.39, p = 0.05; 26 donors, descriptive).
+- **Tissue-centred.** The share of column cortex that is excitatory-depleted ranges from 2 % to 70 %
+  across donors, far more than the cell-centred view shows. That is the divergence the amendment
+  (§3B) anticipated, but here it is unrelated to pathology (ρ = −0.19) or CASI (ρ = +0.19). The maps show
+  why. The highest share (f, H21.33.028 1.02.02, 70 %) is a column that is uniformly sparse in all
+  layers: section-wide low detection, not holes. The lowest (e, H20.33.035 1.01.04, 2 %) is a dense
+  column with clear excitatory bands; its little low-density territory is L1, interlaminar gaps and one
+  tissue hole (lower right) that the mask excludes.
+
+Neither quantity measures inhibition or connectivity.
+
+```{python}
+#| label: squidpy
+#| fig-cap: "Why the null matters (squidpy). Neighbourhood enrichment z-scores for one column (H21.33.031, 30-µm radius graph) under squidpy's label permutation (left), and the same statistic when labels are permuted only within layer-anchored depth bins of 0.05 (right). Lamination alone produces most of the 'enrichment' on the left."
+import anndata as ad, squidpy as sq
+s_ = "H21.33.031.CX24.MTG.02.007.1.01.01"
+d_ = cells[(cells["section"] == s_) & cells["selected"] & cells["depth_anchored"].between(0, 1)].copy()
+keep_sub = d_["subclass"].value_counts()
+keep_sub = keep_sub[keep_sub >= 60].index
+d_ = d_[d_["subclass"].isin(keep_sub)]
+A = ad.AnnData(obs=pd.DataFrame({"subclass": pd.Categorical(d_["subclass"].astype(str))}, index=d_.index.astype(str)))
+A.obsm["spatial"] = d_[["x", "y"]].to_numpy()
+sq.gr.spatial_neighbors(A, coord_type="generic", radius=30.0, delaunay=False)
+sq.gr.nhood_enrichment(A, cluster_key="subclass", n_perms=200, seed=0, show_progress_bar=False)
+Zsq = pd.DataFrame(A.uns["subclass_nhood_enrichment"]["zscore"], index=A.obs["subclass"].cat.categories, columns=A.obs["subclass"].cat.categories)
+# within-depth-bin permutation null with the same graph
+G = A.obsp["spatial_connectivities"].tocoo()
+lab = A.obs["subclass"].cat.codes.to_numpy()
+K = len(A.obs["subclass"].cat.categories)
+def counts(l):
+    M_ = np.zeros((K, K)); np.add.at(M_, (l[G.row], l[G.col]), 1); return M_
+obs_ = counts(lab)
+rng = np.random.default_rng(0)
+binz = np.floor(d_["depth_anchored"].to_numpy() / 0.05).astype(int)
+perm = []
+for _ in range(200):
+    l2 = lab.copy()
+    for bz in np.unique(binz):
+        idx = np.flatnonzero(binz == bz); l2[idx] = rng.permutation(l2[idx])
+    perm.append(counts(l2))
+perm = np.stack(perm)
+Zlay = pd.DataFrame((obs_ - perm.mean(0)) / (perm.std(0) + 1e-9), index=Zsq.index, columns=Zsq.columns)
+fig, ax = plt.subplots(1, 2, figsize=(15, 6.5))
+for a, Zm, t in zip(ax, [Zsq, Zlay], ["squidpy (global label permutation)", "within-depth-bin permutation"]):
+    im = a.imshow(Zm.to_numpy(), cmap="RdBu_r", norm=TwoSlopeNorm(0, -15, 15))
+    a.set_xticks(range(K), Zm.columns, rotation=90, fontsize=6); a.set_yticks(range(K), Zm.index, fontsize=6); a.set_title(t)
+fig.colorbar(im, ax=ax, shrink=0.6, label="z")
+save(fig, "fig16_squidpy_null")
+off = ~np.eye(K, dtype=bool)
+iu = np.triu_indices(K, 1)
+pairs_z = pd.DataFrame({"pair": [f"{a} – {b}" for a, b in zip(Zsq.index[iu[0]], Zsq.columns[iu[1]])],
+                        "z global": Zsq.to_numpy()[iu], "z within depth": Zlay.to_numpy()[iu],
+                        "p within depth (empirical)": ((perm >= obs_[None]).sum(0)[iu] + 1) / (len(perm) + 1)})
+md(f"Unordered cross-type pairs: {len(pairs_z)}; with z > 3 under the global null "
+   f"{int((pairs_z['z global'] > 3).sum())}, under the within-depth null {int((pairs_z['z within depth'] > 3).sum())}. "
+   "Pairs with within-depth z > 2:")
+display(pairs_z[pairs_z["z within depth"] > 2].sort_values("z within depth", ascending=False).round(3))
+md(f"Over the {K}×{K} subclass pairs: median |z| {np.median(np.abs(Zsq.to_numpy())):.1f} (global permutation) vs "
+   f"{np.median(np.abs(Zlay.to_numpy())):.1f} (within-depth); pairs with |z| > 3: {np.mean(np.abs(Zsq.to_numpy()) > 3):.0%} vs "
+   f"{np.mean(np.abs(Zlay.to_numpy()) > 3):.0%}; ordered off-diagonal pairs with z > 3: {int((Zsq.to_numpy()[off] > 3).sum())} vs "
+   f"{int((Zlay.to_numpy()[off] > 3).sum())} of {int(off.sum())}; same-type (diagonal) median z {np.median(np.diag(Zsq.to_numpy())):.1f} vs "
+   f"{np.median(np.diag(Zlay.to_numpy())):.1f}.")
+```
+
+**The default null is the wrong null.** Under squidpy's global label permutation many subclass
+pairs in this one column are "enriched"; most of that cross-type enrichment is lamination and
+disappears when labels are permuted only within depth bins of 0.05 (table above). It does **not**
+all disappear: **endothelial–VLMC** stays strongly enriched (z ≈ 13; the vascular unit of vessel
+and perivascular fibroblasts), and a handful of pairs reach z 2–3 (uncorrected empirical p
+0.005–0.04 from 200 permutations, about the number expected by chance over 210 pairs). Same-type
+association also survives (see the table). So weak cross-type enrichment under a depth-conditioned
+null is not an absence of spatial organization: vascular co-location is real organization, and
+same-type clustering beyond depth could be biology (oligodendrocyte rows, interneuron patches) or
+lateral detection patchiness. One column, one radius, 200 permutations: descriptive. (The first
+look reported the off-diagonal fraction as "9 % → 0 %": 2 of 420 ordered pairs, rounded.)
+
+## 7.4 Morphology and molecular yield of the same cells
+
+```{python}
+#| label: fig-morph
+#| fig-cap: "Segmented cell volume and spot yield of the same cells. (a) Median volume per donor and subclass vs Global pTau PS (Spearman ρ per subclass, column cortex, usable sections); (b) median spots per cell vs median volume per donor × subclass (each line one subclass); (c) median segmented volume by depth within L2/3 for five L2/3 IT supertypes."
+cx = cs[cs["layer"].isin(an.CORTEX)]
+v = cx.groupby(["donor", "subclass"], observed=True).agg(vol=("volume", "median"), spots=("n_spots", "median"), n=("row", "size")).reset_index()
+v = v[v["n"] >= 30].merge(Lu[["donor_id", "global_ptau_ps", "casi"]], left_on="donor", right_on="donor_id")
+subs = ["L2/3 IT", "L4 IT", "L5 IT", "L6 IT", "L6 CT", "Sst", "Pvalb", "Vip", "Lamp5", "Astrocyte", "Microglia-PVM", "Oligodendrocyte", "OPC"]
+rv = pd.DataFrame({s_: [*rho(v.loc[v["subclass"] == s_, "global_ptau_ps"].to_numpy(), v.loc[v["subclass"] == s_, "vol"].to_numpy())[:2],
+                        rho(v.loc[v["subclass"] == s_, "casi"].to_numpy(), v.loc[v["subclass"] == s_, "vol"].to_numpy())[0]] for s_ in subs},
+                  index=["rho_PS", "p_PS", "rho_CASI"]).T
+fig, ax = plt.subplots(1, 3, figsize=(17, 4.5))
+ax[0].barh(rv.index, rv["rho_PS"], color=[SUB[s_] for s_ in rv.index]); ax[0].axvline(0, color="k", lw=0.5)
+ax[0].set_xlabel("Spearman ρ, median volume vs Global pTau PS"); ax[0].invert_yaxis(); ax[0].set_title("(a)")
+for s_ in subs:
+    w_ = v[v["subclass"] == s_].sort_values("vol")
+    ax[1].scatter(w_["vol"], w_["spots"], s=6, color=SUB[s_])
+ax[1].set_xscale("log"); ax[1].set_yscale("log"); ax[1].set_xlabel("median volume µm³"); ax[1].set_ylabel("median spots"); ax[1].set_title("(b) donor × subclass")
+l23c = cx[cx["subclass"] == "L2/3 IT"]
+bins_ = np.linspace(targets[1], targets[2], 9)
+mid_ = (bins_[1:] + bins_[:-1]) / 2
+for s_ in ["L2/3 IT_1", "L2/3 IT_10", "L2/3 IT_6", "L2/3 IT_8", "L2/3 IT_13"]:
+    x_ = l23c[l23c["supertype"] == s_]
+    if len(x_) > 200:
+        m_ = x_.groupby(pd.cut(x_["depth_anchored"], bins_), observed=False)["volume"].median()
+        ax[2].plot(mid_, m_.values, marker="o", ms=3, label=s_, color=pal["supertype"].get(s_, "k"))
+ax[2].set_xlabel("layer-anchored depth within L2/3"); ax[2].set_ylabel("median volume µm³"); ax[2].legend(frameon=False, fontsize=7); ax[2].set_title("(c)")
+fig.tight_layout()
+save(fig, "fig17_morphology_yield")
+display(rv.round(2))
+```
+
+Segmented volume is slightly lower at higher pathology in **every** subclass, neuronal and glial
+alike (ρ −0.07 to −0.31, none significant). That is the pattern of a tissue-wide factor (fixation,
+swelling, segmentation calibration per run), not of neuron-specific atrophy. Spot yield scales with
+volume across subclasses. Because segmented volume barely differs between classes (§2), it is not
+the soma morphology that NB10 lacked (C10-1, C10-7 readiness); with the local data it is a
+detection covariate. Real soma size would need the segmentation boundaries or images (§9).
+
+# 8. Repeated sections from the same donor
+
+```{python}
+#| label: repeat
+rep = []
+for s_ in usable:
+    x_ = lc[(lc["section"] == s_)]
+    cl = x_[(x_["level"] == "cls") & x_["layer"].isin(an.CORTEX)]
+    area = cl.drop_duplicates("layer")["area_mm2"].sum()
+    tot = cl.groupby("population")["n"].sum()
+    sb = x_[(x_["level"] == "subclass") & x_["layer"].isin(an.CORTEX)].groupby("population")["n"].sum()
+    neu = sb[[c for c in sb.index if c not in glia]].sum()
+    r_ = {"section": s_, "donor_id": s_[:10],
+          "cortex cells/mm²": tot.sum() / area, "Exc/mm²": tot.get("Exc", 0) / area, "Inh/mm²": tot.get("Inh", 0) / area,
+          "NonN/mm²": tot.get("NonN", 0) / area, "Inh share of neurons": tot.get("Inh", 0) / (tot.get("Inh", 0) + tot.get("Exc", 0)),
+          "Sst % neurons": 100 * sb.get("Sst", 0) / neu, "Pvalb % neurons": 100 * sb.get("Pvalb", 0) / neu,
+          "L2/3 IT % neurons": 100 * sb.get("L2/3 IT", 0) / neu}
+    lay_area = x_[(x_["level"] == "cls")].drop_duplicates("layer").set_index("layer")["area_mm2"]
+    r_["L4 share of cortex area"] = lay_area.get("L4", np.nan) / area
+    r_["median spots"] = qc.set_index("section").loc[s_, "median_spots"]
+    r_["median volume"] = qc.set_index("section").loc[s_, "median_volume_um3"]
+    rep.append(r_)
+rep = pd.DataFrame(rep).merge(qc[["section", "block"]], on="section")
+long = rep.melt(id_vars=["section", "donor_id", "block"], var_name="measure", value_name="value")
+vp = an.variance_partition(long, "value")
+display(vp.round(3))
+# serial (same block) vs different block pairs
+pairs = []
+for d_, g in rep.groupby("donor_id"):
+    g = g.reset_index(drop=True)
+    for i in range(len(g)):
+        for j in range(i + 1, len(g)):
+            pairs.append({"donor_id": d_, "same_block": g.loc[i, "block"] == g.loc[j, "block"],
+                          **{m: abs(g.loc[i, m] - g.loc[j, m]) / np.mean([g.loc[i, m], g.loc[j, m]])
+                             for m in ["cortex cells/mm²", "Exc/mm²", "Inh/mm²", "Sst % neurons", "L2/3 IT % neurons", "median spots"]}})
+pairs = pd.DataFrame(pairs)
+display(pairs.drop(columns="donor_id").groupby("same_block").agg(["median", "size"]).round(3).T)
+```
+
+```{python}
+#| label: fig-repeat
+#| fig-cap: "Repeated sections. Each donor with ≥ 2 usable sections is a column; dots are sections (filled = same block as the donor's first section, open = another block). Horizontal ticks: donor mean. Donors ordered by Global pTau PS."
+ms_ = ["Exc/mm²", "Inh/mm²", "Inh share of neurons", "Sst % neurons", "L2/3 IT % neurons", "median spots"]
+dn = rep.groupby("donor_id").filter(lambda g: len(g) >= 2)
+ordr = Lu.set_index("donor_id").loc[dn["donor_id"].unique(), "global_ptau_ps"].sort_values().index
+fig, axs = plt.subplots(len(ms_), 1, figsize=(14, 13), sharex=True)
+for a, m_ in zip(axs, ms_):
+    for i, d_ in enumerate(ordr):
+        g = dn[dn["donor_id"] == d_]
+        first_block = g["block"].iloc[0]
+        for _, r_ in g.iterrows():
+            a.scatter(i, r_[m_], s=22, facecolors="k" if r_["block"] == first_block else "none", edgecolors="k")
+        a.hlines(g[m_].mean(), i - 0.3, i + 0.3, color="tab:red")
+    a.set_ylabel(m_, fontsize=8)
+axs[-1].set_xticks(range(len(ordr)), [f"{d[4:]}\n{Lu.set_index('donor_id').loc[d, 'global_ptau_ps']:.2f}" for d in ordr], fontsize=7)
+fig.tight_layout()
+save(fig, "fig18_repeated_sections")
+```
+
+**Repeated sections agree well; in two donors, block matters more than section.** Within-donor intraclass
+correlations (26 donors, 21 with ≥ 2 usable sections) are high for detection (median spots 0.94)
+and for neuronal composition (Sst share 0.89, inhibitory share 0.85, Pvalb share 0.80), and
+moderate for absolute density (Exc/mm² 0.78, Inh/mm² 0.80, all cortex cells 0.69) and the L2/3 IT
+share (0.68). The one poorly reproducible quantity is geometric: the L4 share of cortex area
+(0.34), which depends on cut angle.
+
+The pair table shows where the within-donor variation comes from. Serial sections from the same
+block differ by a median 8 % in Sst and L2/3 IT share and 10–11 % in density (42 pairs). Sections
+from *different blocks* of the same donor differ by 45–47 % in Sst and L2/3 IT share and 12–16 % in
+density. Those are only 8 pairs, and all come from two donors (H20.33.004: 2 + 3 sections;
+H20.33.012: 1 + 2), because exclusions leave H20.33.001 and H21.33.028 with one usable section each.
+So composition is very reproducible within a block and, in those two donors, changes substantially
+between blocks a few millimetres apart. These are **case observations from two donors**, not a
+cohort-wide estimate of block-to-block variance. Serial sections are close to technical
+replicates; a donor-level composition estimate needs more than one block. The high composition ICC
+mostly reflects the many same-block pairs.
+
+# 9. Observations, competing explanations and next experiments
+
+```{python}
+#| label: summary-numbers
+r_l6 = rho(Wd.loc[Wd["layer"] == "L6", "global_ptau_ps"].to_numpy(), Wd.loc[Wd["layer"] == "L6", "Exc"].to_numpy())
+icc = vp.set_index("measure")["icc"]
+md(f"- L6 excitatory density vs Global pTau PS: ρ = {r_l6[0]:+.2f} (p = {r_l6[1]:.2g}, n = {r_l6[2]}).\n"
+   f"- Pvalb share of neurons vs Global pTau PS: ρ = {rhos.loc['Pvalb', 'rho']:+.2f}; Sst: {rhos.loc['Sst', 'rho']:+.2f}; "
+   f"Sncg: {rhos.loc['Sncg', 'rho']:+.2f}.\n"
+   f"- ICC (sections within donors): Exc/mm² {icc.get('Exc/mm²', np.nan):.2f}, Sst % {icc.get('Sst % neurons', np.nan):.2f}, "
+   f"median spots {icc.get('median spots', np.nan):.2f}.")
+```
+
+**What surprised me.**
+
+1. **No supported decline in observed areal density across the progression range, but a composition
+   shift.** Observed excitatory and inhibitory densities per mm² of section do not fall with Global
+   pTau PS in any layer (not a statement about neuronal numbers);
+   L6 excitatory density is even higher. The interneuron *shares* that fall (Pvalb, Chandelier, Sst)
+   and rise (Sncg) follow the published direction. None tracks cognitive resilience.
+2. **The biggest donor-level spatial variation is shared and specimen-associated.** The broad density
+   departures follow median spots per cell and move together across neurons and glia; whether that
+   shared factor is measurement, tissue condition or biology is not established (11b §3, §8). MERFISH excitatory
+   density agrees with QNP NeuN density from different tissue (ρ ≈ 0.6), but spot yield also tracks
+   NeuN density (ρ ≈ 0.57). So the in-situ data reproduce NB09's shared-dependency problem rather than
+   escape it.
+3. **Segmented volume is not validated cell size.** It is nearly constant across subclasses and
+   smallest for L5 ET; it exists only for column cells. It is an estimated segmentation property.
+4. **In two donors, composition differs far more between blocks than between serial sections**
+   (~45 % vs ~8 % in Sst or L2/3 IT share). A case observation, not a cohort variance estimate.
+5. **L2/3 IT supertypes are laminar, and NB10's declining supertypes are the deep ones.** This
+   turns NB10's C10-1 into a testable laminar question.
+6. **Lamination is the dominant spatial structure.** A global label-permutation null reports
+   cross-type "neighbourhood enrichment" that mostly disappears within depth bins, except the
+   vascular endothelial–VLMC pair; same-type clustering remains.
+7. **The provider files have traps.** `X` holds raw counts despite the normalization note;
+   polygons are keyed differently from sections; normalized depth is not cortical depth. Each would
+   silently corrupt a depth or expression analysis.
+8. **An informative donor is lost to QC.** H21.33.025 (NB09 A+) has no tissue-usable section. Its
+   observed sparsity is not demonstrated loss or detection failure; the native pilot (11b §8) shows
+   nuclei present, a physical tear and low per-cell transcript yield.
+
+**Competing explanations for the main patterns.**
+
+| Observation | Biological reading | Technical / sampling reading | What would separate them |
+|---|---|---|---|
+| L6 Exc density higher with PS | cortical shrinkage concentrates surviving cells; deep-layer sparing | WM boundary placement, oblique cuts, run-to-run detection | density vs median spots within donors; cut-angle-corrected thickness (needs registration) |
+| Pvalb/Sst share falls, Sncg rises | selective interneuron vulnerability (Gabitto 2024) | label-transfer confidence shifts with RNA quality; the 140-biological-gene panel separates CGE types less well; block-to-block composition variation | the same shares restricted to high-confidence cells; snRNA proportions of the same donors; one-block-per-donor sensitivity |
+| broad donor-level departures | donor-wide tissue condition (could itself be biological, e.g. agonal state, RNA integrity) | detection yield / segmentation calibration per MERSCOPE run | per-run structure (barcode/date); spots-adjusted densities |
+| L2/3 IT laminar range ~ CASI | resilient donors keep a sharper L2/3 IT gradient | noise in a 5-point profile from 1–3 sections; one of many tests | depth-bin L2/3 IT supertype profiles with section-level uncertainty |
+| depleted territory | focal neuronal loss | section-wide low detection, tears, folds, imaging tiles | images / transcript tables for the flagged sections |
+| volume lower with PS in all classes | tissue-wide shrinkage | fixation / segmentation calibration | per-run calibration; boundaries for true soma area |
+| volume falls with PS in all classes | tissue-wide shrinkage | fixation / segmentation calibration | volume of the same cell types in the 2-D MEC/HPF areas; per-run calibration |
+
+**Questions I would prioritize next.**
+
+1. **Separate detection from biology first.** Model layer densities and shares with section-level
+   detection covariates (median spots, median volume, MERSCOPE run) and within-donor contrasts. This
+   decides whether *any* donor-level density departure survives, and it is local and cheap.
+2. **Is the composition shift robust?** Restrict to high-confidence cells, use one block per donor
+   as a sensitivity check, and compare Sst / Pvalb / Sncg shares with the snRNA proportions of the
+   same donors (local pseudobulk nuclei counts).
+3. **L2/3 IT supertype depth (NB10 C10-1).** Do the supertypes whose NB10 yield falls shift in depth
+   share or density along L2/3 with PS, and is the L2/3 IT laminar-range ↔ CASI lead stable with
+   section-level uncertainty? Local and small.
+4. **Outside the provider column.** 80 % of cells are unannotated cortex and white matter. A
+   grey-matter / layer classifier from local composition would multiply the sampled cortex several-fold
+   and allow within-section (and cross-block) replication, without registration or an atlas.
+5. **Fetch the transcript tables and boundaries for 3–4 sections** (H21.33.028 1.02.02, a flagged
+   H21.33.025 section, a clean column, H21.33.013 for its L2/3 dip). Only then can Spots in Space or
+   SCALPEL be assessed, detection voids be told from tissue gaps, and real soma size be measured.
+   **This is a download decision for you.**
+
+# 10. Verification of upstream products
+
+```{python}
+#| label: verify
+fro = manifest.verify_frozen()
+man = pd.read_csv(D / "nb11_input_manifest.csv")
+now = manifest.build_manifest()
+same = (man.set_index("path")["sha256"] == now.set_index("path")["sha256"])
+display(fro)
+display(man[["role", "path", "sha256", "upstream_freeze", "matches_freeze"]].assign(unchanged_since_build=man["path"].map(same)))
+assert fro["failures"].sum() == 0, "an upstream frozen product changed"
+assert same.all(), "an input changed since the build"
+md(f"All {int(fro['files'].sum())} files of the {len(fro)} upstream snapshots verify, and all {len(man)} inputs are "
+   f"byte-identical to the build manifest. Build: {build['n_cells']:,} cells, {build['n_sections']} sections, "
+   f"{build['seconds']:.0f} s; environment: Python {build['python']}, scanpy {build['packages']['scanpy']}, "
+   f"squidpy {build['packages']['squidpy']}.")
+```

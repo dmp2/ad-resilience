@@ -1,0 +1,1341 @@
+---
+title: "SEA-AD spatial tissue organization — molecular observations, joint organization, cases and native data"
+subtitle: "Notebook 11b (exploratory extension of the NB11 first look; not frozen) — what the MERFISH panel can and cannot show, how cell number and per-cell yield combine into tissue abundance, how populations co-vary in space, and what the native transcripts and images add"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+jupyter: seaad-spatial
+execute:
+  echo: false
+  warning: false
+  cache: false
+---
+
+::: {.callout-note}
+**Status.** Exploratory extension for scientific review. Not frozen, not committed. It supplements
+`11_seaad_spatial_exploration.qmd` (the first look, amended 2026-12-08), whose reviewed version is
+preserved in `results/frozen/nb11_first_look_20261207/`. Figures: `results/analysis/figures/11_spatial/`
+(`fig19`–`fig29`). Products read here:
+
+* `data/derivatives/sea-ad/spatial_exploration/` (`python -m cli.spatial_mtg_build`; first look);
+* `…/molecular/` (`python -m cli.spatial_mtg_molecular`: panel audit, per-cell totals, gene sums by
+  section × layer/depth × subclass);
+* `…/native_pilot/` (`python -m cli.spatial_mtg_native_pilot`: two sections' native transcripts, image
+  windows, segmented cells, bucket inventory).
+
+Everything else is computed below.
+:::
+
+```{python}
+#| label: setup
+import json, sys, hashlib, warnings
+from pathlib import Path
+import numpy as np, pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.colors import LogNorm, TwoSlopeNorm
+from scipy.stats import spearmanr, kendalltau
+from IPython.display import Markdown, display
+
+warnings.filterwarnings("ignore")
+ROOT = Path.cwd()
+while not (ROOT / ".git").exists():
+    if ROOT.parent == ROOT:
+        raise SystemExit("project root (.git) not found above the working directory")
+    ROOT = ROOT.parent
+sys.path.insert(0, str(ROOT / "src/seaad"))
+from spatial import analysis as an, figures as fg, linkage as lk, manifest, measures as ms, molecular as mo, native as nv
+
+D = ROOT / "data/derivatives/sea-ad/spatial_exploration"
+M = D / "molecular"
+P = D / "native_pilot"
+SNAP = ROOT / "results/frozen/nb11_first_look_20261207"
+FIG = ROOT / "results/analysis/figures/11_spatial"
+FIG.mkdir(parents=True, exist_ok=True)
+plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 200, "font.size": 8, "axes.titlesize": 9,
+                     "axes.spines.top": False, "axes.spines.right": False})
+pd.set_option("display.width", 200)
+pd.set_option("display.max_colwidth", None)
+
+def save(fig, name, dpi=150):
+    """Full-resolution PNG to FIG; a lighter copy embedded in the report (Agg disables inline display)."""
+    import io
+    from IPython.display import Image
+    fig.savefig(FIG / f"{name}.png", bbox_inches="tight")
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    display(Image(data=buf.getvalue()))
+
+def md(text):
+    display(Markdown(text))
+
+def rho(x, y):
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    m = np.isfinite(x) & np.isfinite(y)
+    r, p = spearmanr(x[m], y[m])
+    return r, p, int(m.sum())
+
+def fmt_rho(x, y):
+    r, p, n = rho(x, y)
+    return f"ρ = {r:+.2f} (p = {p:.2g}, n = {n})"
+
+def boot_rho(x, y, B=2000, seed=0):
+    """Donor-level Spearman ρ with a percentile bootstrap interval over donors."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    m = np.isfinite(x) & np.isfinite(y); x, y = x[m], y[m]
+    rng = np.random.default_rng(seed)
+    bs = [spearmanr(x[i], y[i])[0] for i in (rng.integers(0, len(x), len(x)) for _ in range(B))]
+    return spearmanr(x, y)[0], np.nanquantile(bs, 0.025), np.nanquantile(bs, 0.975), len(x)
+
+qc = pd.read_csv(D / "section_qc.csv")
+lc = pd.read_csv(D / "layer_counts.csv.gz")
+dc = pd.read_csv(D / "depth_counts.csv.gz")
+geo = {g["section"]: g for g in json.loads((D / "section_geometry.json").read_text())}
+flags = an.section_flags(qc, lc)
+usable = set(flags.loc[flags["usable_tissue"], "section"])
+L = lk.donor_linkage(pd.read_csv(D / "donor_provider_metadata.csv"), qc)
+ph = L.set_index("donor_id")
+H10 = pd.read_csv(ROOT / manifest.NB10_HANDOFF / "donors.csv").set_index("donor_id")
+cells = pd.read_parquet(D / "cells_annotated.parquet").merge(pd.read_parquet(M / "cell_totals.parquet"), on="row")
+pix = pd.read_parquet(D / "strip_support_pixels.parquet", columns=["section", "x", "y", "depth_anchored"])
+SUB = fg.provider_palettes()["subclass"]
+CASES = {"H21.33.019": "low pathology, low NeuN histology", "H21.33.025": "NB09 A+, every section flagged sparse",
+         "H21.33.013": "first-look L2/3 dip", "H21.33.031": "dense, high pathology, no cognition",
+         "H21.33.040": "within-donor quality contrast"}
+SHOW = "H21.33.031.CX24.MTG.02.007.1.01.01"     # the densest, best-laminated section; whole-section gallery
+```
+
+# Reading guide
+
+The first look established what the sections contain and how they are laminated. This extension
+asks five narrower questions and keeps each answer at the level the data support:
+
+* §0 what changed in the first look, and why;
+* §1–§2 what the panel (140 biological genes and 40 blank barcodes) can show, and what it shows in tissue;
+* §3 how tissue abundance splits into cell number and per-cell yield;
+* §4–§5 how populations and genes co-vary in space, and how robust the anatomy is;
+* §6–§8 the five case donors, a small MERFISH–snRNA comparison, and the native-data pilot;
+* §9 interpretations kept apart, and the evidence register; §10 verification and files.
+
+The final bounded continuation (`11s_seaad_spatial_supplement.qmd`) adds native-data accounting for
+three sections, sampled geometry, within-supertype gradients and integrity checks. Its results are
+entered in the §9 register (entries B7, M1–M8).
+
+Labels used throughout: **observation** (what the data show), **pattern** (an observation that
+recurs over sections or donors), **hypothesis** (a reading the data allow but do not establish),
+**conclusion** (supported against the competing readings listed). Donor-level statements use donors
+as the unit (bootstrap over donors); cells, windows and sections are not independent cognitive
+observations.
+
+# 0. Preservation, verification and corrections to the first look
+
+```{python}
+#| label: snapshot
+ms_ = pd.read_csv(SNAP / "MD5SUMS.txt", sep=r"\s+", names=["md5", "path"], engine="python")
+def md5(p):
+    h = hashlib.md5()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+ms_["snapshot_copy_ok"] = [md5(SNAP / "live" / p) == m for p, m in zip(ms_["path"], ms_["md5"])]
+ms_["live_unchanged"] = [(ROOT / p).exists() and md5(ROOT / p) == m for p, m in zip(ms_["path"], ms_["md5"])]
+assert ms_["snapshot_copy_ok"].all()
+changed = ms_.loc[~ms_["live_unchanged"], "path"].tolist()
+md(f"**Snapshot.** `{SNAP.relative_to(ROOT)}` holds {len(ms_)} files (code, report, figures, atlas, derived tables) "
+   f"and `stated_findings.csv` (F11-01 … F11-19); every snapshot copy matches its recorded checksum. "
+   f"{len(changed)} live files have since been amended (by design): the first-look report and code, the rebuilt "
+   f"derived tables and the regenerated figures. Upstream NB06–10 snapshots are verified in §10.")
+```
+
+**The duplicate-cell defect.** In seven sections the release lists every cell twice at the same
+coordinates. One copy has integer counts and carries the provider's column annotation; the other has
+non-integer counts (median 0.51 × the total, same non-zero genes) and was relabelled independently
+(10 % of pairs differ in subclass, 32 % in supertype). Both copies carry the same provider Cell ID. It
+is not a second measurement. The build now keeps the integer copy only
+(`mtg_merfish.transformed_copies`, an exact integer test; 234,737 rows removed, 1,652,992 cells remain).
+An earlier render of this report gave 1,653,046. The 54 extra were copy rows whose rescaled totals lie
+within `np.isclose` tolerance of an integer, which the first rule kept; the reconciliation is in 11s
+§3.1. Column measures
+were never affected; whole-section totals, section median spots and neighbour counts were.
+
+```{python}
+#| label: before-after
+old_qc = pd.read_csv(SNAP / "live/data/derivatives/sea-ad/spatial_exploration/section_qc.csv")
+aff = qc.loc[qc["n_transformed_copies_dropped"] > 0, "section"]
+t = old_qc.set_index("section").loc[aff, ["n_cells", "median_spots"]].join(
+    qc.set_index("section").loc[aff, ["n_cells", "median_spots", "n_transformed_copies_dropped"]], lsuffix=" (first look)", rsuffix=" (now)")
+display(t.round(1))
+old_nb = pd.read_csv(SNAP / "live/data/derivatives/sea-ad/spatial_exploration/nb11_neighbourhood_donor.csv").set_index("donor_id")
+new_nb = pd.read_csv(D / "nb11_neighbourhood_donor.csv").set_index("donor_id")
+def rr(df, a, b):
+    return rho(df[a], df[b])[0]
+corr = pd.DataFrame({
+    "statement": ["Exc-depleted share of cortex, range", "Exc-depleted share: lowest donor",
+                  "Inh-around-Exc ratio vs Global pTau PS", "Exc-depleted share vs Global pTau PS",
+                  "Exc-depleted share vs CASI resilience"],
+    "first look": [f"{old_nb['depleted'].min():.1%} – {old_nb['depleted'].max():.1%}", old_nb["depleted"].idxmin(),
+                   f"{rr(old_nb, 'ratio', 'global_ptau_ps'):+.2f}", f"{rr(old_nb, 'depleted', 'global_ptau_ps'):+.2f}",
+                   f"{rr(old_nb, 'depleted', 'casi'):+.2f}"],
+    "now": [f"{new_nb['depleted'].min():.1%} – {new_nb['depleted'].max():.1%}", new_nb["depleted"].idxmin(),
+            f"{rr(new_nb, 'ratio', 'global_ptau_ps'):+.2f}", f"{rr(new_nb, 'depleted', 'global_ptau_ps'):+.2f}",
+            f"{rr(new_nb, 'depleted', 'casi'):+.2f}"]})
+display(corr)
+```
+
+Other first-look numbers that moved (all now corrected in the first-look text): broad deviation
+components vs median spots ρ +0.56 to +0.72 (was +0.53 to +0.69); median spots vs QNP NeuN density
+ρ 0.57 (was 0.53). The first look's lowest depleted-share donor (H21.33.031) was a duplicate artefact.
+The squidpy statement "off-diagonal z > 3: 9 % → 0 %" rounded 2 of 420 ordered pairs to zero: one
+unordered pair, endothelial–VLMC, stays strongly enriched under the depth-conditioned null (z ≈ 13; §9).
+Unchanged: the layer-density associations, ICCs, the cell-/tissue-centred ratios, the hull fraction.
+
+# 1. What the panel can measure
+
+```{python}
+#| label: panel
+fa = pd.read_csv(M / "feature_panel_audit.csv")
+genes = fa.loc[fa["kind"] == "gene", "feature"].tolist()
+col = cells[cells["selected"]]
+blank_share = col["blank_spots"].sum() / (col["blank_spots"].sum() + col["gene_spots"].sum())
+md(f"**{(fa['kind'] == 'gene').sum()} biological genes and {(fa['kind'] == 'blank').sum()} blank barcodes.** Blanks are "
+   f"{blank_share:.2%} of column spots. Each cell's `Number of spots` includes its blanks; `Genes detected` "
+   f"counts spots, not distinct genes (median {np.median(col['n_genes']):.0f} vs "
+   f"{np.median(col['genes_detected_n']):.0f} distinct genes with ≥ 1 spot). `Cell volume` exists only for "
+   "column cells.")
+g = fa[fa["kind"] == "gene"]
+md(f"The panel is a **cell-typing panel**: median specificity τ across subclasses {g['tau_subclass'].median():.2f}; "
+   f"{(g['tau_subclass'] > 0.8).sum()} of {len(g)} genes have τ > 0.8. Top subclass of each gene: "
+   + ", ".join(f"{k} {v}" for k, v in g['top_subclass'].value_counts().head(8).items()) + ".")
+cov = pd.read_csv(M / "programme_panel_coverage.csv")
+keep = cov.sort_values(["system", "share_on_panel"], ascending=[True, False])
+display(keep[["system", "programme", "n_genes", "n_on_panel", "genes_on_panel"]].fillna("").reset_index(drop=True))
+```
+
+```{python}
+#| label: fig19
+#| fig-cap: "Figure 19. What the panel can show. (a) Per-gene specificity across 24 subclasses (τ; 0 = uniform, 1 = one subclass) against mean spots per column cell, coloured by the class of the top subclass; the 24 genes used in the gallery are labelled. (b) Blank spots per cell against gene spots per column cell (2-D histogram, log): blanks scale with the cell's total, a per-cell false-positive floor of about 1.5 %. (c) Panel coverage of the NB07–10 programmes and descriptive GO sets: genes on panel / genes in set."
+fig, ax = plt.subplots(1, 3, figsize=(17, 5), gridspec_kw={"width_ratios": [1.2, 1, 1.3]})
+cls_of = cells.drop_duplicates("subclass").set_index("subclass")["cls"].astype(str)
+gc = {"Exc": "#1b9e77", "Inh": "#d95f02", "NonN": "#7570b3"}
+cc_ = g["top_subclass"].map(cls_of).map(gc)
+ax[0].scatter(g["mean_spots_per_cell"], g["tau_subclass"], c=cc_, s=14)
+for _, r in g[g["showcase"].notna()].iterrows():
+    ax[0].annotate(r["feature"], (r["mean_spots_per_cell"], r["tau_subclass"]), fontsize=6, xytext=(2, 2), textcoords="offset points")
+ax[0].set_xscale("log"); ax[0].set_xlabel("mean spots per column cell"); ax[0].set_ylabel("τ across subclasses")
+for k, v in gc.items():
+    ax[0].scatter([], [], c=v, label=f"top subclass {k}")
+ax[0].legend(frameon=False, fontsize=7); ax[0].set_title("(a) genes")
+h = ax[1].hist2d(np.log10(col["gene_spots"] + 1), col["blank_spots"], bins=[60, np.arange(-0.5, 15.5, 1)], norm=LogNorm(), cmap="Greys")
+xs = np.linspace(1, 3, 50)
+ax[1].plot(xs, 10 ** xs * blank_share / (1 - blank_share), c="r", lw=1, label=f"{blank_share:.1%} of total")
+ax[1].set_xlabel("log10 (gene spots + 1) per cell"); ax[1].set_ylabel("blank spots per cell"); ax[1].legend(frameon=False)
+ax[1].set_title("(b) blanks")
+cv = cov.sort_values("share_on_panel")
+ax[2].barh(cv["programme"], cv["n_on_panel"] / cv["n_genes"], color=np.where(cv["n_on_panel"] == 0, "#bbbbbb", "k"))
+for i, (n, k) in enumerate(zip(cv["n_genes"], cv["n_on_panel"])):
+    ax[2].text(max(k / n, 0) + 0.005, i, f"{k}/{n}", va="center", fontsize=5)
+ax[2].tick_params(axis="y", labelsize=5); ax[2].set_xlabel("share of set on panel"); ax[2].set_title("(c) programme coverage (grey = none)")
+fig.tight_layout()
+save(fig, "fig19_panel_audit")
+```
+
+**What can be examined.** Neuronal identity (RBFOX3, the NeuN gene; SATB2), excitatory lamination
+(CUX2, RORB, FEZF2), inhibitory identity and lineage (GAD2, SLC32A1, LHX6, PVALB, VIP, NPY; **SST is
+not on the panel**), glial identity (ETNPPL, SLC14A1 astrocytes; MOG oligodendrocytes; TNR OPC;
+CD74 microglia/PVM; DCN fibroblasts/VLMC), and a broad set of synaptic, channel and adhesion genes
+(synaptic signalling 33/834 GO genes; synapse organization 19/583).
+
+**What cannot.** Axo-dendritic transport (0/86), oxidative phosphorylation, respiratory-chain
+assembly and mitochondrial translation (0), the unfolded-protein and integrated stress responses and
+lysosomal transport (0), chaperone-mediated folding (1/73, CD74, which on this panel is a microglial
+identity gene), synapse maintenance (1/31, CBLN2), and the Sun 2023 MG4 lipid-processing state
+(2/179, RGS12 and ZNF804A, both expressed mainly in neurons here). These are recorded as **not
+measured**: inadequate panel coverage, not evidence that the processes are absent or unchanged. No
+surrogate scores are built from one or two genes. The NB07–10 energetic and maintenance findings
+therefore cannot be checked in this tissue.
+
+# 2. Molecular gallery
+
+Twelve genes chosen to span categories (identity, lamination, inhibitory lineage, glia, synaptic,
+broad neuronal) plus each cell's total gene spots and blank spots. One whole section, one physical
+scale, **one shared logarithmic colour scale for the 12 genes** (spots per cell 1–64); totals and
+blanks use their own ranges (stated on the panels). Each dot is a segmented cell; colour is its spot
+count, not an expression level independent of segmentation.
+
+```{python}
+#| label: fig20
+#| fig-cap: "Figure 20. Whole-section gallery (H21.33.031 1.01.01; 64,161 cells; provider column outlined in cyan). Panels a–l share one log colour scale (spots per cell, 1–64); m–n use their own (stated). Cells are drawn in increasing order so that high values sit on top."
+GAL = ["RBFOX3", "CUX2", "RORB", "FEZF2", "GAD2", "PVALB", "ETNPPL", "MOG", "CD74", "TNR", "GRIN2A", "DCLK1"]
+d = cells[cells["section"] == SHOW]
+fig, axs = plt.subplots(4, 4, figsize=(18, 17))
+norm = LogNorm(1, 64)
+NORMS = {"gene_spots": LogNorm(10, 1000), "blank_spots": LogNorm(1, 16)}
+handles = {}
+for k, (a, gname) in enumerate(zip(axs.ravel(), GAL + ["gene_spots", "blank_spots"])):
+    v = d[gname].to_numpy(float)
+    o = np.argsort(v)
+    nm = NORMS.get(gname, norm)
+    handles[gname] = a.scatter(d["x"].to_numpy()[o], d["y"].to_numpy()[o], c=np.clip(v[o], nm.vmin, None), s=0.25,
+                               cmap="magma", norm=nm, rasterized=True)
+    fg.ring_line(a, geo[SHOW]["selection_ring"], color="c", lw=0.8)
+    a.set_aspect("equal"); a.invert_yaxis(); a.set_xticks([]); a.set_yticks([])
+    cat = fa.set_index("feature")["showcase"].get(gname, "")
+    lab = {"gene_spots": "total gene spots / cell", "blank_spots": "blank spots / cell"}.get(gname, f"{gname}: {cat}")
+    a.set_title(f"({chr(97 + k)}) {lab}", fontsize=8)
+x0_, y1_ = d["x"].min(), d["y"].max()
+axs[0, 0].plot([x0_, x0_ + 1000], [y1_ + 200] * 2, c="k", lw=3)
+axs[0, 0].text(x0_, y1_ + 550, "1 mm", fontsize=7)
+for a in axs.ravel()[14:]:
+    a.axis("off")
+for a, gname, lab, yy in [(axs[3, 2], "DCLK1", "panels a–l: spots per cell (shared)", 0.7),
+                          (axs[3, 2], "gene_spots", "panel m: total gene spots per cell", 0.35),
+                          (axs[3, 3], "blank_spots", "panel n: blank spots per cell", 0.7)]:
+    fig.colorbar(handles[gname], cax=a.inset_axes([0.05, yy, 0.85, 0.06]), orientation="horizontal", label=lab)
+fig.tight_layout()
+save(fig, "fig20_gene_gallery")
+```
+
+**Observations (one section).** The laminar genes trace a continuous, folded cortical ribbon that
+extends far beyond the provider column: CUX2 marks the upper layers, RORB a narrow L4 band, FEZF2 the
+deep layers, MOG the white matter. A cell-sparse band with CUX2 on both sides runs into the tissue
+(upper centre); its layer order is mirrored across it, as expected of a sulcus with two opposed
+banks. GAD2 and PVALB are scattered across the grey matter (PVALB concentrated in L4–L5). ETNPPL and
+CD74 are spread over grey and white matter (CD74 brightest in the sulcal band); MOG marks white matter.
+TNR's top subclass is OPC, but most cells carry a few spots, so its map is broad grey matter: a
+gene's top subclass does not make its whole-section map a map of that population. Total spots per
+cell are lower in white matter and higher in deep grey matter: part of every gene's map is the
+per-cell total. Blank spots follow the total (Figure 19b).
+
+```{python}
+#| label: fig21
+#| fig-cap: "Figure 21. Depth profiles within populations, across sections. Mean spots per cell of each gene within one population, against layer-anchored depth (0 = pia, 1 = L6|WM), one thin line per tissue-usable section (bins with ≥ 10 cells), cohort median in black. Panels a–k share one log axis (0.05–100 spots per cell); bins with no spot are left blank. The last panel (own axis, 20–1000) is the total gene spots per cell for the three classes, to show how much of every gene profile is the per-cell total."
+dg = pd.read_parquet(M / "depth_gene_sums.parquet")
+dg["depth_bin"] = pd.to_numeric(dg["depth_bin"], errors="coerce")   # stored as text labels of the bin's lower edge
+dg = dg[dg["section"].isin(usable) & dg["depth_bin"].between(0, 1.1)]
+def prof(pop_col, pop, gene):
+    x = dg[dg[pop_col] == pop].groupby(["section", "depth_bin"])[[gene, "n_cells"]].sum().reset_index()
+    x = x[x["n_cells"] >= 10]
+    x["v"] = x[gene] / x["n_cells"]
+    return x.pivot(index="depth_bin", columns="section", values="v")
+PANELS = [("cls", "Exc", "RBFOX3"), ("cls", "Exc", "CUX2"), ("cls", "Exc", "RORB"), ("cls", "Exc", "FEZF2"),
+          ("cls", "Exc", "GRIN2A"), ("cls", "Exc", "DCLK1"), ("cls", "Inh", "GAD2"), ("cls", "Inh", "PVALB"),
+          ("subclass", "Astrocyte", "ETNPPL"), ("subclass", "Microglia-PVM", "CD74"), ("subclass", "Oligodendrocyte", "MOG")]
+fig, axs = plt.subplots(3, 4, figsize=(17, 11))
+recur = []
+for a, (pc, pop, gname) in zip(axs.ravel(), PANELS):
+    W = prof(pc, pop, gname)
+    W = W.where(W > 0)                      # zero means no spot in that bin; not drawable on a log axis
+    a.plot(W.index, W.to_numpy(), c="0.6", lw=0.4, alpha=0.6)
+    med = W.median(1)
+    a.plot(med.index, med, c="k", lw=2)
+    a.set_yscale("log"); a.set_ylim(0.05, 100); a.set_title(f"{gname} in {pop}")
+    rs = [np.corrcoef(np.log(W[s] + 0.05).dropna(), np.log(med + 0.05).reindex(W[s].dropna().index))[0, 1]
+          for s in W.columns if W[s].notna().sum() >= 8]
+    recur.append({"gene": gname, "population": pop, "sections": len(rs), "median r with cohort profile": np.median(rs),
+                  "sections with r > 0.5": np.mean(np.array(rs) > 0.5), "peak depth (cohort)": med.idxmax(),
+                  "max/min of cohort profile": med.max() / max(med.min(), 1e-3)})
+a = axs.ravel()[-1]
+for cl, c in gc.items():
+    W = dg[dg["cls"] == cl].groupby(["section", "depth_bin"])[["gene_total", "n_cells"]].sum().reset_index()
+    W = W[W["n_cells"] >= 10].assign(v=lambda x: x["gene_total"] / x["n_cells"]).pivot(index="depth_bin", columns="section", values="v")
+    a.plot(W.index, W.to_numpy(), c=c, lw=0.3, alpha=0.4)
+    a.plot(W.index, W.median(1), c=c, lw=2, label=cl)
+a.set_yscale("log"); a.set_ylim(20, 1000)
+a.legend(frameon=False); a.set_title("total gene spots per cell (own axis: 20–1000)")
+for a in axs[-1]:
+    a.set_xlabel("layer-anchored depth")
+for a in axs[:, 0]:
+    a.set_ylabel("spots per cell")
+fig.tight_layout()
+save(fig, "fig21_gene_depth_profiles")
+display(pd.DataFrame(recur).round(2))
+```
+
+**Patterns.** The laminar genes have depth profiles that recur in every section (table: median
+correlation 0.97–0.98 of each section's log profile with the cohort profile) and vary about 100-fold
+or more with depth **within** the excitatory class. RBFOX3 and the broad synaptic genes (GRIN2A,
+DCLK1) vary 4–6-fold, and much of that follows the per-cell total (last panel). PVALB within
+inhibitory cells peaks mid-depth (L4–L5). Glial identity genes are nearly flat over grey matter (CD74
+and MOG vary < 1.4-fold, so their low profile correlations reflect flatness, not irreproducibility).
+Between sections, whole profiles shift up and down together on the log axis: that offset is the
+section's per-cell yield (§3), not a change in shape.
+
+# 3. Cell number, per-cell yield and tissue abundance
+
+On one cell set and one support (column cortex, L1–L6 of tissue-usable sections, pooled per donor),
+assigned spots per mm² of tissue is exactly the product of cells per mm² and spots per cell:
+
+$$\log_{10}\frac{\text{spots}}{\text{mm}^2} = \log_{10}\frac{\text{cells}}{\text{mm}^2} + \log_{10}\frac{\text{spots}}{\text{cell}}.$$
+
+The variance of tissue abundance across donors therefore splits into a density share, a per-cell
+share and twice their covariance. Relative composition (a gene's share of a population's spots) is
+a fourth quantity. Unassigned transcripts are not in the h5ad; they appear only in §8.
+
+```{python}
+#| label: decomposition
+lg = pd.read_parquet(M / "layer_gene_sums.parquet")
+area = lc.drop_duplicates(["section", "layer"])[["section", "layer", "area_mm2"]]
+lg = lg[lg["section"].isin(usable)].merge(area, on=["section", "layer"])
+lg["donor_id"] = lg["section"].str[:10]
+CORTEX = an.CORTEX
+support = lg[lg["layer"].isin(CORTEX)].drop_duplicates(["section", "layer"]).groupby("donor_id")["area_mm2"].sum()
+def pool(pc, pop, gene, layers=CORTEX):
+    x = lg[(lg[pc] == pop) & lg["layer"].isin(layers)]
+    return mo.decompose(x.groupby("donor_id")["n_cells"].sum(), x.groupby("donor_id")[gene].sum(), support)
+DEC = [("cls", "Exc", "gene_total"), ("cls", "Inh", "gene_total"), ("cls", "NonN", "gene_total"),
+       ("cls", "Exc", "RBFOX3"), ("cls", "Exc", "GRIN2A"), ("subclass", "L2/3 IT", "CUX2"), ("cls", "Inh", "GAD2"),
+       ("subclass", "Astrocyte", "ETNPPL"), ("subclass", "Microglia-PVM", "CD74"), ("subclass", "Oligodendrocyte", "MOG")]
+store, rows = {}, []
+for pc, pop, gname in DEC:
+    dd = pool(pc, pop, gname)
+    assert np.allclose(dd["log10_per_area"], dd["log10_density"] + dd["log10_per_cell"])
+    store[(pop, gname)] = dd
+    v = dd[["log10_density", "log10_per_cell", "log10_per_area"]].var()
+    cv_ = dd[["log10_density", "log10_per_cell"]].cov().iloc[0, 1]
+    rows.append({"population": pop, "gene": gname.replace("gene_total", "all genes"), "donors": len(dd),
+                 "fold range spots/mm²": 10 ** (dd["log10_per_area"].max() - dd["log10_per_area"].min()),
+                 "density share": v["log10_density"] / v["log10_per_area"], "per-cell share": v["log10_per_cell"] / v["log10_per_area"],
+                 "2·cov share": 2 * cv_ / v["log10_per_area"],
+                 "ρ density, per-cell": rho(dd["log10_density"], dd["log10_per_cell"])[0]})
+DT = pd.DataFrame(rows)
+display(DT.round(2))
+```
+
+```{python}
+#| label: fig22
+#| fig-cap: "Figure 22. The same tissue abundance from different combinations. (a, b) Donor cells per mm² against spots per cell for RBFOX3 in excitatory neurons and CD74 in microglia/PVM (log axes); dashed diagonals are lines of equal spots per mm² (iso-abundance), so donors on one diagonal have the same tissue abundance by different routes; case donors labelled. (c) Variance shares of log spots per mm² across donors (a negative covariance share, CD74, is drawn to the right of 1 and subtracts). (d) Per-cell yield is shared across classes: total spots per excitatory vs per inhibitory cell, per donor. (e) Three RBFOX3 quantities against QNP NeuN-positive density (donor Spearman ρ with 95 % bootstrap interval over donors)."
+fig = plt.figure(figsize=(19, 9))
+gs = fig.add_gridspec(2, 4)
+def iso(ax, d):
+    lo, hi = d["log10_per_area"].min(), d["log10_per_area"].max()
+    xr = np.array([d["cells_per_mm2"].min() / 1.3, d["cells_per_mm2"].max() * 1.3])
+    for lv in np.linspace(lo, hi, 5):
+        ax.plot(xr, 10 ** lv / xr, ls="--", c="0.75", lw=0.7)
+for k, (key, title) in enumerate([(("Exc", "RBFOX3"), "(a) RBFOX3 in Exc"), (("Microglia-PVM", "CD74"), "(b) CD74 in microglia/PVM")]):
+    a = fig.add_subplot(gs[0, k]); dd = store[key]
+    iso(a, dd)
+    sc = a.scatter(dd["cells_per_mm2"], dd["spots_per_cell"], c=dd["log10_per_area"], cmap="viridis", s=24, zorder=3)
+    for dn in CASES:
+        if dn in dd.index:
+            a.annotate(dn[4:], (dd.loc[dn, "cells_per_mm2"], dd.loc[dn, "spots_per_cell"]), fontsize=6, xytext=(3, 3), textcoords="offset points")
+    a.set_xscale("log"); a.set_yscale("log"); a.set_xlabel("cells / mm²"); a.set_ylabel("spots per cell")
+    for ax_ in (a.xaxis, a.yaxis):
+        ax_.set_major_formatter(matplotlib.ticker.LogFormatter(labelOnlyBase=False, minor_thresholds=(2, 0.4)))
+        ax_.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    a.set_ylim(dd["spots_per_cell"].min() / 1.3, dd["spots_per_cell"].max() * 1.3)
+    fig.colorbar(sc, ax=a, shrink=0.7, label="log10 spots / mm²"); a.set_title(title)
+a = fig.add_subplot(gs[0, 2:])
+lab = DT["population"] + ": " + DT["gene"]
+a.barh(lab, DT["density share"], color="#1b9e77", label="density")
+a.barh(lab, DT["per-cell share"], left=DT["density share"], color="#d95f02", label="per-cell yield")
+a.barh(lab, DT["2·cov share"], left=DT["density share"] + DT["per-cell share"], color="#7570b3", label="2·covariance")
+a.axvline(1, c="k", lw=0.5); a.legend(frameon=False, ncol=3, fontsize=7); a.set_title("(c) variance shares of log spots / mm²")
+a = fig.add_subplot(gs[1, 0])
+pc_ = pd.DataFrame({k: store[(k, "gene_total")]["spots_per_cell"] for k in ["Exc", "Inh", "NonN"]})
+a.scatter(pc_["Exc"], pc_["Inh"], c="k", s=16)
+a.set_xlabel("spots per Exc cell"); a.set_ylabel("spots per Inh cell"); a.set_title("(d) " + fmt_rho(pc_["Exc"], pc_["Inh"]), fontsize=8)
+a = fig.add_subplot(gs[1, 1])
+a.scatter(pc_["Exc"], pc_["NonN"], c="k", s=16)
+a.set_xlabel("spots per Exc cell"); a.set_ylabel("spots per non-neuronal cell"); a.set_title(fmt_rho(pc_["Exc"], pc_["NonN"]), fontsize=8)
+a = fig.add_subplot(gs[1, 2:])
+rb = store[("Exc", "RBFOX3")]; tot = store[("Exc", "gene_total")]
+q = ph["qnp_neun_density"].reindex(rb.index)
+qs = {"cells / mm² (Exc)": rb["cells_per_mm2"], "RBFOX3 spots per Exc cell": rb["spots_per_cell"],
+      "RBFOX3 spots / mm²": rb["spots_per_mm2"], "RBFOX3 share of Exc spots": rb["spots"] / tot["spots"],
+      "all spots per Exc cell": tot["spots_per_cell"]}
+bt = pd.DataFrame([dict(zip(["rho", "lo", "hi", "n"], boot_rho(v, q))) for v in qs.values()], index=list(qs))
+a.errorbar(bt["rho"], range(len(bt)), xerr=[bt["rho"] - bt["lo"], bt["hi"] - bt["rho"]], fmt="o", c="k")
+a.set_yticks(range(len(bt)), bt.index); a.axvline(0, c="0.5", lw=0.5); a.set_xlim(-1, 1)
+a.set_xlabel(f"Spearman ρ with QNP NeuN+ / mm² (n = {int(bt['n'].iloc[0])} donors)"); a.set_title("(e) RBFOX3 quantities vs NeuN histology")
+fig.tight_layout()
+save(fig, "fig22_decomposition")
+display(bt.round(2))
+```
+
+**Observations.**
+
+* The split differs by gene and population. **Per-cell yield** dominates the donor-to-donor range of
+  tissue abundance for the class totals of neurons, GRIN2A, GAD2 and ETNPPL; **density** dominates
+  for CD74 in microglia, MOG in oligodendrocytes and CUX2 in L2/3 IT; RBFOX3 in excitatory neurons
+  and the non-neuronal total are split about evenly. Except for CD74, density and per-cell yield
+  co-vary positively (the covariance share is 25–40 %), so the two routes are not independent.
+  Panels a–b show the consequence: donors on the same iso-abundance line got there by different
+  routes.
+* Per-cell yield is **shared across classes** (panel d): donors with high spots per excitatory cell
+  also have high spots per inhibitory and per non-neuronal cell. A donor-wide yield factor of that
+  kind is what tissue condition, fixation or imaging would produce; it is equally what a donor-wide
+  biological difference in RNA content would produce. These data do not separate the two.
+* **Relative and absolute quantities can disagree in sign** (panel e). RBFOX3 per mm² and per
+  excitatory cell rise with QNP NeuN density, but RBFOX3's *share* of excitatory spots falls, because
+  the share is lowest where the total per cell is highest. A relative measure is not a cleaner
+  measure of the same thing; it is a different quantity.
+
+No adjustment for spots per cell is applied anywhere here: per-cell yield is reported as a quantity,
+not removed as a nuisance.
+
+# 4. Joint spatial organization
+
+Smoothed fields on the column support: Gaussian-kernel counts divided by the smoothed observed support
+(cells per mm² of observed tissue; NaN where the kernel sees < 30 % support), at σ = 50 µm and
+150 µm, restricted to cortex below L1 (anchored depth 0.12–1.0). Only cells inside the column support enter
+the fields (the support is the kernel's denominator). Correlations between two fields are reported raw and
+after removing each field's laminar profile (means in 0.025 depth bins, interpolated between bin centres). The laminar profile that
+depth conditioning removes is itself the strongest joint organization in cortex (Figure 21); the
+conditioned correlation asks only what co-varies *beyond* it.
+
+```{python}
+#| label: fields
+PX = 20.0
+sec_fields = sorted(s for s in usable if geo[s]["curves"] is not None)
+def fields(s, sig):
+    org, shape, sup, dep = mo.column_raster(pix, s, PX)
+    d = cells[(cells["section"] == s) & cells["in_strip"].fillna(False).astype(bool)]      # only cells on the support the kernel is normalized by
+    xy = d[["x", "y"]].to_numpy()
+    F = lambda w: mo.smoothed_field(mo.binned(xy, np.asarray(w, float), org, shape, PX), sup, sig, PX)
+    isE, isI = (d["cls"] == "Exc").to_numpy(), (d["cls"] == "Inh").to_numpy()
+    out = {"Exc": F(isE), "Inh": F(isI), "NonN": F(d["cls"] == "NonN"), "Astro": F(d["subclass"] == "Astrocyte"),
+           "Micro": F(d["subclass"] == "Microglia-PVM"), "CD74": F(d["CD74"]),
+           "Exc_spots": F(isE * d["gene_spots"].to_numpy()), "Inh_spots": F(isI * d["gene_spots"].to_numpy()),
+           "RBFOX3_Exc": F(isE * d["RBFOX3"].to_numpy())}
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out["Exc_per_cell"] = out["Exc_spots"] / out["Exc"]
+        out["Inh_per_cell"] = out["Inh_spots"] / out["Inh"]
+        out["RBFOX3_per_Exc"] = out["RBFOX3_Exc"] / out["Exc"]
+    return out, dep, sup
+PAIRS = [("Exc", "Inh"), ("Exc", "NonN"), ("Exc", "Astro"), ("Exc", "Micro"), ("Micro", "CD74"),
+         ("Exc_per_cell", "Inh_per_cell"), ("Exc", "Exc_per_cell"), ("Exc", "RBFOX3_per_Exc")]
+rows = []
+for s in sec_fields:
+    for sig in (50, 150):
+        f, dep, sup = fields(s, sig)
+        m = sup & np.isfinite(dep) & (dep >= 0.12) & (dep <= 1.0)
+        dm = dep[m]
+        for a_, b_ in PAIRS:
+            x, y = f[a_][m], f[b_][m]
+            ok = np.isfinite(x) & np.isfinite(y)
+            if ok.sum() < 200:
+                continue
+            rx, ry = mo.depth_residual(x[ok], dm[ok]), mo.depth_residual(y[ok], dm[ok])
+            neff = np.nanmean(x[ok]) * 4 * np.pi * sig ** 2 / 1e6 if a_ in ("Exc", "Micro") else np.nan
+            rows.append({"section": s, "sigma": sig, "pair": f"{a_} ~ {b_}", "r raw": np.corrcoef(x[ok], y[ok])[0, 1],
+                         "r depth-conditioned": np.corrcoef(rx, ry)[0, 1], "pixels": int(ok.sum()),
+                         "CV of residual (first field)": np.std(rx) / np.mean(x[ok]), "Poisson CV": 1 / np.sqrt(neff)})
+FC = pd.DataFrame(rows)
+FC.to_csv(D / "nb11b_field_correlations.csv", index=False)
+summ = FC.groupby(["pair", "sigma"])[["r raw", "r depth-conditioned"]].median().unstack("sigma").round(2)
+summ["sections"] = FC[FC["sigma"] == 150].groupby("pair").size()
+display(summ)
+```
+
+```{python}
+#| label: shuffle-null
+rng = np.random.default_rng(1)
+rows = []
+for s in sec_fields:
+    org, shape, sup, dep = mo.column_raster(pix, s, PX)
+    m = sup & np.isfinite(dep) & (dep >= 0.12) & (dep <= 1.0)
+    dm = dep[m]
+    d = cells[(cells["section"] == s) & cells["in_strip"].fillna(False).astype(bool)]
+    xy = d[["x", "y"]].to_numpy(); lab = d["cls"].astype(str).to_numpy()
+    bins = np.floor(np.nan_to_num(d["depth_anchored"].to_numpy(), nan=-1) / 0.05)
+    def corr(l):
+        fE = mo.smoothed_field(mo.binned(xy, (l == "Exc").astype(float), org, shape, PX), sup, 150)[m]
+        fO = mo.smoothed_field(mo.binned(xy, (l != "Exc").astype(float), org, shape, PX), sup, 150)[m]
+        ok = np.isfinite(fE) & np.isfinite(fO)
+        return np.corrcoef(mo.depth_residual(fE[ok], dm[ok]), mo.depth_residual(fO[ok], dm[ok]))[0, 1]
+    nulls = []
+    for _ in range(5):
+        l2 = lab.copy()
+        for b in np.unique(bins):
+            i = np.flatnonzero(bins == b); l2[i] = rng.permutation(l2[i])
+        nulls.append(corr(l2))
+    rows.append({"section": s, "observed": corr(lab), "null mean": np.mean(nulls), "null sd": np.std(nulls)})
+NL = pd.DataFrame(rows)
+NL.to_csv(D / "nb11b_label_shuffle_null.csv", index=False)
+```
+
+```{python}
+#| label: fig23
+#| fig-cap: "Figure 23. Joint organization in one column and across sections. (a–d) H21.33.031 1.01.01 column at σ = 150 µm: excitatory and inhibitory density (cells / mm² of observed support), excitatory spots per cell, and microglial density; (e–f) the excitatory and inhibitory fields after removing their laminar profiles (local high and low regions relative to the laminar profile; common symmetric scale). (g) Field correlations across sections, raw vs depth-conditioned, at σ = 150 µm (filled) and 50 µm (open), median and IQR over sections. (h) Excitatory vs non-excitatory field correlation after depth conditioning, observed vs a null that shuffles class labels among cells of the same depth bin (positions kept), one point per section. (i) Tangential variability: CV of the depth-conditioned excitatory field against the Poisson expectation for the same kernel and density."
+f, dep, sup = fields(SHOW, 150)
+m = sup & np.isfinite(dep) & (dep >= 0.12) & (dep <= 1.0)
+def resid(F):
+    R = np.full(F.shape, np.nan)
+    ok = m & np.isfinite(F)
+    R[ok] = mo.depth_residual(F[ok], dep[ok]) / np.nanmean(F[ok])
+    return R
+fig = plt.figure(figsize=(20, 12))
+gs = fig.add_gridspec(2, 6, height_ratios=[1.25, 1])
+for k, (name, lab_, cmap, nrm) in enumerate([("Exc", "Exc / mm²", "Blues", None), ("Inh", "Inh / mm²", "Oranges", None),
+                                             ("Exc_per_cell", "spots per Exc cell", "magma", None), ("Micro", "microglia / mm²", "Greens", None)]):
+    a = fig.add_subplot(gs[0, k])
+    im = a.imshow(np.where(sup, f[name], np.nan), cmap=cmap, origin="upper"); a.set_xticks([]); a.set_yticks([])
+    fig.colorbar(im, ax=a, shrink=0.5, label=lab_); a.set_title(f"({'abcd'[k]}) {name.replace('_', ' ')}")
+for k, name in enumerate(["Exc", "Inh"]):
+    a = fig.add_subplot(gs[0, 4 + k])
+    im = a.imshow(resid(f[name]), cmap="RdBu_r", norm=TwoSlopeNorm(0, -0.6, 0.6)); a.set_xticks([]); a.set_yticks([])
+    fig.colorbar(im, ax=a, shrink=0.5, label="(field − depth mean) / mean"); a.set_title(f"({'ef'[k]}) {name}, depth-conditioned")
+a = fig.add_subplot(gs[1, :2])
+for j, (sig, fill) in enumerate([(150, True), (50, False)]):
+    g_ = FC[FC["sigma"] == sig].groupby("pair")
+    for i, (pr, gg) in enumerate(g_):
+        for col_, c, off in [("r raw", "0.5", -0.12), ("r depth-conditioned", "k", 0.12)]:
+            q_ = gg[col_].quantile([0.25, 0.5, 0.75]).to_numpy()
+            y = i + off + (0.04 if sig == 50 else 0)
+            a.plot(q_[[0, 2]], [y, y], c=c, lw=1)
+            a.scatter(q_[1], y, facecolor=c if fill else "none", edgecolor=c, s=22, zorder=3)
+    if j == 0:
+        a.set_yticks(range(len(g_)), list(g_.groups))
+a.scatter([], [], c="0.5", label="raw"); a.scatter([], [], c="k", label="depth-conditioned")
+a.scatter([], [], facecolor="none", edgecolor="k", label="σ = 50 µm (open)")
+a.axvline(0, c="0.5", lw=0.5); a.legend(frameon=False, fontsize=7, loc="lower left"); a.set_xlabel("field correlation (median, IQR over sections)")
+a.set_title("(g) pairs of fields")
+a = fig.add_subplot(gs[1, 2:4])
+a.errorbar(NL["null mean"], NL["observed"], xerr=2 * NL["null sd"], fmt="o", c="k", ms=3, lw=0.5)
+lim = [min(NL[["observed", "null mean"]].min()) - 0.05, 1]
+a.plot(lim, lim, c="0.5", ls="--", lw=0.7); a.set_xlabel("null: labels shuffled within depth bins"); a.set_ylabel("observed")
+a.set_title(f"(h) Exc ~ non-Exc, depth-conditioned, σ = 150 µm: observed < null in {np.mean(NL['observed'] < NL['null mean']):.0%} of {len(NL)} sections", fontsize=8)
+a = fig.add_subplot(gs[1, 4:])
+cv_ = FC[(FC["sigma"] == 150) & (FC["pair"] == "Exc ~ Inh")]
+a.scatter(cv_["Poisson CV"], cv_["CV of residual (first field)"], c="k", s=12)
+a.plot([0, 0.3], [0, 0.3], c="0.5", ls="--", lw=0.7); a.set_xlabel("Poisson CV (counting noise only)"); a.set_ylabel("observed CV, depth-conditioned Exc field")
+a.set_title("(i) tangential variability vs counting noise")
+fig.tight_layout()
+save(fig, "fig23_joint_fields")
+md(f"Label-shuffle null: observed {NL['observed'].median():.2f} vs null {NL['null mean'].median():.2f} (medians over "
+   f"{len(NL)} sections). Tangential CV of the depth-conditioned excitatory field at σ = 150 µm: median "
+   f"{cv_['CV of residual (first field)'].median():.2f} vs Poisson {cv_['Poisson CV'].median():.2f}.")
+```
+
+**Observations and limits.**
+
+* **Once lamination is removed, populations barely co-vary tangentially.** Depth-conditioned
+  correlations between excitatory density and inhibitory, astrocyte, microglial or all non-neuronal
+  density are about 0.1–0.15 at σ = 150 µm and about 0 at 50 µm, with wide spread over sections
+  (panel g). The raw correlations are similarly small: in the column the classes have different
+  laminar profiles, and the profiles are the dominant joint organization.
+* **The label-shuffle null is informative in both directions** (panel h). Shuffling class labels
+  among cells of the same depth keeps every cell position, so any tangential structure in *total*
+  cell density reappears as positive correlation between the shuffled fields; the null median is
+  about 0.3, so total density does vary tangentially beyond counting noise. The observed correlation
+  is lower in most sections: the excitatory *share* of cells varies tangentially as well, with
+  excitatory-rich and excitatory-poor patches. Neither scale nor cause is identified (minicolumnar or
+  patchy organization, vessels, local damage or detection patches all fit).
+* **Tangential variability is modestly above counting noise** (panel i): the depth-conditioned
+  excitatory field varies about 1.3 times as much as Poisson sampling predicts at this kernel and
+  density, more in a few sections.
+* Microglia and the CD74 field correlate strongly because CD74 is mostly microglial: shared
+  measurement, not interaction. Excitatory and inhibitory per-cell yield fields correlate weakly (a
+  little local yield patchiness common to both); local excitatory density does not predict local
+  per-cell yield or RBFOX3 per cell.
+* **A measurement trap found here:** cells outside the column must not enter the numerator of a field
+  whose denominator is the column support. A first scratch version did that, and lateral-edge
+  inflation produced spurious shared co-variation (conditioned correlations of 0.4–0.6). The fields
+  above use only cells on the support.
+* Overlapping kernels make neighbouring pixels dependent, so pixel-level p-values would be
+  meaningless; sections are the unit here. Co-location is not connectivity or interaction.
+
+# 5. Anatomy: depth, supertype ordering and geometry
+
+```{python}
+#| label: anatomy
+c_ = cells[cells["selected"] & cells["section"].isin(usable)].copy()
+def from_pia(g):
+    G = geo[g.name]
+    if G["curves"] is None:
+        return pd.DataFrame({"um_from_pia": np.nan, "um_thickness": np.nan}, index=g.index)
+    pia = ms.eval_curve(np.array(G["curves"]["pia"]), g["v"].to_numpy(), G["v0"])
+    wm = ms.eval_curve(np.array(G["curves"]["L6|WM"]), g["v"].to_numpy(), G["v0"])
+    return pd.DataFrame({"um_from_pia": g["u"].to_numpy() - pia, "um_thickness": wm - pia}, index=g.index)
+c_ = c_.join(c_.groupby("section", group_keys=False).apply(from_pia))
+l23 = c_[c_["subclass"] == "L2/3 IT"]
+sts = l23["supertype"].value_counts()
+sts = sts[sts >= 300].index
+pooled = l23[l23["supertype"].isin(sts)].groupby("supertype", observed=True)[["depth_anchored", "um_from_pia"]].median().sort_values("depth_anchored")
+order = pooled.index.tolist()
+per = l23[l23["supertype"].isin(sts)].groupby(["section", "supertype"], observed=True).agg(
+    n=("row", "size"), d=("depth_anchored", "median"), um=("um_from_pia", "median")).reset_index()
+per = per[per["n"] >= 15]
+rk = []
+for s, g_ in per.groupby("section"):
+    g_ = g_.set_index("supertype").reindex(order).dropna()
+    if len(g_) >= 5:
+        rk.append({"section": s, "supertypes": len(g_), "τ anchored": kendalltau(np.arange(len(g_)), g_["d"])[0],
+                   "τ µm from pia": kendalltau(np.arange(len(g_)), g_["um"])[0]})
+RK = pd.DataFrame(rk)
+bins_ = np.linspace(0, 0.7, 71)
+def overlap(a_, b_):
+    ha, _ = np.histogram(l23.loc[l23["supertype"] == a_, "depth_anchored"].dropna(), bins_, density=True)
+    hb, _ = np.histogram(l23.loc[l23["supertype"] == b_, "depth_anchored"].dropna(), bins_, density=True)
+    return np.minimum(ha, hb).sum() * (bins_[1] - bins_[0])
+adj = []
+for a_, b_ in zip(order[:-1], order[1:]):
+    pa = per[per["supertype"] == a_].set_index("section")["d"]; pb = per[per["supertype"] == b_].set_index("section")["d"]
+    j = pa.index.intersection(pb.index)
+    adj.append({"pair (pooled order)": f"{a_} → {b_}", "Δ median depth": pooled.loc[b_, "depth_anchored"] - pooled.loc[a_, "depth_anchored"],
+                "Δ median µm": pooled.loc[b_, "um_from_pia"] - pooled.loc[a_, "um_from_pia"],
+                "sections with both": len(j), "order preserved": np.mean(pa[j] < pb[j]), "distribution overlap": overlap(a_, b_)})
+ADJ = pd.DataFrame(adj)
+display(pooled.assign(cells=l23["supertype"].value_counts().reindex(order)).round(3))
+display(ADJ.round(2))
+md(f"Per-section Kendall τ against the pooled order: median {RK['τ anchored'].median():.2f} (anchored depth), "
+   f"{RK['τ µm from pia'].median():.2f} (µm from pia), {len(RK)} sections with ≥ 5 supertypes of ≥ 15 cells. "
+   f"Overlap of the shallowest and deepest supertype ({order[0]} vs {order[-1]}): {overlap(order[0], order[-1]):.2f}.")
+```
+
+```{python}
+#| label: fig24
+#| fig-cap: "Figure 24. Supertype ordering and geometry. (a) L2/3 IT supertypes, layer-anchored depth (pooled cells, violins; pooled order). (b) The same in native µm from the pia curve. (c) Per-section Kendall τ of supertype medians against the pooled order, anchored vs µm (small jitter added; many sections share τ = 1). (d) Within-donor vs between-donor spread of supertype median depth: absolute difference between two sections of the same donor vs between two sections of different donors (all pairs, per supertype). (e) Apparent pia → L6|WM distance in the section plane, per tissue-usable section (median over column cells; sorted), coloured by boundary tilt; the grey band is the in-vivo MTG thickness of about 2.5–3 mm, so larger values are oblique cuts."
+fig, ax = plt.subplots(1, 5, figsize=(22, 5), gridspec_kw={"width_ratios": [1.3, 1.3, 0.9, 0.9, 1]})
+for k, (col_, lab_) in enumerate([("depth_anchored", "layer-anchored depth"), ("um_from_pia", "µm from pia")]):
+    data = [l23.loc[l23["supertype"] == s, col_].dropna().to_numpy() for s in order]
+    vp = ax[k].violinplot(data, showmedians=True, showextrema=False, widths=0.8)
+    for b in vp["bodies"]:
+        b.set_facecolor(SUB.get("L2/3 IT", "#999")); b.set_alpha(0.5)
+    ax[k].set_xticks(range(1, len(order) + 1), [s.replace("L2/3 ", "") for s in order], rotation=45)
+    ax[k].set_ylabel(lab_); ax[k].invert_yaxis(); ax[k].set_title(f"({'ab'[k]}) {lab_}")
+ax[0].set_ylim(0.75, 0); ax[1].set_ylim(2800, 0)
+jit = np.random.default_rng(0).normal(0, 0.012, (2, len(RK)))
+ax[2].scatter(RK["τ anchored"] + jit[0], RK["τ µm from pia"] + jit[1], c="k", s=10, alpha=0.7)
+ax[2].plot([-0.2, 1], [-0.2, 1], ls="--", c="0.5", lw=0.7); ax[2].set_xlabel("τ, anchored"); ax[2].set_ylabel("τ, µm from pia"); ax[2].set_title("(c) per-section order")
+per["donor"] = per["section"].str[:10]
+wd, bd = [], []
+for st, g_ in per.groupby("supertype"):
+    v = g_[["donor", "d"]].to_numpy()
+    for i in range(len(v)):
+        for j in range(i + 1, len(v)):
+            (wd if v[i][0] == v[j][0] else bd).append(abs(v[i][1] - v[j][1]))
+ax[3].boxplot([wd, bd], tick_labels=[f"same donor\n({len(wd)} pairs)", f"different donors\n({len(bd)} pairs)"], showfliers=False)
+ax[3].set_ylabel("|Δ median anchored depth|"); ax[3].set_title("(d) section-to-section spread")
+th = c_.groupby("section")["um_thickness"].median().sort_values()
+tilt = qc.set_index("section")["boundary_tilt_deg"].abs().reindex(th.index)
+sc = ax[4].scatter(th, np.arange(len(th)), c=tilt, cmap="viridis", s=14)
+ax[4].axvspan(2500, 3000, color="0.9", zorder=0); fig.colorbar(sc, ax=ax[4], label="|boundary tilt| (°)")
+ax[4].set_xlabel("apparent pia → L6|WM (µm, section plane)"); ax[4].set_ylabel("section (sorted)"); ax[4].set_yticks([])
+ax[4].set_title("(e) apparent thickness")
+fig.tight_layout()
+save(fig, "fig24_anatomy")
+md(f"Same-donor section pairs differ by a median {np.median(wd):.3f} in supertype median depth; different-donor pairs by "
+   f"{np.median(bd):.3f}. Apparent pia → WM distance: {th.min():.0f}–{th.max():.0f} µm (median {th.median():.0f}).")
+```
+
+**Supertype ordering.** The L2/3 IT supertypes fall into three depth tiers: superficial (IT_1,
+IT_6), middle (IT_2, IT_10, IT_12) and deep (IT_13, IT_5, IT_3). Order **between** tiers is preserved
+in every section that has both. Within tiers it varies: IT_1 above IT_6 in 88 % of sections and IT_5
+above IT_3 in all 27, but the middle-tier supertypes and IT_13/IT_5 are a coin toss (45–50 %), with
+medians within 0.01 of each other. Within-tier depth distributions overlap 70–90 %; the shallowest
+and deepest supertypes barely overlap (0.05). The per-section ordering is as strong in native µm
+from the pia as in anchored depth, so the anchoring to interior layer boundaries does not create it.
+Two sections of the same donor differ in supertype median depth almost as much as two sections of
+different donors (panel d: median 0.018 vs 0.022): supertype depth is not a strong donor property.
+IT_12 reaches 15 cells in only 20 sections.
+
+**Circularity audit.** The interior layer boundaries are fit to the provider's per-cell layer labels,
+and those labels come from manually drawn layer polygons. The release does not document how they
+were drawn; if (as is usual for MERFISH) the annotators used cell-type distributions, then
+layer-anchored comparisons of the same excitatory types are partly circular: L4 is, in part, where
+L4 IT cells are. Two checks limit this: the µm-from-pia ordering (which uses only the pia curve)
+reproduces the anchored ordering, and supertype order within L2/3 cannot be produced by an L2/3
+boundary that all of them share. Layer-specific **densities** of excitatory types remain exposed to
+the circularity and are not interpreted as independent of the annotation.
+
+```{python}
+#| label: geometry-register
+GEO = pd.DataFrame([
+    ("Oblique cuts", "apparent pia→WM 2.1–5.6 mm in the section plane (Fig 24e)", "µm depths are 2-D apparent distances, not 3-D thickness; areal densities are unaffected in expectation; thickness is never interpreted"),
+    ("Boundary tilt and bow", "boundary tilt up to 11°; quadratic boundaries capped at 150 µm bow", "anchored depth evaluates each boundary at the cell's lateral position; residual curvature beyond the cap is not modelled"),
+    ("Sulcus / fold", "H21.33.031 1.01.01: mirrored layer order across a cell-sparse band (Fig 20)", "whole-section maps beyond the column cannot use the column's depth axis"),
+    ("Tissue beyond pia", "H21.33.013: tissue extends ~1.4 mm above the L1 polygon top (pia − tissue top = −1,386 µm)", "the superficial column end coincides with a sparse section edge (§6)"),
+    ("Tears / voids", "H21.33.025: the 'stripe' is a physical tear with no transcripts (§8)", "support mask excludes it; it is not low expression"),
+    ("Columns on sparse patches", "H21.33.040 3.03.01, H21.33.025 ×3 flagged (< 0.6 × median cortical detection)", "kept visible, excluded from tissue-centred summaries"),
+    ("Layer-label dependence", "interior boundaries fit to provider layer labels (polygon provenance undocumented)", "layer-specific densities of excitatory types are partly circular; µm-from-pia checks used"),
+], columns=["problem", "where / evidence", "consequence here"])
+display(GEO)
+```
+
+No grey-matter classification, harmonic coordinate, deformation or registration was attempted.
+
+# 6. Cases and phenotype-guided comparisons
+
+```{python}
+#| label: cases-table
+cols = {"common3": "cognition common", "c_mem": "memory (selective)", "c_exf": "executive (selective)",
+        "c_lan": "language (selective)", "global_ptau_ps": "Global pTau PS", "mtg_local_ptau_ps": "MTG local pTau PS",
+        "mtg_local_abeta_ps": "MTG local Aβ PS", "Braak": "Braak", "mri_ctx_mtg_cm3": "MTG cortex (cm³)",
+        "qnp_neun_density": "QNP NeuN+/mm²", "followup_tier": "NB09 tier"}
+CT = ph.reindex(list(CASES))[list(cols)].rename(columns=cols)
+h10 = {"neun_donor_wide": "NB09 NeuN (z)", "mtg_L2/3 IT_lvl": "NB10 L2/3 IT level", "mtg_L2/3 IT_kap": "NB10 L2/3 IT κ",
+       "rin": "RIN", "pmi": "PMI (h)", "hippocampal_volume": "hippocampus (cm³)", "mec_mg4": "MEC MG4", "hip_mg4": "HIP MG4"}
+CT = CT.join(H10.reindex(list(CASES))[list(h10)].rename(columns=h10))
+exc = store[("Exc", "RBFOX3")]; tot = store[("Exc", "gene_total")]
+CT["MERFISH Exc/mm² (column)"] = exc["cells_per_mm2"].reindex(CT.index)
+CT["spots per Exc cell"] = tot["spots_per_cell"].reindex(CT.index)
+CT["RBFOX3 per Exc cell"] = exc["spots_per_cell"].reindex(CT.index)
+CT["sections (usable/all)"] = [f"{sum(s.startswith(d) for s in usable)}/{(qc['donor'] == d).sum()}" for d in CT.index]
+coh = pd.Series({"MERFISH Exc/mm² (column)": exc["cells_per_mm2"].median(), "spots per Exc cell": tot["spots_per_cell"].median(),
+                 "RBFOX3 per Exc cell": exc["spots_per_cell"].median(), "QNP NeuN+/mm²": ph["qnp_neun_density"].median()})
+display(CT.T.assign(**{"cohort median": coh.reindex(CT.columns).to_numpy()}).map(
+    lambda v: f"{v:.2f}" if isinstance(v, (float, np.floating)) and np.isfinite(v) else ("—" if pd.isna(v) else v)))
+md("Cohort medians are over donors with a tissue-usable section (MERFISH) or with QNP (NeuN). H21.33.025's MERFISH "
+   "values are blank because none of its sections is tissue-usable.")
+```
+
+```{python}
+#| label: fig25
+#| fig-cap: "Figure 25. Case donors, every section. Left: class density by layer-anchored depth relative to the cohort median of usable sections (log2; 0 = cohort median; Exc blue, Inh orange, non-neuronal purple). Right: median spots per cell by depth relative to the cohort, excitatory (solid) and glial (astrocytes, microglia, oligodendrocytes, OPC; dashed). Flagged sections are marked. A density deficit with normal per-cell yield and a deficit that travels with yield in every class are different observations."
+w = dc[dc["level"] == "cls"].pivot_table(index=["section", "depth_bin"], columns="population", values="n", fill_value=0).reset_index()
+w = w.merge(dc.drop_duplicates(["section", "depth_bin"])[["section", "depth_bin", "area_mm2"]], on=["section", "depth_bin"])
+for p_ in ["Exc", "Inh", "NonN"]:
+    w[p_] = w[p_] / w["area_mm2"]
+w = w[w["depth_bin"].between(0, 1)]
+medd = w[w["section"].isin(usable)].groupby("depth_bin")[["Exc", "Inh", "NonN"]].median()
+cs = cells[cells["selected"]].copy()
+cs["db"] = np.floor(cs["depth_anchored"] / 0.1) * 0.1
+cs["grp"] = np.where(cs["cls"] == "Exc", "Exc", np.where(cs["subclass"].isin(["Astrocyte", "Microglia-PVM", "Oligodendrocyte", "OPC"]), "glia", "other"))
+sp = cs[cs["grp"] != "other"].groupby(["section", "grp", "db"])["gene_spots"].median().unstack("db")
+spm = sp[sp.index.get_level_values(0).isin(usable)].groupby(level="grp").median()
+secs = [s for d_ in CASES for s in sorted(qc.loc[qc["donor"] == d_, "section"])]
+fig, axs = plt.subplots(len(secs), 2, figsize=(13, 2.0 * len(secs)), sharex=True)
+for i, s in enumerate(secs):
+    x = w[w["section"] == s].set_index("depth_bin")
+    for p_, c in gc.items():
+        axs[i, 0].plot(x.index, np.log2((x[p_] + 1) / (medd[p_] + 1)).reindex(x.index), c=c, lw=1.2)
+    axs[i, 0].axhline(0, c="0.5", lw=0.5); axs[i, 0].set_ylim(-3, 3)
+    fl = "" if s in usable else "  [flagged]"
+    axs[i, 0].set_ylabel(s.replace(".MTG.02.007", "")[:24] + fl, fontsize=6, rotation=0, ha="right")
+    for grp, ls in [("Exc", "-"), ("glia", "--")]:
+        if (s, grp) in sp.index:
+            axs[i, 1].plot(sp.columns, np.log2(sp.loc[(s, grp)] / spm.loc[grp]), c="k", ls=ls, lw=1.2)
+    axs[i, 1].axhline(0, c="0.5", lw=0.5); axs[i, 1].set_ylim(-2.5, 1.5)
+axs[0, 0].set_title("density / cohort (log2)"); axs[0, 1].set_title("spots per cell / cohort (log2)")
+axs[-1, 0].set_xlabel("layer-anchored depth"); axs[-1, 1].set_xlabel("layer-anchored depth")
+fig.tight_layout()
+save(fig, "fig25_cases")
+```
+
+```{python}
+#| label: case-013
+s13 = "H21.33.013.Cx24.MTG.02.007.1.06"
+g13 = cells[cells["section"] == s13].copy()
+g13["x_mm"] = np.floor((g13["x"] - g13["x"].min()) / 1000).astype(int)
+t13 = g13.groupby(["x_mm", "subclass"], observed=True)["gene_spots"].median().unstack()[["L2/3 IT", "L4 IT", "L6 IT", "Astrocyte", "Microglia-PVM", "Oligodendrocyte"]]
+t13.insert(0, "cells", g13.groupby("x_mm").size())
+md("**H21.33.013, whole section:** median spots per cell by 1-mm strip along the section's long axis "
+   "(the column runs along it; its superficial end is the right-hand edge, strips 6–7).")
+display(t13.round(0).astype(object).where(t13.notna(), "—"))
+gl = cells[cells["selected"] & cells["section"].isin(usable) & cells["subclass"].isin(["Astrocyte", "Microglia-PVM", "Oligodendrocyte", "OPC"])]
+ratio_g = (gl[gl["depth_anchored"].between(0.12, 0.35)].groupby("section")["gene_spots"].median()
+           / gl[gl["depth_anchored"].between(0.55, 0.95)].groupby("section")["gene_spots"].median())
+md(f"Glial spots per cell, upper (0.12–0.35) / deep (0.55–0.95) cortex: H21.33.013 {ratio_g[s13]:.2f}; cohort median "
+   f"{ratio_g.median():.2f} (range {ratio_g.min():.2f}–{ratio_g.max():.2f}); H21.33.013 ranks {int((ratio_g <= ratio_g[s13]).sum())} of {len(ratio_g)} from the bottom.")
+```
+
+```{python}
+#| label: fig26
+#| fig-cap: "Figure 26. Temporal-cortex comparisons by donor. MERFISH L2/3 excitatory density and spots per excitatory cell (column, tissue-usable sections) against the language and memory selective profiles (NB06) and against Global and MTG-local pTau PS. Donor-level Spearman ρ with 95 % bootstrap interval over donors; case donors labelled. Descriptive only: 4 × 2 comparisons, no adjustment, no model."
+l23d = pool("cls", "Exc", "gene_total", layers=["L2/3"])
+l23d["cells_per_mm2"] = l23d["n_cells"] / lg[lg["layer"] == "L2/3"].drop_duplicates(["section", "layer"]).groupby("donor_id")["area_mm2"].sum()
+Y = {"L2/3 Exc / mm²": l23d["cells_per_mm2"], "spots per Exc cell (cortex)": tot["spots_per_cell"]}
+X = {"language (selective)": "c_lan", "memory (selective)": "c_mem", "Global pTau PS": "global_ptau_ps", "MTG local pTau PS": "mtg_local_ptau_ps"}
+fig, axs = plt.subplots(2, 4, figsize=(18, 8))
+res = []
+for i, (yl, yv) in enumerate(Y.items()):
+    for j, (xl, xc) in enumerate(X.items()):
+        a = axs[i, j]; xv = ph[xc].reindex(yv.index)
+        r_, lo, hi, n = boot_rho(xv, yv)
+        a.scatter(xv, yv, c="k", s=14)
+        for dn in CASES:
+            if dn in yv.index and np.isfinite(xv.get(dn, np.nan)):
+                a.annotate(dn[4:], (xv[dn], yv[dn]), fontsize=6, xytext=(3, 3), textcoords="offset points", color="tab:red")
+        a.set_title(f"ρ = {r_:+.2f} [{lo:+.2f}, {hi:+.2f}], n = {n}", fontsize=8); a.set_xlabel(xl); a.set_ylabel(yl)
+        res.append({"MERFISH": yl, "phenotype": xl, "rho": r_, "lo": lo, "hi": hi, "n": n})
+fig.tight_layout()
+save(fig, "fig26_temporal_comparisons")
+```
+
+**Case observations** (each one donor; hypotheses, not conclusions):
+
+* **H21.33.019** (Braak 0, no pathology; the lowest NB09 NeuN, z −1.8; QNP NeuN 210/mm², low). Both
+  sections (adjacent slices of one block) look ordinary in MERFISH: excitatory density and spots per
+  cell near the cohort median at every depth, RBFOX3 per excitatory cell typical. The two sections agree
+  with each other. So the low NeuN histology of this donor has no MERFISH counterpart: either NeuN
+  immunostaining and MERFISH detection respond to different tissue properties, or the histology
+  sample differs from these sections. It is not evidence of neuronal loss.
+* **H21.33.025** (NB09 A+; every section flagged sparse). Sparse in all classes and all depths, with low
+  per-cell yield everywhere. The native pilot (§8) shows that part of this is upstream of the h5ad:
+  it decodes 0.21× H21.33.031's biological transcripts per mm² of column, more segmented objects fall
+  under the 30-biological-transcript threshold, and more transcripts stay unassigned (11s §1.4).
+  Nuclear appearance across runs is compared only qualitatively (11s §1.5). Observed sparsity, not
+  demonstrated loss.
+* **H21.33.013** (Global pTau PS 0.75; common cognition −1.95; one section). The first-look "L2/3 dip"
+  is an excitatory and inhibitory density deficit (2–4-fold) from L1 to mid-depth, with non-neuronal
+  density normal. Per-cell yield is low throughout this section (excitatory 2–4-fold below the cohort,
+  least deep) and falls toward the superficial end in every class, glia included (upper/deep glial
+  yield ratio 0.79, third lowest of 60). The column's superficial end is also the sparse right-hand
+  edge of the section, where every class, glia included, loses yield. So it is localized to the
+  superficial part of this column and travels with a section-edge yield gradient. **A measurement or
+  tissue-condition gradient is sufficient to explain part of it.** It does not obviously explain all
+  of it: even at a quarter of cohort yield, a typical excitatory cell (~300 spots) would stay above
+  the 30-transcript threshold, and non-neuronal density is normal. With one section and no native
+  data it stays unresolved. It is the obvious next native-pilot candidate (deferred, §8).
+* **H21.33.031** (Global pTau PS 0.82, Braak V, no cognition; two sections). The densest, highest-yield
+  sections in the cohort, at the high-pathology end. Dense tissue and high pathology coexist; this
+  donor is **not** a preserved reference: it has no cognitive data, and density at one time point
+  says nothing about loss.
+* **H21.33.040** (NB09 tier C, memory-selective resilience; three slices of one block). Slice 3.03.01
+  is flagged sparse (cortical density 291/mm² vs 704 and 740 in 3.03.03/04; median spots 79 vs 97/101).
+  The same donor and block yields one sparse and two ordinary sections: section-level sparsity of this
+  size can arise within a donor, which is the cleanest case that observed sparsity need not be a donor
+  property.
+* **Temporal-cortex comparisons** (Figure 26): donor-level associations of L2/3 excitatory density and
+  per-cell yield with language, memory and the two pathology scales are listed with bootstrap
+  intervals. All are descriptive; global and MTG-local pathology are shown separately.
+* **MEC / HIP / subiculum** (handoff): hippocampal volume, MEC and HIP MG4 from NB10 are carried in
+  the case table. MERFISH covers only MTG for this cohort; the MEC/HPF MERFISH specimens are one
+  donor (H24.30.005) outside it.
+
+# 7. MERFISH vs snRNA-seq (small comparison)
+
+Same donors, same region (MTG), compatible identity (L2/3 IT, the population NB10 studied), panel
+genes only. MERFISH: spots per segmented column cell. snRNA-seq: Multiregion 2026 pseudobulk, UMI per
+nucleus (summed raw counts ÷ number of nuclei). The quantities differ by assay and are compared by rank.
+
+```{python}
+#| label: crossmodal
+import h5py
+from omics.pseudobulk_inspection import read_dataframe_column
+PB = ROOT / "data/raw/sea-ad/multiregion_2026/pseudobulk_objects"
+p_ = next(PB.glob("SEAAD_L23-IT_*.h5ad"))
+with h5py.File(p_, "r") as f:
+    rd = lambda k: np.asarray(read_dataframe_column(f["obs"], k))
+    donor, reg, st, nn = rd("Donor ID").astype(str), rd("Brain Region").astype(str), rd("Supertype").astype(str), rd("Number of nuclei").astype(float)
+    var = np.asarray(read_dataframe_column(f["var"], "index")).astype(str)
+    r_ = np.flatnonzero(reg == "MTG"); cg = np.flatnonzero(np.isin(var, genes))
+    Xs = f["X"][r_, :]
+pb = pd.DataFrame(Xs[:, cg], columns=var[cg]); pb["total_umi"] = Xs.sum(1); pb["nuclei"] = nn[r_]
+pb["donor_id"] = donor[r_]; pb["supertype"] = [s.replace("-SEAAD", "") for s in st[r_]]
+gm = [g_ for g_ in genes if g_ in pb]
+pbd = pb.groupby("donor_id").sum(numeric_only=True)
+cc = pd.read_parquet(M / "column_cell_counts.parquet")
+mm_ = cells[["row", "section", "subclass", "supertype"]].merge(cc, on="row")
+mm_ = mm_[(mm_["subclass"] == "L2/3 IT") & mm_["section"].isin(usable)]; mm_["donor_id"] = mm_["section"].str[:10]
+mer = mm_.groupby("donor_id")[gm].mean(); mer_tot = mm_.groupby("donor_id")[gm].sum().sum(1) / mm_.groupby("donor_id").size()
+sn = pbd[gm].div(pbd["nuclei"], axis=0); sn_tot = pbd["total_umi"] / pbd["nuclei"]; sn_panel = pbd[gm].sum(1) / pbd["nuclei"]
+common = mer.index.intersection(sn.index)
+mg_, sg_ = np.log10(mer.loc[common].mean() + 1e-3), np.log10(sn.loc[common].mean() + 1e-3)
+ratio = (mg_ - sg_ - np.median(mg_ - sg_)).sort_values()
+pg = pd.Series({g_: spearmanr(mer.loc[common, g_], sn.loc[common, g_])[0] for g_ in gm if mer.loc[common, g_].mean() > 0.5})
+dd = pd.DataFrame({"MERFISH spots per L2/3 IT cell": mer_tot, "snRNA UMI per nucleus (all genes)": sn_tot,
+                   "snRNA UMI per nucleus (panel genes)": sn_panel}).loc[common]
+dd = dd.join(H10[["mtg_L2/3 IT_kap", "mtg_L2/3 IT_lvl", "neun_donor_wide", "rin", "pmi"]])
+md(f"snRNA MTG L2/3 IT: {pb['donor_id'].nunique()} donors, {len(gm)} of {len(genes)} panel genes present; "
+   f"**{len(common)} donors matched** to a tissue-usable MERFISH section. Gene-level agreement of pooled log means "
+   f"across the {len(gm)} genes: Spearman {spearmanr(mg_, sg_)[0]:.2f}. Across donors, gene by gene "
+   f"({len(pg)} genes with ≥ 0.5 spots per cell): median ρ {pg.median():.2f} (IQR {pg.quantile(0.25):.2f}–{pg.quantile(0.75):.2f}).")
+md("Most MERFISH-favoured genes (relative to the median ratio): " + ", ".join(ratio.tail(6).index[::-1]) +
+   ". Most snRNA-favoured: " + ", ".join(ratio.head(6).index) + ".")
+display(dd.corr(method="spearman").loc[["MERFISH spots per L2/3 IT cell"]].round(2))
+# is the MERFISH correlate of NB10's L2/3 IT κ specific to L2/3 IT, or the donor-wide yield of every class?
+kap = H10[["mtg_L2/3 IT_kap", "mtg_interneurons (Sst, Pvalb)_kap", "mtg_L2/3 IT_lvl"]]
+spec = pd.DataFrame({f"spots per {k} cell (cortex)": store[(k, "gene_total")]["spots_per_cell"] for k in ["Exc", "Inh", "NonN"]})
+spec["spots per L2/3 IT cell (column)"] = mer_tot
+KS = pd.DataFrame({c: [boot_rho(spec[c], kap[k].reindex(spec.index))[0] for k in kap] for c in spec}, index=kap.columns).T
+KS["n"] = [int(spec[c].reindex(kap.dropna().index).notna().sum()) for c in spec]
+display(KS.round(2))
+msh = mm_.groupby(["donor_id", "supertype"]).size().unstack(fill_value=0); msh = msh.div(msh.sum(1), axis=0)
+ssh = pb.groupby(["donor_id", "supertype"])["nuclei"].sum().unstack(fill_value=0); ssh = ssh.div(ssh.sum(1), axis=0)
+cs_ = [s for s in msh.columns if s in ssh.columns]
+SH = pd.DataFrame({"MERFISH share": msh.loc[common, cs_].mean(), "snRNA share": ssh.loc[common, cs_].mean(),
+                   "across-donor ρ": [spearmanr(msh.loc[common, s], ssh.loc[common, s])[0] for s in cs_]}).sort_values("snRNA share", ascending=False)
+display(SH.round(3))
+```
+
+```{python}
+#| label: fig27
+#| fig-cap: "Figure 27. MERFISH vs snRNA-seq, L2/3 IT, matched MTG donors. (a) Gene-level pooled means (log10; MERFISH spots per cell vs snRNA UMI per nucleus), extreme genes labelled. (b) Donor per-cell totals: MERFISH spots per L2/3 IT cell vs snRNA UMI per nucleus. (c) MERFISH per-cell total vs NB10's L2/3 IT κ (the selective-yield term)."
+fig, ax = plt.subplots(1, 3, figsize=(16, 5))
+ax[0].scatter(sg_, mg_, c="k", s=10)
+for g_ in list(ratio.head(5).index) + list(ratio.tail(5).index):
+    ax[0].annotate(g_, (sg_[g_], mg_[g_]), fontsize=6)
+ax[0].set_xlabel("log10 snRNA UMI / nucleus"); ax[0].set_ylabel("log10 MERFISH spots / cell"); ax[0].set_title("(a) " + fmt_rho(sg_, mg_), fontsize=8)
+ax[1].scatter(dd["snRNA UMI per nucleus (all genes)"], dd["MERFISH spots per L2/3 IT cell"], c="k", s=14)
+ax[1].set_xlabel("snRNA UMI per nucleus (all genes)"); ax[1].set_ylabel("MERFISH spots per L2/3 IT cell")
+ax[1].set_title("(b) " + fmt_rho(dd["snRNA UMI per nucleus (all genes)"], dd["MERFISH spots per L2/3 IT cell"]), fontsize=8)
+ax[2].scatter(dd["mtg_L2/3 IT_kap"], dd["MERFISH spots per L2/3 IT cell"], c="k", s=14)
+ax[2].set_xlabel("NB10 L2/3 IT κ"); ax[2].set_ylabel("MERFISH spots per L2/3 IT cell")
+ax[2].set_title("(c) " + fmt_rho(dd["mtg_L2/3 IT_kap"], dd["MERFISH spots per L2/3 IT cell"]), fontsize=8)
+fig.tight_layout()
+save(fig, "fig27_merfish_vs_snrna")
+```
+
+**Observations.** The two assays agree on which panel genes are high or low in L2/3 IT neurons
+(gene level), but only moderately on which **donors** are high for a given gene. Genes favoured by
+MERFISH include several that are not L2/3 IT genes (CD74, ID3, ETNPPL: glial; SLC32A1: inhibitory),
+consistent with neighbouring cells' transcripts captured by segmentation. Genes favoured by snRNA-seq
+are long neuronal genes (KCNIP4, NLGN1, LRP1B, NRG1), consistent with intronic reads in nuclear
+RNA-seq. Supertype shares disagree substantially between assays (which supertype is commonest
+differs), so supertype labels do not transfer one-to-one between the two taxonomic mappings.
+
+The donor per-cell totals are weakly related across assays (ρ 0.38 with UMI per nucleus over all
+genes; 0.07 over panel genes only). Yet the MERFISH total per L2/3 IT cell tracks NB10's L2/3 IT κ
+(ρ 0.67) and the NB09 NeuN measure (0.69). The table above shows the correlate is **not selective**:
+spots per inhibitory and per non-neuronal cell track the L2/3 IT κ as well (0.65, 0.47), and none
+tracks the interneuron κ. NB10D established level transfer for L2/3 IT, not compression. Here, what
+MERFISH shares with κ is a donor-wide per-cell yield present in every class. That fits a donor-wide
+tissue or RNA-quality factor better than an L2/3 IT-selective yield vulnerability. It does not
+refute a selective component, which this panel and cell number cannot isolate.
+
+# 8. Native-data pilot
+
+```{python}
+#| label: native-inventory
+inv = pd.read_csv(P / "asset_inventory.csv", dtype={"specimen_barcode": str})
+it = inv.groupby("file").agg(objects=("key", "size"), total_GB=("bytes", lambda b: b.sum() / 1e9),
+                            min_GB=("bytes", lambda b: b.min() / 1e9), max_GB=("bytes", lambda b: b.max() / 1e9))
+display(it.round(2))
+md(f"Bucket `middle-temporal-gyrus/`: {inv['donor'].nunique()} donors, {inv['specimen_barcode'].nunique()} specimen barcodes, "
+   f"{inv['section'].nunique()} of which are h5ad sections (1:1 through `Specimen Barcode`). No segmentation masks or "
+   "cell boundaries are published; cell assignment is the `cell_id` column of the transcript table (−1 = unassigned). "
+   "Images are uncompressed 16-bit single-strip BigTIFFs (maximum projections), so windows can be read by HTTP byte "
+   "range without downloading the file.")
+acq = []
+for donor, bc, sec in [("H21.33.031", "1296510477", "H21.33.031.CX24.MTG.02.007.1.01.02"), ("H21.33.025", "1218552020", "H21.33.025.CX26.MTG.02.007.4.01.04")]:
+    man = json.loads((nv.local_dir(donor, bc) / "acquisition_manifest.json").read_text())
+    acq.append({"section": sec, "barcode": bc, "entries": len(man["entries"]),
+                "bytes received (MB)": sum(i.get("bytes_received", 0) for i in man["entries"]) / 1e6})
+display(pd.DataFrame(acq).round(0))
+SS = pd.read_csv(P / "section_summary.csv")
+SS["tissue mm² (h5ad mask)"] = SS["section"].map(qc.set_index("section")["tissue_mm2"])
+SS["transcripts per tissue mm²"] = SS["transcripts"] / SS["tissue mm² (h5ad mask)"]
+SS["segmented cells per tissue mm²"] = SS["segmented_cells"] / SS["tissue mm² (h5ad mask)"]
+display(SS.set_index("section").T)
+```
+
+```{python}
+#| label: fig28
+#| fig-cap: "Figure 28. Native transcripts, two sections at one physical scale. (a, e) All decoded transcripts per mm² (50-µm bins, shared log scale); (b, f) share of transcripts not assigned to any segmented cell; (c, g) segmented-cell centroids kept by the h5ad (≥ 30 biological transcripts; blanks not counted) and (d, h) dropped, coloured by transcripts per cell (shared scale). Provider column outlined. Top: H21.33.031 1.01.02 (dense); bottom: H21.33.025 4.01.04 (flagged sparse)."
+TB = pd.read_parquet(P / "transcript_bins.parquet")
+SEG = pd.read_parquet(P / "segmented_cells.parquet")
+PIL = ["H21.33.031.CX24.MTG.02.007.1.01.02", "H21.33.025.CX26.MTG.02.007.4.01.04"]
+span = max(TB[TB["section"] == s][c].max() - TB[TB["section"] == s][c].min() for s in PIL for c in ("x_um", "y_um")) + 200
+fig, axs = plt.subplots(2, 4, figsize=(22, 11))
+for r, s in enumerate(PIL):
+    b = TB[TB["section"] == s]
+    x0, y0 = b["x_um"].min() - 100, b["y_um"].min() - 100
+    nx, ny = b["ix"].max() - b["ix"].min() + 1, b["iy"].max() - b["iy"].min() + 1
+    A = np.full((ny, nx), np.nan); U = np.full((ny, nx), np.nan)
+    A[b["iy"] - b["iy"].min(), b["ix"] - b["ix"].min()] = b["n_all"] / 0.0025
+    U[b["iy"] - b["iy"].min(), b["ix"] - b["ix"].min()] = np.where(b["n_all"] >= 20, b["n_unassigned"] / b["n_all"], np.nan)
+    ext = [b["ix"].min() * 50, (b["ix"].max() + 1) * 50, (b["iy"].max() + 1) * 50, b["iy"].min() * 50]
+    im0 = axs[r, 0].imshow(A, extent=ext, norm=LogNorm(1e4, 3e6), cmap="magma")
+    im1 = axs[r, 1].imshow(U, extent=ext, vmin=0, vmax=1, cmap="coolwarm")
+    sg = SEG[SEG["section"] == s]
+    for a, mk, t in [(axs[r, 2], sg["kept"], "kept (≥ 30 biological)"), (axs[r, 3], ~sg["kept"], "dropped")]:
+        im2 = a.scatter(sg.loc[mk, "x"], sg.loc[mk, "y"], s=0.15, c=np.log10(sg.loc[mk, "n_tx"]), cmap="viridis", vmin=0.5, vmax=2.7, rasterized=True)
+        a.set_title(f"({'cdgh'[2 * r + (0 if t.startswith('kept') else 1)]}) {t}: {mk.sum():,}")
+    axs[r, 0].set_title(f"({'ae'[r]}) {s[:10]} transcripts / mm²"); axs[r, 1].set_title(f"({'bf'[r]}) unassigned share")
+    for a in axs[r]:
+        fg.ring_line(a, geo[s]["selection_ring"], color="k", lw=0.8)
+        a.set_xlim(ext[0], ext[0] + span); a.set_ylim(ext[3] + span, ext[3]); a.set_aspect("equal"); a.set_xticks([]); a.set_yticks([])
+    axs[r, 0].plot([ext[0] + 300, ext[0] + 2300], [ext[3] + span - 300] * 2, c="w", lw=3)
+fig.colorbar(im0, ax=axs[:, 0], shrink=0.5, label="transcripts / mm²"); fig.colorbar(im1, ax=axs[:, 1], shrink=0.5, label="unassigned share")
+fig.colorbar(im2, ax=axs[:, 2:], shrink=0.5, label="log10 transcripts per segmented cell")
+save(fig, "fig28_native_sections")
+```
+
+```{python}
+#| label: fig29
+#| fig-cap: "Figure 29. Native windows inside the provider column. Columns: (1) DAPI, 1-mm window (every 4th pixel), h5ad cells as circles (subclass colours) and dropped segmented cells as red crosses; (2) DAPI, 250-µm L2/3 window at full resolution (0.108 µm/px) with the eight most frequent genes' transcripts; (3) PolyT, same window, with h5ad cells and dropped cells; (4) the same window's transcripts, assigned (black) vs unassigned (orange). Intensities are scaled per window (1st–99.7th percentile) and are not comparable between runs. (5) Transcripts per segmented cell, kept vs dropped, whole section."
+T = json.loads((P / "image_transform.json").read_text())
+WT = pd.read_parquet(P / "window_transcripts.parquet")
+fig, axs = plt.subplots(2, 5, figsize=(30, 12.5), gridspec_kw={"width_ratios": [1, 1, 1, 1, 0.8]})
+NUC = []
+for r, (donor, s) in enumerate([("H21.33.031", PIL[0]), ("H21.33.025", PIL[1])]):
+    t_ = T[s]; sc_, tx_, ty_ = t_["scale_px_per_um"], t_["tx_px"], t_["ty_px"]
+    for j, (ch, name) in enumerate([("DAPI", "column_1mm"), ("DAPI", "L23_250um"), ("PolyT", "L23_250um")]):
+        z = np.load(P / "windows" / f"{donor}_{ch}_{name}.npz"); img = z["pixels"]; st_ = int(z["step"]); x0, y0 = int(z["x0_px"]), int(z["y0_px"])
+        ext = [(x0 - tx_) / sc_, (x0 + img.shape[1] * st_ - tx_) / sc_, (y0 + img.shape[0] * st_ - ty_) / sc_, (y0 - ty_) / sc_]
+        a = axs[r, j]; a.imshow(img, cmap="gray", extent=ext, vmin=np.percentile(img, 1), vmax=np.percentile(img, 99.7))
+        if j == 1:
+            wv = WT[(WT["section"] == s) & (WT["window"] == name)]
+            for gname in wv["gene"].value_counts().index[:8]:
+                q = wv[wv["gene"] == gname]; a.scatter(q["global_x"], q["global_y"], s=1.5, label=gname)
+            a.legend(markerscale=6, fontsize=6, loc="upper right")
+        else:
+            hh = cells[(cells["section"] == s) & cells["x"].between(ext[0], ext[1]) & cells["y"].between(ext[3], ext[2])]
+            a.scatter(hh["x"], hh["y"], s=10 if j == 2 else 1.5, facecolors="none", edgecolors=hh["subclass"].astype(str).map(SUB), lw=0.6)
+            sg = SEG[(SEG["section"] == s) & SEG["x"].between(ext[0], ext[1]) & SEG["y"].between(ext[3], ext[2]) & ~SEG["kept"]]
+            a.scatter(sg["x"], sg["y"], s=10 if j == 2 else 1.5, marker="x", c="r", lw=0.5)
+        a.set_xlim(ext[0], ext[1]); a.set_ylim(ext[2], ext[3])
+        a.set_title(f"{donor} {ch} {name.replace('_', ' ')}"); a.set_xticks([]); a.set_yticks([])
+        if j == 0:
+            zp = np.load(P / "windows" / f"{donor}_PolyT_column_1mm.npz")
+            nuc = nv.nuclei_from_dapi(img, st_ / sc_, zp["pixels"])
+            bnd = z["um_bounds"]; ar = (bnd[2] - bnd[0]) * (bnd[3] - bnd[1]) / 1e6
+            sgw = SEG[(SEG["section"] == s) & SEG["x"].between(bnd[0], bnd[2]) & SEG["y"].between(bnd[1], bnd[3])]
+            NUC.append({"section": s, "window mm²": ar, "DAPI nuclei / mm² (crude)": len(nuc) / ar,
+                        "segmented cells / mm²": len(sgw) / ar, "kept cells / mm²": sgw["kept"].sum() / ar,
+                        "kept / segmented": sgw["kept"].mean(), "median nucleus area µm²": nuc["area_um2"].median()})
+    wv = WT[(WT["section"] == s) & (WT["window"] == "L23_250um")]
+    a = axs[r, 3]
+    a.scatter(wv.loc[wv["cell_id"] == -1, "global_x"], wv.loc[wv["cell_id"] == -1, "global_y"], s=0.5, c="orange", label="unassigned")
+    a.scatter(wv.loc[wv["cell_id"] != -1, "global_x"], wv.loc[wv["cell_id"] != -1, "global_y"], s=0.5, c="k", label="assigned")
+    a.invert_yaxis(); a.set_aspect("equal"); a.legend(markerscale=8, fontsize=7); a.set_xticks([]); a.set_yticks([])
+    a.set_title(f"assigned vs unassigned ({(wv['cell_id'] == -1).mean():.0%} unassigned)")
+    sg = SEG[SEG["section"] == s]
+    bb = np.logspace(0, 3.5, 50)
+    nb_ = sg["n_tx"] - sg["n_blank"]
+    axs[r, 4].hist(nb_[sg["kept"]], bb, color="k", alpha=0.6, label="kept"); axs[r, 4].hist(nb_[~sg["kept"]], bb, color="r", alpha=0.6, label="dropped")
+    axs[r, 4].set_xscale("log"); axs[r, 4].axvline(30, c="0.4", ls="--"); axs[r, 4].legend(frameon=False); axs[r, 4].set_xlabel("biological transcripts per segmented cell")
+fig.tight_layout()
+save(fig, "fig29_native_windows")
+display(pd.DataFrame(NUC).set_index("section").T.round(2))
+```
+
+**What the native data add.**
+
+* **The h5ad is a filtered subset of the segmentation.** Its cells are the cellpose cells with
+  **≥ 30 biological transcripts**; blank barcodes do not count (counts identical, positions within
+  about 1 µm). Objects that reach 30 only with blanks are never kept (11s §1.2). The h5ad's own
+  `n_spots` includes blanks, which is why its minimum of 30 first read as an all-spot rule.
+  * **Objects.** The filter keeps 57 % of segmented objects in H21.33.031 and 30 % in H21.33.025.
+  * **Molecules.** The kept objects hold 97 % vs 81 % of assigned biological transcripts.
+* **Unassigned transcripts are a third of the data** (31 % and 36 %). They are not noise: their blank
+  rate (0.9 % and 1.3 %) is lower than in assigned transcripts, and in the dense section they follow
+  neuropil and processes between somata (Figure 29, column 4). They are tissue signal outside the
+  segmentation masks.
+* **H21.33.025's sparsity is largely upstream of the h5ad.** On the provider column (a support that
+  does not depend on detection), relative to H21.33.031 (11s §1.4):
+  * it decodes 0.21× the biological transcripts per mm²;
+  * assignment (0.875×) and inclusion (0.88×) take that to 0.16×;
+  * cellpose segments 0.56× as many objects per mm², and inclusion keeps 0.30×.
+
+  The stages multiply, so on the log-ratio scale the decoding ratio is about 86 % of the represented
+  log ratio (ln 0.21 / ln 0.16). Segmented objects are already fewer, and transcript-based inclusion
+  amplifies that observed difference (0.56× → 0.30×).
+  (Per mm² of the h5ad tissue mask, the earlier figure was "3.5× fewer". That mask shrinks with
+  detection, 11s §1.3.)
+
+  In equal 1-mm column windows the DAPI field looks densely nucleated in both sections (11s Figure
+  S2, one fixed display range). Intensity and the crude DAPI nucleus count are not comparable
+  across runs: exposure and gain are not released, and DAPI fed segmentation. **Whether fewer
+  nuclei are present is not established.** The observed sparsity is lower decoded yield plus more
+  objects under the threshold.
+* The H21.33.025 "stripe" is a physical tear with no transcripts. In H21.33.031 1.01.02, the part of
+  the section outside the column carries large oval voids with low transcript density and a high
+  unassigned share, beside an intact, dense cortical ribbon that holds the column. Decoded
+  transcripts also scatter off the tissue (background detections). About 170 segmented cells per
+  section with ≥ 30 transcripts did not match an h5ad cell (position/count matching failures, not a
+  second filter).
+* **Coordinates.** Image pixels = 9.259 × µm + offset (offset per section, fixed by three
+  native-resolution windows agreeing within 2 px), so transcripts, h5ad cells and image windows
+  overlay without registration (`image_transform.json`).
+
+**What this enables, and what is deferred.** With transcript coordinates now in hand, segmentation-
+independent summaries (transcript density by gene in tissue bins, as in Figure 28; Spots in Space-
+or SCALPEL-type analyses) are feasible for these two sections. Whole images are up to 29 GB per
+channel (most 16–28 GB); acquiring them for more sections is a deliberate decision, not a default. Transcript
+tables for all 75 barcodes total about 56 GB. A third section, H21.33.013 1.06 (0.19 GB of
+transcripts, no images), was acquired in the final continuation. Its superficial deficit is present
+before assignment (11s §1.6). No resegmentation or benchmarking was done.
+
+# 9. Interpretations kept apart, and the evidence register
+
+```{python}
+#| label: interpretations
+IP = pd.DataFrame([
+    ("No decline in observed areal density with pathology", "unchanged neuronal abundance", "densities are cross-sectional, areal, detection-dependent; per-cell yield and threshold drop-out change the denominator of 'detected' (§3, §8)"),
+    ("Segmented volume", "validated cell size", "volume is near-constant across subclasses, exists only for column cells, and depends on segmentation (first look §7.4)"),
+    ("Observed sparsity (H21.33.025, H21.33.040 3.03.01)", "demonstrated loss, or demonstrated detection failure", "H21.33.025: the decoding ratio is ~86 % of the represented log ratio, and inclusion amplifies a lower segmented-object density; nuclear number not established. H21.33.040: a slice-level difference in observed representation, consistent with differential detection (§6, §8; 11s §1)"),
+    ("Retained cells (≥ 30 biological transcripts)", "all cells, or a random sample of them", "inclusion removes 43–70 % of objects and is demonstrably depth-dependent in weakly detected sections; population-dependent exclusion is inferred, since excluded objects have no identities (11s §1.2)"),
+    ("Cell-derived tissue support", "physical tissue area", "the NB11 mask is built from retained cells, so it shrinks with detection; the column polygon does not (11s §1.3)"),
+    ("Transcripts per pial length", "tissue RNA amount", "¼ sampled 2-D geometry (anatomical and sectioning), ⅓ per-cell yield, plus a density–yield covariance consistent with shared observability, not proof of a technical mechanism (11s §2.1)"),
+    ("Shared, specimen-associated variation (yield, broad density)", "demonstrated artifact", "shared across classes; tissue condition and donor-wide biology fit as well as measurement (§3)"),
+    ("Weak depth-conditioned enrichment", "absence of organization", "lamination is organization; endothelial–VLMC stays enriched (z ≈ 13); same-type clustering survives (first look §7.3)"),
+    ("Two-donor between-block contrasts", "a general block effect", "8 different-block pairs from 2 donors: case observations (first look §8)"),
+], columns=["observation", "not to be read as", "why"])
+display(IP)
+```
+
+**Endothelial–VLMC (first look Figure 16).** Verified: it is the only unordered cross-type pair with
+z > 3 under the within-depth null in that column: 130 endothelial–VLMC neighbour edges against 41
+expected (z 12.9; empirical p 0.005, the 1/201 floor of 200 permutations), and its global-null z
+(14.1) is almost the same, so lamination contributes nothing to it. Endothelial cells and vascular leptomeningeal
+cells (perivascular fibroblasts) line the same vessels; their co-location is vascular anatomy that
+lamination cannot explain. This reconciles with "weak cross-type enrichment": weak for every
+parenchymal pair, strong for the one pair that shares a physical structure.
+
+```{python}
+#| label: register
+# dimension: molecular amount | molecular composition | cellular representation | spatial organization | anatomical support
+# reading:   biological organization | measurement / detection | undetermined (both fit)
+ER = pd.DataFrame([
+    # --- biological organization: lamination, cell types, neighbourhoods ---
+    ("B1", "spatial organization", "biological organization", "pattern",
+     "Canonical lamination of every subclass recurs in every section with column geometry: IT types layer-ordered L2/3 → L6, L5 ET and L5/6 NP confined to deep L5, L6b at the WM border, CGE interneurons (Lamp5, Vip, Sncg, Pax6) superficial",
+     "first look §3", "60 sections", "label transfer used layer-informative genes (orders, not positions, are at risk)"),
+    ("B2", "spatial organization", "biological organization", "pattern",
+     "Sst and Pvalb densities peak at mid-depth (L4–L5), not superficially", "first look §3", "60 sections", "—"),
+    ("B3", "spatial organization", "biological organization", "pattern",
+     "L2/3 IT supertypes form three depth tiers; between-tier order holds in every section, middle tier unordered; same in µm; same-donor ≈ different-donor spread (conserved lamination, variable local realization)",
+     "Fig 24a–d", "sections, donors", "layer-label circularity (limited by the µm check)"),
+    ("B4", "spatial organization", "biological organization", "observation",
+     "Endothelial–VLMC co-location survives depth conditioning (z 12.9; 130 vs 41 edges), the one parenchymal-independent pair: shared vessels",
+     "first look Fig 16; §9", "1 column", "—"),
+    ("B5", "spatial organization", "undetermined", "pattern",
+     "After depth conditioning, populations co-vary weakly (ρ ≈ 0.1–0.15 at 150 µm) but depart from the label-shuffle null (0.13 vs 0.31): total density and excitatory share both vary tangentially; CV 1.3× Poisson",
+     "Fig 23g–i", "60 sections", "minicolumns/patches vs vessels/damage vs detection patches"),
+    ("B6", "molecular composition", "biological organization", "pattern",
+     "Identity and laminar gene depth profiles recur across sections; whole profiles shift with section yield",
+     "Fig 21", "60 sections", "—"),
+    ("B7", "molecular composition", "biological organization", "pattern",
+     "DCLK1 and GRIN2A rise with depth within four of five L2/3 IT supertypes (ρ 0.08–0.26), DCLK1 also as share of the cell total; L2/3 IT_6 is the exception (slightly negative)",
+     "11s Fig S6", "39–59 sections per supertype", "annotation dependence: label transfer uses these genes (direction of any effect unknown)"),
+    ("B8", "molecular composition", "biological organization", "observation",
+     "RBFOX3 sign reversal: RBFOX3 share of Exc spots vs QNP NeuN is negative (ρ −0.55) while RBFOX3 per mm² is positive (0.51): relative ≠ absolute",
+     "Fig 22e", "donors", "share is a composition, not an amount"),
+    ("B9", "cellular representation", "undetermined", "pattern",
+     "Composition shifts with Global pTau PS: Pvalb share −0.44, Chandelier −0.36, Sncg +0.42; L6 Exc density +0.49; no supported decline in observed areal density",
+     "first look §7.1", "26 donors, uncorrected", "selective vulnerability vs depth-dependent inclusion acting on populations (inferred, 11s §1.2)"),
+    # --- molecular amount: what tissue abundance is made of ---
+    ("A1", "molecular amount", "undetermined", "pattern",
+     "Signed decomposition of tissue abundance differs by gene: per-cell yield dominates neuronal totals, GAD2, ETNPPL (0.45–0.67); density dominates CD74 (0.76), MOG, CUX2 (0.44–0.45); positive covariance otherwise",
+     "Fig 22a–c", "donors", "yield = tissue condition vs RNA content"),
+    ("A2", "molecular amount", "undetermined", "pattern",
+     "Per-cell yield is shared across classes (Exc–Inh ρ 0.95, Exc–NonN 0.86) and is what tracks NB10 L2/3 IT κ in every class: broad yield, not selective",
+     "Fig 22d, §7", "donors", "tissue/RNA quality vs donor-wide biology"),
+    ("A3", "molecular amount", "undetermined", "observation",
+     "MERFISH vs snRNA: gene-level agreement (ρ 0.73), donor-level weak (median 0.28): cross-gene agreement ≠ interindividual cross-assay agreement",
+     "Fig 27", "matched donors", "assay-specific capture"),
+    # --- measurement and support (11s) ---
+    ("M1", "cellular representation", "measurement / detection", "observation",
+     "Release inclusion = ≥ 30 biological transcripts; retains 30–57 % of objects but 81–97 % of assigned biological transcripts; demonstrably depth-dependent in weakly detected sections (population-dependent exclusion inferred, not established)",
+     "11s §1.2, Fig S1", "3 native sections", "—"),
+    ("M2", "molecular amount", "measurement / detection", "observation",
+     "H21.33.025 vs H21.33.031 per column mm²: decoded 0.21×, represented 0.16×; the decoding ratio is ~86 % of the represented log ratio. Segmented objects 0.56×, amplified by inclusion to 0.30× retained",
+     "11s §1.4", "2 sections", "tissue RNA vs run chemistry (not separable)"),
+    ("M3", "molecular amount", "measurement / detection", "observation",
+     "H21.33.013's superficial deficit is present before assignment (decoded 0.30× upper/deep; segmented objects ordinary)",
+     "11s §1.6, Fig S3", "1 section", "laminar vs positional (long axis = depth axis)"),
+    ("M4", "anatomical support", "measurement / detection", "observation",
+     "NB11 cell-derived tissue support depends on detection; the 55-µm DAPI overview cannot define tissue; the column polygon is the detection-independent support",
+     "11s §1.3", "3 native sections", "—"),
+    ("M5", "anatomical support", "undetermined", "pattern",
+     "Transcripts per pial length: ¼ of variance sampled 2-D geometry (A/P), ⅓ per-cell yield, ⅛ density, +0.24 cells × yield covariance (consistent with shared observability)",
+     "11s §2.1, Fig S5", "usable sections", "A/P: anatomical vs sectioning variation; covariance: shared observability vs tissue condition or biology"),
+    ("M6", "cellular representation", "undetermined", "observation",
+     "H21.33.040 3.03.01: a slice-level difference in observed cellular and molecular representation (293 vs ~700 column cells/mm²; fewer spots per cell), extending outside the column; consistent with differential detection",
+     "Fig 25; 11s §1.7", "3 slices, 1 block", "differential detection vs local tissue difference (not a demonstrated defect)"),
+    ("M7", "—", "measurement / detection", "observation",
+     "Panel: 140 biological genes and 40 blank barcodes, a cell-typing panel; transport, OXPHOS, UPR/ISR, lysosomal and MG4 programmes are not covered (inadequate coverage, not absence of the process)",
+     "Fig 19, §1", "all", "—"),
+    ("M8", "—", "measurement / detection", "observation",
+     "234,737 transformed duplicate copies (same Cell ID) removed by an exact test; 1,652,992 cells (the earlier 1,653,046 kept 54 near-integer copies)",
+     "§0; 11s §3.1", "7 sections", "—"),
+    # --- informative donors ---
+    ("C1", "cellular representation", "undetermined", "observation",
+     "H21.33.019: low NeuN histology, ordinary MERFISH in both slices", "Fig 25", "1 donor", "assay difference vs sampling"),
+    ("C2", "cellular representation", "measurement / detection", "observation",
+     "H21.33.025 (NB09 A+): sparse in every section; observed sparsity, not demonstrated loss (M2)", "Fig 25; 11s §1", "1 donor", "—"),
+    ("C3", "cellular representation", "undetermined", "observation",
+     "H21.33.031: densest, highest yield, high pathology, no cognition; not a preserved reference", "Fig 25", "1 donor", "—"),
+], columns=["id", "dimension", "reading", "level", "statement", "source", "support", "competing interpretation"])
+ER.to_csv(D / "nb11b_evidence_register.csv", index=False)
+display(ER)
+```
+
+Entries **B** are biological discoveries about laminar, cellular, molecular and neighbourhood
+organization. **A** are statements about what tissue molecular abundance is made of. **M** are
+measurement and support findings. **C** are informative donors.
+
+* **Biological, stable to every detection check made.** The B entries describe organization:
+  lamination, tiers, vascular co-location, within-type gradients and the RBFOX3 sign reversal.
+  Organization is a different claim from functional capability, and none of these entries says
+  anything about function.
+* **Where detection enters.** The M entries bound how the A, B9 and C entries can be read. They
+  do not remove the biological findings.
+
+```{python}
+#| label: distinctions
+DIST = pd.DataFrame([
+    ("molecular amount", "molecular composition", "RBFOX3 per mm² vs RBFOX3 share of Exc spots have opposite signs against NeuN (B8)"),
+    ("molecular composition", "cellular representation", "a gene's share in a cell vs how many cells of a type are retained (B7 vs M1)"),
+    ("cellular representation", "spatial organization", "who is retained vs where retained cells sit relative to one another (M1 vs B1–B5)"),
+    ("spatial organization", "anatomical support", "lamination of cells vs the area they are divided by (B1 vs M4, M5)"),
+    ("broad yield", "selective vulnerability", "per-cell yield moves with every class (A2); the composition shift is subclass-specific (B9) but could also arise from depth-dependent inclusion acting on populations (M1)"),
+    ("transcript-based inclusion", "population-dependent selection", "depth-dependent inclusion is demonstrated (M1); population-dependent exclusion is inferred, as excluded objects have no identities"),
+    ("observed-cell properties", "population properties", "spots per retained cell describe cells that passed inclusion, not the whole population"),
+    ("cross-gene agreement", "interindividual cross-assay agreement", "ρ 0.73 over genes vs ~0.28 over donors (A3)"),
+    ("conserved lamination", "variable local realization", "tier order holds everywhere; densities and yields vary by section (B3, M6)"),
+    ("total density variation", "composition variation", "the shuffle null separates tangential total density from excitatory share (B5)"),
+    ("weak absolute field correlations", "departures from the null", "ρ ≈ 0.13 is small, yet differs from the 0.31 null in 87 % of sections (B5)"),
+    ("biological organization", "functional capability", "nothing here measures function"),
+], columns=["keep apart", "from", "where it matters here"])
+display(DIST)
+```
+
+```{python}
+#| label: exploratory-cognition
+EC = pd.DataFrame(res).assign(source="11b Fig 26")
+# first-look estimand, recomputed from its frozen-in-place export: per donor, the L2/3 IT laminar range = max − min over
+# cortical layers of D_sd (standardized departure of layer density from the leave-one-donor-out pTau-expected density),
+# Spearman ρ with CASI resilience across donors with tissue-usable sections
+dev_ = pd.read_csv(D / "nb11_layer_deviations.csv")
+lr_ = an.deviation_pattern(dev_).query("population == 'L2/3 IT'").set_index("donor_id")["laminar_range"]
+r_lr, p_lr, n_lr = rho(lr_.to_numpy(), ph["casi"].reindex(lr_.index).to_numpy())
+EC = pd.concat([EC, pd.DataFrame([{"MERFISH": "L2/3 IT laminar range (max − min over layers of D_sd)", "phenotype": "CASI resilience",
+                                    "rho": r_lr, "lo": np.nan, "hi": np.nan, "n": n_lr, "source": f"first look §7.2 (Spearman p {p_lr:.2g}; no interval computed)"}])])
+display(EC.round(2).set_index(["MERFISH", "phenotype"]).fillna("—"))
+```
+
+**Spatial–cognition associations are exploratory observations.** They are listed for completeness,
+with bootstrap intervals over donors where available. The laminar-range association keeps its
+first-look estimand and its Spearman p; no interval was computed for it. They were not modelled further, and none is a
+finding:
+
+* small donor counts;
+* several comparisons, with no adjustment;
+* MERFISH density and yield partly reflect detection (M1–M2).
+
+There are no **conclusions** in the strict sense in this extension: every entry has a competing
+reading the data do not exclude. The strongest descriptive patterns are B1, B3, B4, B6, B7, A1 and
+A2.
+
+# 10. Verification and new files
+
+```{python}
+#| label: verify
+s_ = manifest.verify_frozen().set_index("freeze")
+display(s_)
+assert (s_["failures"] == 0).all(), "a frozen upstream product changed"
+assert len(cells) == 1_652_992, "unexpected cell count"
+dup = int(cells.duplicated(["section", "x", "y"], keep=False).sum())
+md(f"All {int(s_['files'].sum())} files of {len(s_)} upstream snapshots verify (NB06–10, with the NB10 registered "
+   f"snapshot's living document checked against its stored copy). Cells: {len(cells):,}; cells sharing a position "
+   f"with another cell of the same section: {dup}.")
+NEW = pd.DataFrame([
+    ("R/notebooks/11b_seaad_spatial_molecular.qmd", "this report"),
+    ("src/seaad/spatial/molecular.py", "panel audit, programme coverage, decomposition, smoothed fields, column raster"),
+    ("src/seaad/spatial/native.py", "bucket access, transcript acquisition, BigTIFF byte-range windows, image transform, crude nuclei"),
+    ("src/seaad/cli/spatial_mtg_molecular.py", "writes molecular/ (panel audit, per-cell totals, gene sums)"),
+    ("src/seaad/cli/spatial_mtg_native_pilot.py", "writes native_pilot/ (inventory, transform, summaries, bins, windows)"),
+    ("src/seaad/spatial/mtg_merfish.py, cli/spatial_mtg_build.py, spatial/manifest.py", "amended: duplicate-copy removal; NB10 final + living-doc verification"),
+    ("data/derivatives/sea-ad/spatial_exploration/molecular/", "feature_panel_audit, programme_panel_coverage, subclass_mean_spots, cell_totals, column_cell_counts, layer/depth_gene_sums, provenance"),
+    ("data/derivatives/sea-ad/spatial_exploration/native_pilot/", "asset_inventory, image_transform, section_summary, fov_summary, segmented_cells, transcript_bins, window_transcripts, windows/"),
+    ("data/raw/sea-ad/merfish/MTG_native/<donor>/<barcode>/", "transcript tables (gzip) + acquisition_manifest.json (sha256, byte ranges)"),
+    ("data/derivatives/sea-ad/spatial_exploration/nb11b_*.csv", "field correlations, label-shuffle null, evidence register (written by this report)"),
+    ("results/analysis/figures/11_spatial/fig19–fig29", "figures of this report"),
+    ("R/notebooks/11s_seaad_spatial_supplement.qmd; figS1–figS6", "final bounded continuation: native accounting, sampled geometry, within-type gradients, integrity"),
+    ("data/derivatives/sea-ad/spatial_exploration/nb11s_duplicate_copy_audit.csv, nb11_superseded_findings.csv", "written by 11s"),
+    ("results/frozen/nb11_first_look_20261207/", "snapshot of the first look as reviewed"),
+], columns=["path", "content"])
+display(NEW)
+```
