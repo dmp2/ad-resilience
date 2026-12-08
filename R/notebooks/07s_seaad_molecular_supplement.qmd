@@ -1,0 +1,1931 @@
+---
+title: "SEA-AD molecular and neuropathological substrates of cognitive resilience"
+subtitle: "Notebook 07 — supplementary record: data organisation, every model, validation and exports"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+This document is the computational record of notebook 07 (Part I, 2026-12-02: the broad
+analysis; Part II, 2026-12-03: the hypothesis-driven refinement; Part III, 2026-12-03: the neuronal molecular extension). It assembles the biological blocks,
+fits every model, writes every export and the report bundle `nb07_report_bundle.rds`, which the
+main report (`07_seaad_molecular_resilience.qmd`) reads. Render order: **07s → 07**.
+
+```{r}
+#| label: setup
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(readxl)
+  library(knitr)
+  library(cowplot)
+  library(scales)
+  library(parallel)
+})
+find_root <- function(p = getwd()) {
+  while (!dir.exists(file.path(p, ".git"))) {
+    if (identical(dirname(p), p)) stop("project root not found")
+    p <- dirname(p)
+  }
+  p
+}
+PROJECT_ROOT <- find_root()
+for (f in c("seaad_explore.R", "seaad_resilience.R", "seaad_resilience_plots.R", "seaad_molecular.R", "seaad_molecular_focus.R")) {
+  source(file.path(PROJECT_ROOT, "R", f))
+}
+theme_set(theme_fig())
+paths <- seaad_paths(PROJECT_ROOT)
+omics <- seaad_omics_paths(PROJECT_ROOT)
+mp    <- mr_paths(PROJECT_ROOT)
+
+FIG_DIR   <- file.path(PROJECT_ROOT, "results", "analysis", "figures", "07_molecular", "supplement")
+TAB_DIR   <- file.path(PROJECT_ROOT, "results", "analysis", "tables", "07_molecular")
+OUT_DIR   <- mp$out_dir
+CACHE_DIR <- file.path(PROJECT_ROOT, "results", "analysis", "cache", "07_molecular")
+for (d in c(FIG_DIR, TAB_DIR, OUT_DIR, CACHE_DIR)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+
+# Every input, fingerprinted (read-only). The notebook 06 interface is checked against the
+# foundation snapshot taken before notebook 07 was written.
+NB07_INPUTS <- c(paths$donor_metadata, paths$specimen_index, paths$cognition, paths$qnp_2026, omics$cps_by_region,
+                 mp$pathway_scores, mp$coverage, mp$state_table, mp$abundances, mp$audit, mp$taxonomy,
+                 list.files(mp$gene_dir, full.names = TRUE), paths$mri_volumetrics,
+                 file.path(mp$molecular_dir, c("library_pathway_scores.csv.gz", "merfish_mtg_donor_subclass_fractions.csv", "spatial_gene_panels.csv")))
+stopifnot("every input exists" = all(file.exists(NB07_INPUTS)))
+NB07_INPUT_MD5 <- tools::md5sum(NB07_INPUTS)
+HELPER_MD5 <- tools::md5sum(file.path(PROJECT_ROOT, "R", c("seaad_resilience.R", "seaad_molecular.R", "seaad_molecular_focus.R")))
+
+N_CORES <- max(1L, min(10L, parallel::detectCores() - 2L))
+par_map <- function(X, FUN) {
+  out <- parallel::mclapply(X, FUN, mc.cores = N_CORES, mc.preschedule = FALSE)
+  bad <- vapply(out, inherits, logical(1), "try-error")
+  if (any(bad)) stop("parallel task failed: ", as.character(out[[which(bad)[1]]]))
+  out
+}
+CACHE_KEY <- paste(c(unname(NB07_INPUT_MD5), unname(HELPER_MD5)), collapse = "|")
+cached <- function(name, expr, params = "") {
+  f <- file.path(CACHE_DIR, paste0(name, ".rds"))
+  key <- paste(CACHE_KEY, params, sep = "#")
+  if (file.exists(f)) { x <- readRDS(f); if (identical(x$key, key)) return(x$value) }
+  v <- force(expr); saveRDS(list(key = key, value = v), f); v
+}
+options(knitr.kable.NA = "–")
+show_table <- function(x, caption = NULL, digits = 2, align = NULL)
+  kable(x, caption = caption, digits = digits, align = align, format.args = list(big.mark = ""))
+# Empirical statements are registered, not asserted (the notebook 06 convention): stopifnot checks
+# computational and structural facts only.
+CLAIMS <- tibble(section = character(), claim = character(), holds = logical())
+claim <- function(section, ...) {
+  x <- list(...)
+  for (nm in names(x)) CLAIMS <<- bind_rows(CLAIMS, tibble(section = section, claim = nm, holds = isTRUE(x[[nm]])))
+  invisible(all(vapply(x, isTRUE, logical(1))))
+}
+CV_K <- 5; CV_REPEATS <- 10; B_BOOT <- 2000; N_PERM <- 100
+FOUNDATIONAL <- c(casi = "Last CASI", mem_level = "Memory level", exf_level = "Executive level",
+                  lan_level = "Language level", vsp_level = "Visuospatial level (limited)")
+```
+
+# 1. Foundation: the frozen notebook 06 interface
+
+Notebook 06 is frozen; notebook 07 reads none of its phenotype exports as supervision. It reuses
+the estimators (`rs_donor_table()`, `rs_visits()`, `rs_fit_reference()`, `rs_score()`,
+`rs_fit_spline()`, `rs_ns_eval()`) and the specification (`rs_phenotype_spec()`,
+`rs_registry_column_roles()`). Before notebook 07 was written, the notebook 06 code, reports and
+exports were copied and checksummed into `results/frozen/nb06_foundation_20261202/`
+(the notebook 06 files are not tracked in git).
+
+```{r}
+#| label: foundation
+snap <- file.path(PROJECT_ROOT, "results", "frozen", "nb06_foundation_20261202", "MD5SUMS.txt")
+md5_snap <- read_table(snap, col_names = c("md5", "file"), show_col_types = FALSE)
+md5_now <- tools::md5sum(file.path(PROJECT_ROOT, md5_snap$file))
+foundation <- md5_snap %>% mutate(current = unname(md5_now), unchanged = md5 == current)
+stopifnot("notebook 06 code, exports and inputs are unchanged since the foundation snapshot" = all(foundation$unchanged))
+spec_nb06 <- rs_phenotype_spec()
+reg_cols <- read_csv(file.path(PROJECT_ROOT, "data", "derivatives", "sea-ad", "resilience", "donor_resilience_registry_columns.csv"),
+                     show_col_types = FALSE)
+foundation %>% mutate(file = str_remove(file, "^data/derivatives/sea-ad/|^data/raw/sea-ad/")) %>%
+  count(kind = case_when(str_detect(file, "\\.R$|\\.qmd$|\\.md$") ~ "code / documentation",
+                         str_detect(file, "^resilience/") ~ "notebook 06 exports", TRUE ~ "released or upstream inputs"),
+        unchanged) %>% show_table(caption = "Foundation snapshot: every file verified unchanged.")
+```
+
+Phenotype statuses carried forward (`rs_phenotype_status()`): foundational outcomes are
+`r paste(rs_downstream_phenotypes("foundational"), collapse = ", ")`; `vsp_level_lmm` is
+foundational with explicit limitations; the common and contrast summaries are derived.
+
+**Registry leakage guard.** The donor registry is never joined into a predictor matrix here. The
+only donor fields that enter any model are those `rs_registry_column_roles()` marks as
+adjustment terms (age, sex, education, the progression scores) plus the CASI-to-death interval
+(assessment timing). The guard below enforces it on the design.
+
+```{r}
+#| label: leakage-guard
+A <- cached("assembled", mr_assemble(PROJECT_ROOT, paths, omics))
+x0_fields <- c("age", "male", "education", "casi_interval", "gp", "cg")
+roles <- rs_registry_column_roles(c("age", "sex", "education", "CPS_Global_pTau", "CPS_Global", "cog_status", "followup_tier"))
+stopifnot(
+  "adjustment fields are registry adjustment terms (or their codings)" = all(roles$allowed_as_adjustment_term[1:5]),
+  "clinical / tier fields are never allowed as adjustment terms" = !any(roles$allowed_as_adjustment_term[6:7]),
+  "no outcome-derived field among molecular / QNP / composition features" =
+    !any(str_detect(A$dict$feature, regex("dementia|cog_status|casi|diagnos|onset|tier|resilien|registry", ignore_case = TRUE))),
+  "feature blocks are built only from released pathology, composition, molecular and technical sources" =
+    all(A$dict$prefix %in% c("Q", "Qd", "PS", "C", "T", "Tpool", "T0", "tech", "N", "Npool")))
+roles %>% show_table(caption = "Registry roles of the fields used (and of two that must never be used).")
+```
+
+# 2. Biological information blocks
+
+## 2.1 P — progression scores
+
+Released Global pTau PS (`gp`) is the primary reference variable, with its square (M2); the Kavli
+natural splines (`K_ptau_ns3`, `K_glob_ns3`, 3 df, knots at training terciles) and overall
+Global PS (`C_glob_quad`) are the companions. In the January 2026 release overall PS is
+numerically the mean of the tau and amyloid components, so the three never enter one model.
+Local pTau/Aβ PS of the six core regions enter only as an alternative Q block (`Q_ps`).
+
+## 2.2 Q — quantitative neuropathology and the biological-role dictionary
+
+```{r}
+#| label: qnp-dictionary
+qd <- mr_qnp_dictionary()
+qcov <- A$qnp_long %>% group_by(short) %>% summarise(regions = paste(sort(unique(region)), collapse = " "),
+                                                    n_donors = n_distinct(donor_id), .groups = "drop")
+qnp_dictionary <- qd %>% left_join(qcov, by = "short") %>%
+  bind_rows(tibble(column = unname(MR_COPATH), short = names(MR_COPATH), stain = "neuropathological staging",
+                   role = "copathology", transform = "binary", q_prot = TRUE,
+                   interpretation = "exposure: donor-level co-pathology (notebook 06 coding)", regions = "donor", n_donors = 84L))
+qnp_dictionary %>% count(role, q_prot) %>% show_table(caption = "QNP variables by biological role. q_prot = member of the prespecified proteinopathy / co-pathology block.")
+qnp_dictionary %>% select(short, stain, role, transform, q_prot, regions, n_donors, interpretation) %>%
+  show_table(caption = "QNP biological-role dictionary (grey matter, Travaglini 2026 multi-region sheet; six core regions enter the models).")
+```
+
+The QNP measurements cover all 84 donors in DFC, HIP, MEC (83), MTG, STG and V1C. Only the
+proteinopathy and co-pathology burdens (AT8, 6E10, pTDP-43 and αSyn positive area per region, plus
+the five donor-level co-pathology indicators) form the exposure block **Q_prot**. Glial response,
+neuronal integrity and cellular morphology are not exposures: they may be consequences of disease,
+manifestations of preservation, candidate buffers or downstream outcomes. They enter only the
+clearly separated predictive block **Q_all**, and notebook 08 keeps NeuN and morphology available as
+outcomes.
+
+## 2.3 C — cellular composition
+
+```{r}
+#| label: composition
+nlib <- attr(A$comp_counts, "n_libraries")
+comp_dict <- A$dict %>% filter(prefix == "C") %>% count(region, comp_kind) %>%
+  pivot_wider(names_from = comp_kind, values_from = n)
+comp_dict %>% show_table(caption = "Composition features per region: neu = subclass CLR within neuronal nuclei; nn = within non-neuronal nuclei; st = supertype CLR within each glial population.")
+```
+
+Released supertype abundances (`r nlib["released"]` libraries; `r nlib["mapped"]` mapped to a donor
+and region through the prepared pseudobulk audit) are counts of *captured nuclei*. Three
+consequences shape the features:
+
+- Neuronal and non-neuronal nuclei are kept apart: their ratio is set by FACS sorting (most
+  libraries 70% NeuN+), so it is a technical design, not composition.
+- Within each group, subclass proportions are centred log-ratios (pseudocount 0.5). The CLR sum
+  constraint is harmless under ridge; no unpenalized complete set of proportions enters any model.
+- Proportions are relative, not densities. Independently measured abundance comes from QNP (NeuN
+  and hematoxylin densities, Q_all).
+
+The supertype mix inside each glial population (`st`) is composition, too: it is what the
+within-cell-type molecular grain below deliberately excludes.
+
+## 2.4 T — within-cell-type molecular state
+
+```{r}
+#| label: molecular
+prov_t <- jsonlite::fromJSON(mp$features_prov)
+panel <- read_csv(mp$pathway_panel, show_col_types = FALSE)
+covg <- read_csv(mp$coverage, show_col_types = FALSE)
+panel %>% show_table(caption = "Prespecified pathway panel (MSigDB 2025.1.Hs, pinned GMTs), chosen by biological system before any association was examined.")
+covg %>% filter(brain_region %in% c(MR_BROAD_REGIONS, "HIP")) %>% group_by(population, grain, region = brain_region) %>%
+  summarise(rows = n(), scored = sum(scored), median_nuclei = median(n_nuclei), .groups = "drop") %>%
+  pivot_wider(names_from = region, values_from = c(scored, median_nuclei)) %>%
+  show_table(caption = sprintf("Molecular coverage (donor x region rows scored at >= %d nuclei).", prov_t$min_nuclei))
+```
+
+The released pseudobulks are summed raw UMI counts per library x supertype. The python module
+`src/seaad/omics/molecular_features.py` (CLI `python -m cli.omics_molecular_features`, env
+`wsi-pipeline`) sums them per donor x region at two grains:
+
+- **reference supertype** (primary T): only the population's dominant homeostatic supertype
+  (`r paste(sapply(prov_t$populations, function(p) p$reference_supertype), collapse = ", ")`). A
+  shift toward disease-associated supertypes cannot move it; that shift is measured as composition.
+- **pooled** (sensitivity, `Tpool`): every supertype, i.e. the abundance-weighted population average.
+
+Then TMM (edgeR defaults, the repository's implementation), log-CPM, per-gene z across all rows of
+the population, and pathway **competitive scores** = mean z of the pathway's genes minus the mean of
+25 abundance x detection-matched background sets. The matched-background correction is the
+repository's established rule (notebook 03): raw module scores are dominated by a generic
+abundance / detection axis. Rows with fewer than 20 nuclei are not scored and stay missing. The
+established MG4, MG8 and astrocyte-activation competitive scores of notebook 03 are reused as they
+are (block `T0`), not recomputed.
+
+**Neuronal molecular state is not available.** Only the glial pseudobulks (Micro-PVM, astrocyte,
+oligodendrocyte, OPC) are local. The neuronal objects (EC-IT, L2/3 IT, Sub-CA1, CA2-4, DG, Sst,
+Pvalb; 1.1 GB) are recorded in
+`src/seaad/acquisition/selections/neuronal_pseudobulk_nb07_multiregion_2026.json` but were not
+downloaded: the repository's candidate manifest marks neuronal downloads unauthorized, and that
+decision belongs to the user. Neuronal *composition* (released abundances) is available and used.
+
+## 2.5 Feature dictionary
+
+```{r}
+#| label: feature-dictionary
+blocks_tbl <- map_dfr(c("Q_prot", "Q_all", "Q_ps", "C", "T", "T_path", "T0", "Tpool", "tech"),
+                      ~ tibble(block = .x, n_features = length(mr_block(A$dict, .x))))
+blocks_tbl %>% show_table(caption = "Feature blocks (broad molecular regions MTG, DFC, MEC for C and T; six core regions for Q).")
+```
+
+# 3. Matched cohorts
+
+```{r}
+#| label: cohorts
+d <- A$donors
+has <- function(prefix, regs) {
+  A$long %>% filter(str_detect(feature, paste0("^", prefix, "\\|"))) %>%
+    mutate(region = str_split_fixed(feature, fixed("|"), 5)[, 2]) %>% filter(region %in% regs) %>% distinct(donor_id, region)
+}
+tcov <- has("T", c(MR_BROAD_REGIONS, "HIP"))
+qcovd <- has("Q", MR_CORE_REGIONS) %>% count(donor_id) %>% filter(n == length(MR_CORE_REGIONS))
+n_reg <- function(regs) tcov %>% filter(region %in% regs) %>% count(donor_id) %>% filter(n == length(regs)) %>% pull(donor_id)
+manifest <- d %>% transmute(donor_id, cohort, is_act, casi_available = !is.na(casi),
+                            visits_available = donor_id %in% A$visits$donor_id,
+                            qnp_core6 = donor_id %in% qcovd$donor_id,
+                            local_ps_core6 = if_all(all_of(paste0("lp_", MR_CORE_REGIONS)), ~ !is.na(.x)),
+                            snrna_MTG = donor_id %in% n_reg("MTG"), snrna_DFC = donor_id %in% n_reg("DFC"),
+                            snrna_MEC = donor_id %in% n_reg("MEC"), snrna_HIP = donor_id %in% n_reg("HIP"),
+                            snrna_broad3 = donor_id %in% n_reg(MR_BROAD_REGIONS),
+                            snrna_mtl = donor_id %in% n_reg(c("MEC", "HIP")),
+                            ex_vivo_imaging = ex_vivo_imaging, neuroimaging_reported = neuroimaging_reported,
+                            severely_affected = severe)
+cohorts <- tribble(
+  ~cohort_id, ~definition, ~ids,
+  "all_donors", "SEA-AD donors", manifest$donor_id,
+  "act", "ACT donors (cognition available)", manifest$donor_id[manifest$is_act],
+  "main", "ACT + QNP core 6 + glial snRNA-seq in MTG, DFC and MEC (main hierarchy)", manifest$donor_id[manifest$is_act & manifest$qnp_core6 & manifest$snrna_broad3],
+  "act_mtg", "ACT + glial snRNA-seq in MTG (broadest single-region molecular cohort)", manifest$donor_id[manifest$is_act & manifest$snrna_MTG],
+  "act_mec", "ACT + glial snRNA-seq in MEC (medial temporal focus)", manifest$donor_id[manifest$is_act & manifest$snrna_MEC],
+  "act_mtl", "ACT + glial snRNA-seq in both MEC and HIP", manifest$donor_id[manifest$is_act & manifest$snrna_mtl],
+  "sparing_mec", "All donors with MEC Local pTau PS and MEC snRNA-seq (no cognition needed)", manifest$donor_id[manifest$local_ps_core6 & manifest$snrna_MEC],
+  "sparing_hip", "All donors with HIP Local pTau PS and HIP snRNA-seq", manifest$donor_id[manifest$local_ps_core6 & manifest$snrna_HIP],
+  "exvivo_followup", "Main-cohort donors with ex vivo imaging (future morphology)", intersect(manifest$donor_id[coalesce(manifest$ex_vivo_imaging == "Yes", FALSE)], manifest$donor_id[manifest$is_act & manifest$qnp_core6 & manifest$snrna_broad3]),
+  "antemortem_followup", "Main-cohort donors with reported antemortem neuroimaging (pending data)", intersect(manifest$donor_id[coalesce(manifest$neuroimaging_reported == "Yes", FALSE)], manifest$donor_id[manifest$is_act & manifest$qnp_core6 & manifest$snrna_broad3])
+) %>% mutate(n = lengths(ids))
+cohorts %>% select(-ids) %>% show_table(caption = "Actual cohorts. The independent sample size is the number of donors.")
+MAIN_IDS <- cohorts$ids[[which(cohorts$cohort_id == "main")]]
+stopifnot("main cohort donors are ACT with every reference term" = all(d$is_act[match(MAIN_IDS, d$donor_id)]) &&
+            !anyNA(d[match(MAIN_IDS, d$donor_id), c("age", "male", "education", "gp", "cg", "casi", "casi_interval")]))
+```
+
+### Is molecular coverage associated with severity, cognition or co-pathology?
+
+```{r}
+#| label: coverage-bias
+act <- d %>% filter(is_act) %>% left_join(manifest %>% select(donor_id, snrna_broad3, snrna_HIP, snrna_mtl), by = "donor_id")
+cb <- map_dfr(c(main = "snrna_broad3", HIP = "snrna_HIP"), function(col) {
+  map_dfr(c(gp = "Global pTau PS", casi = "Last CASI", age = "Age at death", late_2_3 = "LATE-NC 2-3",
+            arteriolo_severe = "Severe arteriolosclerosis", lbd_limbic_neo = "Limbic/neocortical LBD", severe = "Severely affected donor"), function(lbl) {
+    v <- names(which(c(gp = "Global pTau PS", casi = "Last CASI", age = "Age at death", late_2_3 = "LATE-NC 2-3",
+                       arteriolo_severe = "Severe arteriolosclerosis", lbd_limbic_neo = "Limbic/neocortical LBD", severe = "Severely affected donor") == lbl))
+    x <- as.numeric(act[[v]]); g <- act[[col]]
+    p <- if (length(unique(x[!is.na(x)])) <= 2) suppressWarnings(stats::fisher.test(table(x, g))$p.value) else stats::wilcox.test(x[g], x[!g])$p.value
+    tibble(variable = lbl, covered = mean(x[g], na.rm = TRUE), not_covered = mean(x[!g], na.rm = TRUE),
+           n_covered = sum(g), n_not = sum(!g), p = p)
+  }) %>% mutate(subset = col)
+}, .id = "set")
+cb %>% show_table(caption = "ACT donors with versus without molecular coverage (means; binary variables are proportions). Wilcoxon / Fisher p.")
+claim("3", "ACT donors outside the main molecular cohort are more advanced (higher Global pTau PS, p < 0.05)" =
+        cb$p[cb$set == "main" & cb$variable == "Global pTau PS"] < 0.05 &&
+        cb$not_covered[cb$set == "main" & cb$variable == "Global pTau PS"] > cb$covered[cb$set == "main" & cb$variable == "Global pTau PS"])
+```
+
+The main molecular cohort is not a random subset of ACT: the
+`r sum(!act$snrna_broad3)` ACT donors without glial data in all three broad regions are more
+advanced (mean Global pTau PS `r sprintf("%.2f", cb$not_covered[cb$set == "main" & cb$variable == "Global pTau PS"])`
+vs `r sprintf("%.2f", cb$covered[cb$set == "main" & cb$variable == "Global pTau PS"])`) and score lower
+on CASI, consistent with failed or sparse capture in the most affected tissue. The most advanced
+donors are therefore under-represented in every molecular model.
+
+The hippocampal molecular subset is the AD-spectrum design of the release (donors without severe
+co-morbidity), not a random subsample; the table above shows how it differs from the remaining ACT
+donors. Results on that subset are not comparable with main-cohort results, and differences between
+subsets are not anatomical evidence.
+
+# 4. Cognitive outcome construction
+
+The joint adjusted models predict the **cognitive outcome itself**, not a precomputed residual:
+
+- **Last CASI** is observed; it needs no construction (the CASI-to-death interval enters X0).
+- **Domain levels** (memory, executive, language, visuospatial) 3 years before death are estimated
+  by the notebook 06 trajectory model **without any pathology term** (reference `M0`: age, sex,
+  education; population quadratic in time, random intercept and slope). The estimated total level
+  is the covariate-expected level plus the donor's BLUP. Its shrinkage pulls toward the covariate
+  expectation, never toward a pathology reference, so no progression-score model is favoured by
+  construction. The trajectory model is refitted inside every training fold; held-out donors are
+  scored from their own visits with the training-fitted population model fixed.
+- **Derived outcomes**: the three-domain common level is the mean of the training-standardized
+  memory, executive and language levels; contrasts are each standardized level minus that mean
+  (relative, not absolute, preservation).
+- **Sensitivities**: logit CASI, levels read 5 years before death, and the *directly observed* score
+  at the visit nearest 3 years before death (±1 year; no model).
+
+```{r}
+#| label: outcome-construction
+ACT_IDS <- A$donors$donor_id[A$donors$is_act]
+Y_full <- cached("outcomes_full_act", mr_fold_outcomes(A, ACT_IDS, character(0)))
+fit_m0_all <- cached("fit_m0_all", rs_fit_reference(A$donors %>% filter(is_act), A$visits %>% filter(donor_id %in% ACT_IDS),
+                                                       A$slopes %>% filter(donor_id %in% ACT_IDS), model = "M0"))
+fit_m2_all <- cached("fit_m2_all", rs_fit_reference(A$donors %>% filter(is_act), A$visits %>% filter(donor_id %in% ACT_IDS),
+                                                       A$slopes %>% filter(donor_id %in% ACT_IDS), model = "M2"))
+sc_m2_all <- cached("score_m2_all", rs_score(fit_m2_all, A$donors %>% filter(is_act), A$visits %>% filter(donor_id %in% ACT_IDS),
+                                             A$slopes %>% filter(donor_id %in% ACT_IDS)))
+yw <- Y_full %>% select(donor_id, outcome, y) %>% pivot_wider(names_from = outcome, values_from = y)
+rel <- map_dfr(c("mem", "exf", "lan", "vsp"), function(k) {
+  re <- fit_m0_all[[paste0("re_", k)]]; g <- fit_m0_all[[paste0("lmm_", k)]]$G[1, 1]
+  dev <- sc_m2_all %>% filter(phenotype == paste0(k, "_level_lmm"))
+  tibble(domain = k, n = nrow(re), median_reliability = median(1 - re$pev00 / g),
+         r_model_vs_observed = cor(yw[[paste0(k, "_level")]], yw[[paste0(k, "_level_obs")]], use = "complete.obs"),
+         n_observed = sum(!is.na(yw[[paste0(k, "_level_obs")]])),
+         r_total_vs_gp = cor(yw[[paste0(k, "_level")]], A$donors$gp[match(yw$donor_id, A$donors$donor_id)], use = "complete.obs"),
+         r_total_vs_M2_deviation = cor(yw[[paste0(k, "_level")]][match(dev$donor_id, yw$donor_id)], dev$z, use = "complete.obs"))
+})
+rel %>% show_table(caption = "Domain-level outcome (in-sample, all ACT donors): BLUP reliability, agreement with the directly observed level, and how much of the total level is the pathology-adjusted deviation (correlation with the notebook 06 M2 deviation).")
+claim("4", "estimated memory level agrees with the directly observed level (r > 0.8)" = rel$r_model_vs_observed[rel$domain == "mem"] > 0.8)
+```
+
+The total level carries both the pathology-associated component and the adjusted deviation: its
+correlation with Global pTau PS and with the notebook 06 M2 deviation are shown above. A model's
+held-out R² for the total level therefore mixes "expected given pathology" and "beyond pathology";
+the increment of each block over M0 is the part beyond the progression reference. The BLUP depends
+on the population trajectory and partial pooling (reliability column): donors with few visits are
+pulled toward the covariate-expected trajectory. The directly observed level is the model-free
+companion used as a sensitivity.
+
+# 5. Expanded Kavli models: the block hierarchy
+
+```{r}
+#| label: folds
+REG <- mr_model_registry()
+gp_main <- A$donors$gp[match(MAIN_IDS, A$donors$donor_id)]
+FOLDS <- mr_folds(MAIN_IDS, gp_main, k = CV_K, repeats = CV_REPEATS)
+YC <- cached("outcome_cache_main", mr_outcome_cache(A, FOLDS, par_map), params = paste(MAIN_IDS, collapse = ","))
+G <- cached("gene_matrices", setNames(lapply(MR_POPULATIONS, function(p) mr_read_genes(mp, p)), MR_POPULATIONS))
+stopifnot("every fold leaves each donor out exactly once per repeat" = all(map_lgl(FOLDS, ~ setequal(names(.x), MAIN_IDS))),
+          "outcome construction fitted on training donors only" =
+            all(map_lgl(names(YC), function(k) { r <- as.integer(str_split(k, "_")[[1]]); te <- names(FOLDS[[r[1]]])[FOLDS[[r[1]]] == r[2]]
+              all(YC[[k]]$set[YC[[k]]$donor_id %in% te] == "test") })))
+fold_assign <- imap_dfr(FOLDS, ~ tibble(rep = .y, donor_id = names(.x), fold = unname(.x)))
+```
+
+```{r}
+#| label: cv-main
+SECONDARY <- c("casi_logit", "common3_level", "contrast_mem", "contrast_exf", "contrast_lan",
+               "mem_level_5y", "exf_level_5y", "lan_level_5y", "mem_level_obs", "exf_level_obs", "lan_level_obs")
+cv_main <- cached("cv_main", mr_cv(A, MAIN_IDS, FOLDS, names(REG), names(FOUNDATIONAL), G, par = par_map, Ycache = YC))
+cv_sec <- cached("cv_secondary", mr_cv(A, MAIN_IDS, FOLDS, c("M0", "M1", "M2", "M3", "M0_T"), SECONDARY,
+                                      par = par_map, Ycache = YC, needed = c("Q_prot", "C", "T")))
+cv_loo <- cached("cv_loo_selection", {
+  MR_SELECT <<- "loo"
+  mr_cv(A, MAIN_IDS, FOLDS, c("M0", "M1", "M2", "M3", "M4", "M0_T"), names(FOUNDATIONAL), par = par_map, Ycache = YC)
+})
+MR_SELECT <- "reml"
+perf_main <- mr_perf(cv_main$pred) %>% mutate(selection = "REML")
+perf_sec <- mr_perf(cv_sec$pred) %>% mutate(selection = "REML")
+perf_loo <- mr_perf(cv_loo$pred) %>% mutate(selection = "LOO")
+PAIRS <- list(c("M0", "M1"), c("M1", "M2"), c("M2", "M3"), c("M3", "M4"), c("M0", "M0_T"), c("M0", "M3"),
+              c("M0", "M1_ps"), c("M0", "M1_all"), c("M0", "M3_all"), c("M3", "M4_nl"), c("M4_nl", "M4_both"),
+              c("M2", "M2_T0"), c("M2", "M2_Tpath"), c("M2", "M2_Tpool"), c("M2", "M2_Tpca"), c("M2", "M2_Trp"), c("M2", "M2_Tgene"),
+              c("M0_C", "M0_CT"), c("M1", "M1_T"), c("M3", "M3_tech"),
+              c("M0", "M0_TN"), c("M2", "M2_TN"), c("M3", "M2_TTN"), c("M2_TN", "M2_TTN"), c("M3", "M4_free"))
+paired_main <- cached("paired_main", map_dfr(PAIRS, ~ mr_paired(cv_main$pred, .x[1], .x[2], B = B_BOOT)))
+paired_sec <- cached("paired_sec", map_dfr(list(c("M0", "M1"), c("M1", "M2"), c("M2", "M3"), c("M0", "M0_T"), c("M0", "M3")),
+                                           ~ mr_paired(cv_sec$pred, .x[1], .x[2], B = B_BOOT)))
+paired_loo <- cached("paired_loo", map_dfr(list(c("M0", "M1"), c("M1", "M2"), c("M2", "M3"), c("M3", "M4"), c("M0", "M0_T")),
+                                           ~ mr_paired(cv_loo$pred, .x[1], .x[2], B = B_BOOT)))
+```
+
+## 5.1 Held-out performance
+
+```{r}
+#| label: perf-table
+hier <- c("M0", "M1", "M2", "M3", "M4")
+perf_main %>% filter(model %in% c(hier, "M0_T", "M1_all", "M3_all", "M1_ps")) %>%
+  mutate(r2 = sprintf("%.3f [%.3f, %.3f]", r2_mean, r2_min, r2_max), outcome = FOUNDATIONAL[outcome]) %>%
+  select(model, outcome, r2) %>% pivot_wider(names_from = outcome, values_from = r2) %>%
+  show_table(caption = sprintf("Held-out R² (mean [min, max] over %d repeats of %d-fold CV; identical folds and %d donors for every model).", CV_REPEATS, CV_K, length(MAIN_IDS)))
+perf_main %>% filter(model %in% hier) %>% select(outcome, model, rmse, mae) %>%
+  mutate(outcome = FOUNDATIONAL[outcome]) %>% show_table(caption = "Held-out RMSE and MAE (outcome units: CASI points; domain levels in factor-score units).")
+```
+
+## 5.2 Paired incremental differences
+
+```{r}
+#| label: paired-table
+fmt_d <- function(x) x %>% mutate(delta = sprintf("%+.3f [%+.3f, %+.3f]", delta_r2, lo, hi))
+paired_main %>% filter(paste(model_a, model_b) %in% c("M0 M1", "M1 M2", "M2 M3", "M3 M4", "M0 M0_T", "M0 M3")) %>% fmt_d() %>%
+  mutate(outcome = FOUNDATIONAL[outcome], comparison = paste(model_b, "vs", model_a)) %>%
+  select(comparison, outcome, delta, share_better) %>%
+  show_table(caption = "Paired held-out ΔR² (b − a) on the same donors and folds, donor-bootstrap 95% interval; share_better = share of CV repeats in which b has the lower SSE.")
+n_pos <- paired_main %>% filter(paste(model_a, model_b) %in% c("M0 M1", "M1 M2", "M2 M3", "M3 M4", "M0 M0_T")) %>% summarise(sum(lo > 0)) %>% pull()
+claim("5.2", "no sequential block (Q, C, T, interactions) or T-on-M0 has a donor-bootstrap interval above 0 for any foundational outcome" = n_pos == 0)
+```
+
+## 5.3 Penalties and effective complexity
+
+```{r}
+#| label: complexity
+cx <- cv_main$info %>% filter(model %in% c(hier, "M0_T", "M1_all", "M3_all")) %>%
+  mutate(lam = map(lambda, ~ tibble(block = names(.x), lambda = unname(.x)))) %>% select(-lambda) %>% unnest(lam, keep_empty = TRUE)
+complexity <- cv_main$info %>% filter(model %in% c(hier, "M0_T", "M1_all", "M3_all")) %>% group_by(outcome, model) %>%
+  summarise(edf_x0 = mean(edf_x0), edf_extra = mean(edf - edf_x0), .groups = "drop") %>%
+  left_join(cx %>% filter(!is.na(block)) %>% group_by(outcome, model, block) %>%
+              summarise(median_lambda = median(lambda), shrunk_out = mean(lambda >= 1e5), .groups = "drop") %>%
+              group_by(outcome, model) %>% summarise(blocks = paste(sprintf("%s: λ %.2g (%.0f%% out)", block, median_lambda, 100 * shrunk_out), collapse = "; "), .groups = "drop"),
+            by = c("outcome", "model"))
+complexity %>% mutate(outcome = FOUNDATIONAL[outcome]) %>% show_table(caption = "Effective degrees of freedom (trace of the hat matrix) beyond the unpenalized adjustment model, and the REML-selected block penalties (median over folds; % of folds in which the block is shrunk out, λ ≥ 1e5).")
+```
+
+**Penalty selection.** Penalties are selected by REML (the block variance components of the
+equivalent mixed model). Two implementation decisions were made after inspecting held-out behaviour,
+and both are reported rather than hidden:
+
+- The first implementation selected penalties by exact leave-one-out error. With several penalties
+  searched in ~50 training donors that criterion was optimistic: it kept blocks the data did not
+  support and degraded held-out prediction. LOO selection is reported below as a sensitivity.
+- Under REML without a bound, a few folds drove the molecular block to near-interpolation (e.g. 37
+  effective df from ~50 training donors): with 240 standardized features and ~50 donors the block's
+  Gram matrix is close to a multiple of the identity, so the block is hard to tell apart from residual
+  noise. Every penalty is therefore bounded below at 1 on the unit-variance block scale, i.e. no
+  block may carry more variance than the residual. The bound changed no conclusion; it removed the
+  worst folds.
+
+```{r}
+#| label: loo-sensitivity
+bind_rows(perf_main %>% filter(model %in% c(hier, "M0_T")), perf_loo) %>%
+  select(selection, outcome, model, r2_mean) %>% mutate(outcome = FOUNDATIONAL[outcome]) %>%
+  pivot_wider(names_from = selection, values_from = r2_mean) %>%
+  show_table(caption = "Held-out R² under REML (primary) and LOO (sensitivity) penalty selection.", digits = 3)
+claim("5.3", "LOO selection never gives a positive donor-bootstrap increment either" = all(paired_loo$lo <= 0))
+```
+
+## 5.4 Block ablation and the expanded QNP
+
+```{r}
+#| label: ablation
+ab <- perf_main %>% filter(model %in% c("M0", "M0_C", "M0_T", "M0_CT", "M1", "M1_T", "M2", "M3", "M1_all", "M3_all", "M1_ps")) %>%
+  select(outcome, model, r2_mean) %>% mutate(outcome = FOUNDATIONAL[outcome]) %>% pivot_wider(names_from = outcome, values_from = r2_mean)
+ab %>% left_join(enframe(map_chr(REG, "label"), "model", "label"), by = "model") %>% relocate(label, .after = model) %>%
+  show_table(caption = "Block ablation (held-out R²). Blocks share information, and the order of inclusion matters: the sequential increments above are not unique contributions.", digits = 3)
+```
+
+The expanded all-QNP block (`M1_all`, `M3_all`) is a predictive analysis only: it includes glial,
+neuronal and morphological measurements that may be consequences of disease rather than exposures.
+
+# 6. Can the pipeline detect molecular signal? Positive control, detectability and permutation null
+
+```{r}
+#| label: nulls
+fT <- mr_block(A$dict, "T"); fC <- mr_block(A$dict, "C")
+d_main <- A$donors[match(MAIN_IDS, A$donors$donor_id), ]
+pos_ctrl <- cached("positive_control", mr_cv_simple(A, setNames(d_main$gp, MAIN_IDS), FOLDS,
+                                                    list(covariates = list(), composition = list(C = fC), molecular = list(T = fT)),
+                                                    ref = "none", par = par_map))
+pos_perf <- mr_perf(pos_ctrl %>% mutate(outcome = "Global pTau PS"))
+tmat <- mr_matrix(A$long, MAIN_IDS, fT); tmat <- scale(tmat); tmat[is.na(tmat)] <- 0
+set.seed(MR_SEED); w_d <- numeric(ncol(tmat)); w_d[sample(ncol(tmat), 10)] <- 1
+SPIKES <- list(single = drop(scale(tmat[, "T0|MTG|MG4"])), diffuse = drop(scale(tmat %*% w_d)))
+res0 <- residuals(lm(casi ~ age + male + education + casi_interval + gp + I(gp^2), d_main))
+spike <- cached("spike_in", map_dfr(c(0.05, 0.10, 0.20, 0.30), function(f) imap_dfr(SPIKES, function(s, nm) {
+  y <- setNames(d_main$casi + sqrt(f / (1 - f) * var(res0)) * s, MAIN_IDS)
+  r <- mr_cv_simple(A, y, FOLDS[1:3], list(M0 = list(), M0_T = list(T = fT)), covars = c("age", "male", "education", "casi_interval"), par = par_map)
+  p <- mr_perf(r %>% mutate(outcome = "spiked CASI"))
+  tibble(signal = nm, share_residual_variance = f, r2_M0 = p$r2_mean[p$model == "M0"], r2_M0_T = p$r2_mean[p$model == "M0_T"])
+})))
+spike <- spike %>% mutate(delta = r2_M0_T - r2_M0)
+pos_perf %>% select(model, r2_mean, r2_min, r2_max) %>% show_table(caption = "Positive control: held-out R² for Global pTau PS from covariates alone, plus composition, plus molecular state (same donors and folds).", digits = 3)
+spike %>% show_table(caption = "Detectability: a synthetic molecular signal added to last CASI, explaining the stated share of the residual variance after M0 (single = the MTG MG4 baseline; diffuse = sum of 10 random T features). Held-out R² over 3 repeats.", digits = 3)
+claim("6", "molecular state predicts Global pTau PS out of sample (positive control, mean R² above covariates by > 0.1)" =
+        pos_perf$r2_mean[pos_perf$model == "molecular"] - pos_perf$r2_mean[pos_perf$model == "covariates"] > 0.1)
+```
+
+```{r}
+#| label: permutation
+perm_obs <- mr_perf(cv_main$pred %>% filter(rep == 1, model %in% c("M2", "M3"))) %>% select(outcome, model, r2_mean) %>%
+  pivot_wider(names_from = model, values_from = r2_mean) %>% mutate(delta = M3 - M2)
+perm_null <- cached("permutation_null", {
+  set.seed(MR_SEED)
+  map_dfr(seq_len(50), function(b) {
+    pm <- setNames(sample(MAIN_IDS), MAIN_IDS)
+    cvp <- mr_cv(A, MAIN_IDS, FOLDS[1], c("M2", "M3"), c("casi", "mem_level"), permute_T = pm, par = par_map, Ycache = YC,
+                 needed = c("Q_prot", "C", "T"), keep_coef = character(0))
+    mr_perf(cvp$pred) %>% select(outcome, model, r2_mean) %>% pivot_wider(names_from = model, values_from = r2_mean) %>%
+      mutate(delta = M3 - M2, b = b)
+  })
+}, params = "perm50")
+perm_null %>% group_by(outcome) %>% summarise(null_mean = mean(delta), null_p95 = quantile(delta, 0.95), .groups = "drop") %>%
+  left_join(perm_obs %>% select(outcome, observed = delta), by = "outcome") %>%
+  mutate(p_perm = map2_dbl(outcome, observed, ~ mean(perm_null$delta[perm_null$outcome == .x] >= .y))) %>%
+  show_table(caption = "Permutation null for M3 vs M2 (molecular rows permuted across donors, 50 permutations, CV repeat 1).", digits = 3)
+```
+
+The positive control shows that the glial molecular block carries real, out-of-sample-recoverable
+information about pathological progression. The spike-in calibrates the cognitive null result: with
+`r length(MAIN_IDS)` donors and ~240 molecular features, the held-out block test recovers a diffuse
+signal only once it explains a substantial share of residual cognitive variance, and it misses a
+single-feature signal of the same size (ridge spreads weight over correlated features). A null block
+increment therefore excludes only large, diffuse molecular contributions; feature-level screens
+(Section 9) are the complementary, more sensitive but less protected analysis.
+
+# 7. Molecular representations (Stage C conventional arms) and the pretrained-model audit
+
+```{r}
+#| label: representations
+rep_models <- c(M2 = "none (M2)", M2_T0 = "MG4 / MG8 / astrocyte baselines (9)", M2_Tpath = "pathway panel (231)",
+                M2_Tpool = "pooled population-average pathways (240)", M2_Tpca = "gene PCA, 5 per population x region (60)",
+                M2_Trp = "Gaussian random projections, matched dimension (60)", M2_Tgene = "gene-level ridge (12,000)",
+                M3 = "pathways + baselines, within-supertype (240)")
+rep_tbl <- perf_main %>% filter(model %in% names(rep_models)) %>% select(outcome, model, r2_mean) %>%
+  left_join(paired_main %>% filter(model_a == "M2") %>% select(outcome, model = model_b, delta_r2, lo, hi), by = c("outcome", "model")) %>%
+  left_join(paired_main %>% filter(model_a == "M2", model_b == "M3") %>% transmute(outcome, dM3 = delta_r2), by = "outcome")
+rep_tbl %>% mutate(representation = rep_models[model], outcome = FOUNDATIONAL[outcome]) %>%
+  select(representation, outcome, r2_mean, delta_r2, lo, hi) %>%
+  show_table(caption = "Representation benchmark on top of M2 (held-out R², paired ΔR² vs M2 with donor-bootstrap interval). Random projections are the dimension-matched control for PCA.", digits = 3)
+```
+
+```{r}
+#| label: pretrained-audit
+pretrained <- tribble(
+  ~model, ~weights, ~input, ~output, ~sea_ad_in_training, ~compatible_with_local_data, ~status,
+  "PASCode (Wang lab)", "GitHub repo pretrained_models/ (AD progression, AD vs control, ...)", "single-cell AnnData, X at least log-normalized; subject + condition labels; HVG feature space",
+  "per-cell phenotype-association (PAC) score", "not stated in README (shipped models from the PsychAD analysis)", "no: needs nucleus-level data", "blocked: nucleus-level objects not local",
+  "PsychAD trajectory (PsychADxD/7_trajectory)", "none released; user trains per cell class", "h5ad -> memmap", "per-cell predicted Braak / dementia",
+  "not stated", "no", "not pursued (no checkpoint; training is out of scope)",
+  "TranscriptFormer (CZI)", "AWS S3 via CLI (tf-sapiens, tf-exemplar, tf-metazoa)", "raw counts, Ensembl IDs, single cells (counts clipped at 30)",
+  "cell embeddings", "not enumerated (human cells from CELLxGENE-scale corpora; overlap cannot be ruled out)", "no: single-cell semantics; pseudobulk not supported",
+  "blocked: nucleus-level objects + weight download; A100 40 GB recommended (local GPU 8 GB)",
+  "scGPT brain", "Google Drive folder", "single cells, gene-symbol vocabulary", "cell embeddings", "not stated (13.2 M brain cells; overlap cannot be ruled out)",
+  "no: single-cell semantics", "blocked: nucleus-level objects + Drive download"
+)
+pretrained %>% show_table(caption = "Pretrained-model audit (public repository pages read 2026-12-02). Any evaluation in SEA-AD would be downstream-held-out, not external, where training overlap cannot be ruled out.")
+```
+
+**Stage C status.** The conventional arms of the benchmark ran (pathways, pooled state, gene-level
+ridge, PCA, matched random projections, the MG4/astrocyte baselines). The pretrained arms did not:
+every candidate encoder takes single nuclei, none supports pseudobulk input, and the local data are
+pseudobulk only. Running them needs (i) nucleus-level SEA-AD objects for a bounded stratified subset
+(each region x subclass object is 5-40 GB in the public bucket; per-donor regional objects ~130 MB)
+and (ii) the checkpoints. Both are downloads the repository's acquisition rules require the user to
+authorize. The interface is ready: pooled embeddings written as `donor_id, brain_region,
+population, model, dim_*` are read by `mr_embedding_features()` and enter the same CV as `T_pca`.
+Given that neither PCA nor gene-level ridge nor the pathway panel adds held-out information here,
+and that the random projections perform as well as PCA, more complex representation learning is
+not justified by a demonstrated limitation of the simpler representations.
+
+# 8. Sensitivities
+
+```{r}
+#| label: sens-refs
+ref_tbl <- perf_main %>% filter(str_detect(model, "^M[013](@|$)")) %>%
+  mutate(reference = coalesce(str_match(model, "@(.*)$")[, 2], "M2"), base = str_remove(model, "@.*$")) %>%
+  select(reference, base, outcome, r2_mean) %>% pivot_wider(names_from = base, values_from = r2_mean) %>%
+  mutate(dQ = M1 - M0, dQCT = M3 - M0, outcome = FOUNDATIONAL[outcome])
+ref_tbl %>% show_table(caption = "Alternative reference functions s(P): M2 (Global pTau PS quadratic), the Kavli 3-df natural splines (Global pTau PS; overall Global PS), overall Global PS quadratic. Mean held-out R² and increments.", digits = 3)
+claim("8", "no reference function turns the M3 - M0 difference positive for CASI or memory" =
+        all(ref_tbl$dQCT[ref_tbl$outcome %in% FOUNDATIONAL[c("casi", "mem_level")]] <= 0))
+```
+
+```{r}
+#| label: sens-secondary
+perf_sec %>% filter(model %in% c("M0", "M1", "M2", "M3", "M0_T")) %>% select(outcome, model, r2_mean, n_donors) %>%
+  pivot_wider(names_from = model, values_from = r2_mean) %>%
+  show_table(caption = "Secondary and derived outcomes (held-out R²). *_obs = directly observed level at the visit nearest 3 y before death (±1 y), fewer donors.", digits = 3)
+paired_sec %>% fmt_d() %>% select(model_a, model_b, outcome, n, delta, share_better) %>%
+  show_table(caption = "Paired increments for secondary outcomes.")
+```
+
+```{r}
+#| label: sens-sa-mtg
+NOSA_IDS <- setdiff(MAIN_IDS, A$donors$donor_id[A$donors$severe])
+FOLDS_NOSA <- mr_folds(NOSA_IDS, A$donors$gp[match(NOSA_IDS, A$donors$donor_id)], repeats = 5)
+cv_nosa <- cached("cv_no_sa", mr_cv(A, NOSA_IDS, FOLDS_NOSA, c("M0", "M1", "M2", "M3", "M0_T"), names(FOUNDATIONAL)[1:4],
+                                    par = par_map, needed = c("Q_prot", "C", "T")))
+MTG_IDS <- cohorts$ids[[which(cohorts$cohort_id == "act_mtg")]]
+FOLDS_MTG <- mr_folds(MTG_IDS, A$donors$gp[match(MTG_IDS, A$donors$donor_id)], repeats = 5)
+fT_mtg <- A$dict %>% filter(prefix %in% c("T", "T0"), region == "MTG") %>% pull(feature)
+fC_mtg <- A$dict %>% filter(prefix == "C", region == "MTG") %>% pull(feature)
+YC_MTG <- cached("outcome_cache_mtg", mr_outcome_cache(A, FOLDS_MTG, par_map), params = paste(MTG_IDS, collapse = ","))
+cv_mtg <- cached("cv_mtg_only", map_dfr(c("casi", "mem_level"), function(o)
+  mr_cv_simple(A, o, FOLDS_MTG, list(M0 = list(), M0_T = list(T = fT_mtg), M1 = list(Q = mr_block(A$dict, "Q_prot")),
+                                      M3 = list(Q = mr_block(A$dict, "Q_prot"), C = fC_mtg, T = fT_mtg)), par = par_map, Ycache = YC_MTG) %>%
+    mutate(outcome = o)))
+bind_rows(mr_perf(cv_nosa$pred) %>% mutate(analysis = sprintf("without severely affected donors (n %d)", length(NOSA_IDS))),
+          mr_perf(cv_mtg) %>% mutate(analysis = sprintf("MTG molecular only, broadest ACT cohort (n %d)", length(MTG_IDS)))) %>%
+  select(analysis, outcome, model, r2_mean) %>% pivot_wider(names_from = model, values_from = r2_mean) %>%
+  show_table(caption = "Sample sensitivities (held-out R², 5 repeats).", digits = 3)
+```
+
+```{r}
+#| label: influence
+infl <- cv_main$pred %>% filter(model %in% c("M0", "M3"), outcome %in% c("casi", "mem_level")) %>%
+  group_by(outcome, model, donor_id) %>% summarise(se = mean((y - pred)^2), st = mean((y - ref_mean)^2), .groups = "drop") %>%
+  pivot_wider(names_from = model, values_from = se) %>% group_by(outcome) %>%
+  mutate(contrib = (M0 - M3) / sum(st), delta_all = sum(M0 - M3) / sum(st),
+         delta_without = (sum(M0 - M3) - (M0 - M3)) / (sum(st) - st)) %>%
+  slice_max(abs(contrib), n = 5) %>% ungroup()
+infl %>% select(outcome, donor_id, contrib, delta_all, delta_without) %>%
+  show_table(caption = "Most influential donors for the M3 vs M0 difference (per-donor share of ΔR²; ΔR² recomputed without the donor's errors, no refit).", digits = 3)
+```
+
+# 9. Feature-level molecular associations (descriptive, full cohort)
+
+These screens use every ACT donor with the feature and outcomes constructed on all ACT donors
+(in-sample). They are descriptive associations with false-discovery control, not held-out
+predictions. Three questions are kept apart for each molecular or compositional feature:
+
+1. **progression** — association with Global pTau PS (all donors with the feature; age, sex);
+2. **cognition beyond the progression reference** — outcome ~ M2 adjustment (covariates, Global
+   pTau PS + square) + feature;
+3. **survival** of (2) under fuller adjustment: + proteinopathy/co-pathology (first 5 PCs of Q_prot),
+   + composition (first 5 PCs of C), + technical (first 5 PCs of the technical block), and with
+   overall Global PS as the reference instead.
+
+```{r}
+#| label: screen-setup
+SCREEN_REGIONS <- c(MR_BROAD_REGIONS, "HIP")
+f_screen <- A$dict %>% filter(prefix %in% c("T", "T0", "C"), region %in% SCREEN_REGIONS) %>% pull(feature)
+act_d <- A$donors %>% filter(is_act)
+Fm_act <- mr_matrix(A$long, act_d$donor_id, f_screen)
+pcs_of <- function(ids, feats, k = 5) {
+  X <- mr_matrix(A$long, ids, feats); X <- scale(X); X[is.na(X)] <- 0; X <- X[, apply(X, 2, function(v) all(is.finite(v)) && sd(v) > 0)]
+  p <- prcomp(X, center = FALSE)$x[, seq_len(k)]; colnames(p) <- paste0(substitute(feats), seq_len(k)); p
+}
+PC_Q <- pcs_of(act_d$donor_id, mr_block(A$dict, "Q_prot")); colnames(PC_Q) <- paste0("Qpc", 1:5)
+PC_C <- pcs_of(act_d$donor_id, mr_block(A$dict, "C")); colnames(PC_C) <- paste0("Cpc", 1:5)
+PC_tech <- pcs_of(act_d$donor_id, mr_block(A$dict, "tech")); colnames(PC_tech) <- paste0("techpc", 1:5)
+yw_act <- Y_full %>% select(donor_id, outcome, y) %>% pivot_wider(names_from = outcome, values_from = y)
+yw_act <- yw_act[match(act_d$donor_id, yw_act$donor_id), ]
+SCREEN_OUT <- c(names(FOUNDATIONAL), "common3_level")
+adj_sets <- function(o) {
+  base <- as.matrix(act_d[c("age", "male", "education", if (str_detect(o, "^casi")) "casi_interval")])
+  list(M2 = cbind(base, gp = act_d$gp, gp2 = act_d$gp^2),
+       `+Q` = cbind(base, gp = act_d$gp, gp2 = act_d$gp^2, PC_Q),
+       `+Q+C` = cbind(base, gp = act_d$gp, gp2 = act_d$gp^2, PC_Q, PC_C),
+       `+Q+tech` = cbind(base, gp = act_d$gp, gp2 = act_d$gp^2, PC_Q, PC_tech),
+       `Global PS` = cbind(base, cg = act_d$cg, cg2 = act_d$cg^2))
+}
+screens <- cached("screens", map_dfr(SCREEN_OUT, function(o) {
+  imap_dfr(adj_sets(o), function(X, nm) mr_screen(yw_act[[o]], act_d$donor_id, X, Fm_act) %>% mutate(adjustment = nm)) %>%
+    mutate(outcome = o)
+}))
+all_d <- A$donors
+prog <- cached("screen_progression", mr_screen(all_d$gp, all_d$donor_id, as.matrix(all_d[c("age", "male")]),
+                                               mr_matrix(A$long, all_d$donor_id, f_screen)))
+```
+
+```{r}
+#| label: screen-results
+scr <- screens %>% left_join(A$dict %>% select(feature, prefix, region, population, variable), by = "feature")
+lead <- scr %>% filter(adjustment == "M2", outcome %in% names(FOUNDATIONAL)) %>% group_by(outcome) %>%
+  arrange(p) %>% mutate(rank = row_number()) %>% ungroup()
+n_fdr <- lead %>% group_by(outcome) %>% summarise(n_q10 = sum(q < 0.10, na.rm = TRUE), n_q05 = sum(q < 0.05, na.rm = TRUE), min_q = min(q, na.rm = TRUE), n_features = n(), .groups = "drop")
+n_fdr %>% mutate(outcome = FOUNDATIONAL[outcome]) %>% show_table(caption = "Molecular and compositional features (T, T0, C; MTG, DFC, MEC, HIP) associated with each outcome beyond the M2 reference: number at BH q < 0.10 / 0.05 within outcome.", digits = 3)
+top_feats <- lead %>% filter(rank <= 8) %>% select(outcome, feature, n, beta, se, p, q)
+surv <- scr %>% filter(feature %in% top_feats$feature) %>% select(outcome, feature, adjustment, beta) %>%
+  pivot_wider(names_from = adjustment, values_from = beta)
+top_feats %>% left_join(surv, by = c("outcome", "feature")) %>%
+  left_join(prog %>% select(feature, beta_progression = beta, q_progression = q), by = "feature") %>%
+  mutate(outcome = FOUNDATIONAL[outcome]) %>%
+  show_table(caption = "Leading features per outcome (top 8 by p beyond M2): standardized effect (outcome units per SD of the feature) under each adjustment, and the feature's association with Global pTau PS (Δ PS per SD, all donors).", digits = 3)
+claim("9", "at least one molecular/compositional feature passes BH q < 0.10 for some foundational outcome beyond M2" = any(n_fdr$n_q10 > 0))
+```
+
+```{r}
+#| label: stability
+stab <- cv_main$coef %>% filter(model == "M3", block == "T") %>% group_by(outcome, feature) %>%
+  summarise(mean_coef = mean(coef), sign_consistency = abs(mean(sign(coef))), n_fits = n(), .groups = "drop") %>%
+  group_by(outcome) %>% mutate(rank_abs = rank(-abs(mean_coef))) %>% ungroup()
+en_boot <- cached("enet_bootstrap", {
+  Zf <- c(mr_block(A$dict, "Q_prot"), mr_block(A$dict, "C"), mr_block(A$dict, "T"))
+  tasks <- expand_grid(o = c("casi", "mem_level"), b = 1:50) %>% pmap(list)
+  bind_rows(par_map(tasks, function(tk) {
+    set.seed(MR_SEED + tk$b)
+    ids <- sample(MAIN_IDS, replace = TRUE)
+    y <- yw_act[[tk$o]][match(ids, act_d$donor_id)]; dd <- act_d[match(ids, act_d$donor_id), ]
+    X0 <- cbind(1, as.matrix(dd[c("age", "male", "education", if (tk$o == "casi") "casi_interval")]), dd$gp, dd$gp^2)
+    Z <- mr_matrix(A$long, ids, Zf); rownames(Z) <- NULL; Z <- scale(Z); Z[is.na(Z)] <- 0
+    Z <- Z[, apply(Z, 2, function(v) all(is.finite(v)) && sd(v) > 0), drop = FALSE]
+    e <- mr_enet_cv(y, X0, Z, sample(rep(1:5, length.out = length(y))))
+    tibble(outcome = tk$o, b = tk$b, feature = names(e$beta), selected = e$beta != 0, beta = e$beta, n_selected = sum(e$beta != 0))
+  }))
+}, params = "B50")
+en_freq <- en_boot %>% group_by(outcome, feature) %>% summarise(sel_freq = mean(selected), .groups = "drop")
+en_boot %>% distinct(outcome, b, n_selected) %>% group_by(outcome) %>%
+  summarise(median_selected = median(n_selected), q10 = quantile(n_selected, 0.1), q90 = quantile(n_selected, 0.9), .groups = "drop") %>%
+  show_table(caption = "Elastic net (α 0.5, X0 unpenalized, λ by inner 5-fold CV) over Q_prot + C + T, 50 donor bootstrap resamples of the main cohort: number of selected features.")
+en_freq %>% group_by(outcome) %>% slice_max(sel_freq, n = 10, with_ties = FALSE) %>% ungroup() %>%
+  left_join(stab %>% select(outcome, feature, mean_coef, sign_consistency), by = c("outcome", "feature")) %>%
+  show_table(caption = "Most frequently selected features (elastic-net bootstrap) with their M3 ridge fold stability (sign consistency over 50 fits; T block only).", digits = 2)
+```
+
+# 10. Pathology x molecular interactions (candidate buffering)
+
+The held-out comparison (Section 5) asks whether a restricted interaction block (6 molecular axes x
+2 pathology axes, shrunk at least as strongly as the molecular main effects) improves on M3, and
+whether it does better than a comparable additive nonlinear block (squares of the same axes). The
+descriptive screen below estimates, for each molecular axis, how the modelled pathology sensitivity
+dY/dP changes from the 25th to the 75th percentile of the molecular axis, inside the observed joint
+support.
+
+```{r}
+#| label: interactions-heldout
+paired_main %>% filter(paste(model_a, model_b) %in% c("M3 M4", "M3 M4_nl", "M4_nl M4_both")) %>% fmt_d() %>%
+  mutate(outcome = FOUNDATIONAL[outcome], comparison = paste(model_b, "vs", model_a)) %>%
+  select(comparison, outcome, delta, share_better) %>% show_table(caption = "Interaction and nonlinear blocks, held out (paired ΔR²).")
+```
+
+```{r}
+#| label: interactions-contrast
+Tm <- mr_matrix(A$long, MAIN_IDS, mr_block(A$dict, "T")); Tm <- scale(Tm); Tm[is.na(Tm)] <- 0
+Tm <- Tm[, apply(Tm, 2, function(v) all(is.finite(v)) && sd(v) > 0)]
+t_pca <- prcomp(Tm, center = FALSE)
+mol_axes <- cbind(t_pca$x[, 1:4], MG4 = rowMeans(mr_matrix(A$long, MAIN_IDS, paste("T0", MR_BROAD_REGIONS, "MG4", sep = "|")), na.rm = TRUE),
+                  astro = rowMeans(mr_matrix(A$long, MAIN_IDS, paste("T0", MR_BROAD_REGIONS, "astro_activation", sep = "|")), na.rm = TRUE))
+colnames(mol_axes)[1:4] <- paste0("Tpc", 1:4)
+qm <- mr_matrix(A$long, MAIN_IDS, c("Q|HIP|at8_area", "Q|MEC|at8_area"))
+mtl_tau <- rowMeans(scale(qm), na.rm = TRUE)
+dm <- A$donors[match(MAIN_IDS, A$donors$donor_id), ]
+ym <- yw_act[match(MAIN_IDS, yw_act$donor_id), ]
+tpc_top <- map_dfr(1:4, function(j) { l <- t_pca$rotation[, j]; tibble(axis = paste0("Tpc", j), var_share = t_pca$sdev[j]^2 / sum(t_pca$sdev^2),
+                                                                         top_positive = paste(names(sort(l, decreasing = TRUE))[1:4], collapse = "; "),
+                                                                         top_negative = paste(names(sort(l))[1:4], collapse = "; ")) })
+tpc_top %>% show_table(caption = "Molecular axes: leading loadings of the first four principal components of the T block (main cohort).", digits = 2)
+inter <- cached("interaction_contrasts", map_dfr(names(FOUNDATIONAL), function(o) {
+  base <- as.matrix(dm[c("age", "male", "education", if (o == "casi") "casi_interval")])
+  map_dfr(c(gp = "Global pTau PS", mtl_tau = "medial temporal tau (HIP, MEC AT8)"), function(al) {
+    an <- names(which(c(gp = "Global pTau PS", mtl_tau = "medial temporal tau (HIP, MEC AT8)") == al))
+    a <- if (an == "gp") dm$gp else mtl_tau
+    Xa <- if (an == "gp") cbind(base, gp2 = dm$gp^2) else cbind(base, gp = dm$gp, gp2 = dm$gp^2)
+    map_dfr(colnames(mol_axes), function(m) mr_interaction_contrast(ym[[o]], Xa, a, mol_axes[, m]) %>%
+              mutate(outcome = o, pathology_axis = an, molecular_axis = m))
+  })
+})) %>% mutate(q = p.adjust(p_boot, "BH"),
+               reading = case_when(q >= 0.10 ~ "not supported",
+                                   slope_at_m_p25 < 0 & diff > 0 ~ "attenuated adverse slope (candidate buffering configuration)",
+                                   slope_at_m_p25 < 0 & diff < 0 ~ "amplified adverse slope", TRUE ~ "other"))
+inter %>% arrange(p_boot) %>% mutate(outcome = FOUNDATIONAL[outcome]) %>%
+  select(outcome, pathology_axis, molecular_axis, n, slope_at_m_p25, slope_at_m_p75, diff, lo, hi, p_boot, q, support_low_m, support_high_m, reading) %>%
+  head(15) %>% show_table(caption = "Finite-contrast interaction screen (main cohort): pathology slope (outcome units per SD of pathology) at the molecular axis' 25th and 75th percentile, their difference with a donor-bootstrap interval, BH q over all 60 tests. support = share of donors in the top pathology tertile within the lowest / highest molecular tertile.", digits = 3)
+claim("10", "no interaction contrast passes BH q < 0.10" = all(inter$q >= 0.10))
+```
+
+A failure to detect interactions is not evidence that buffering is absent: the detectability
+analysis (Section 6) shows that only large effects would be visible with these donors.
+
+# 11. Regional pathological sparing
+
+For each region with molecular data, disproportionate tau involvement is
+`D = Local pTau PS − E[Local pTau PS | Global pTau PS]` with the expectation (natural spline, 3 df,
+age, sex) fitted on training donors only. The question is whether that region's composition or
+within-cell-type state explains held-out variation in D. Every donor with the region's Local PS and
+molecular data enters (cognition is not needed). Direct AT8 positive area is the corroborating
+outcome. Because Global PS and Local PS come from one hierarchical model, D is not an independently
+calibrated measure of resistance; the restricted sensitivity replaces Global pTau PS by the mean
+standardized Local pTau PS of the cortical regions outside the medial temporal lobe and outside the
+target region.
+
+```{r}
+#| label: sparing
+sp_ids <- function(region) {
+  has_t <- tcov %>% filter(.data$region == !!region) %>% pull(donor_id)
+  intersect(has_t, A$donors$donor_id[!is.na(A$donors[[paste0("lp_", region)]])])
+}
+SPARING <- tribble(~region, ~outcome, ~global, "MEC", "lp", "gp", "MEC", "at8", "gp", "MEC", "lp", "other",
+                   "HIP", "lp", "gp", "HIP", "at8", "gp", "HIP", "lp", "other",
+                   "MTG", "lp", "gp", "DFC", "lp", "gp")
+sparing_cv <- cached("sparing_cv", pmap_dfr(SPARING, function(region, outcome, global) {
+  ids <- sp_ids(region)
+  fo <- mr_folds(ids, A$donors$gp[match(ids, A$donors$donor_id)], repeats = 10)
+  mr_sparing_cv(A, region, ids, fo, outcome, global, par = par_map)
+}))
+sparing_sum <- mr_sparing_summary(sparing_cv, B = B_BOOT)
+sparing_s0 <- sparing_cv %>% filter(model == "S0") %>% group_by(region, outcome, global, rep) %>%
+  summarise(r2 = 1 - sum((y - pred)^2) / sum((y - ref_mean)^2), .groups = "drop") %>% group_by(region, outcome, global) %>%
+  summarise(r2_S0 = mean(r2), .groups = "drop")
+sparing_tbl <- sparing_sum %>% select(-r2_S0) %>% left_join(sparing_s0, by = c("region", "outcome", "global"))
+sparing_tbl %>% show_table(caption = "Share of the held-out disproportionate regional involvement (S0 residual) explained by the region's composition (S_C), molecular state (S_T) or both (S_CT); donor-bootstrap 95% interval. r2_S0 = held-out R² of the expectation from the global score alone.", digits = 3)
+claim("11", "no region's composition or glial state explains held-out disproportionate tau involvement (no interval above 0)" =
+        all(sparing_tbl$lo <= 0))
+```
+
+```{r}
+#| label: sparing-screen
+dev_of <- function(region) {
+  dd <- A$donors %>% filter(!is.na(.data[[paste0("lp_", region)]]))
+  sp <- rs_fit_spline(dd$gp, 3)
+  f <- lm.fit(cbind(1, dd$age, dd$male, rs_ns_eval(sp, dd$gp)), dd[[paste0("lp_", region)]])
+  setNames(f$residuals / sd(f$residuals), dd$donor_id)
+}
+D_reg <- map(setNames(c("MEC", "HIP", "MTG", "DFC"), c("MEC", "HIP", "MTG", "DFC")), dev_of)
+sparing_screen <- cached("sparing_screen", imap_dfr(D_reg, function(Dv, region) {
+  f <- A$dict %>% filter(prefix %in% c("T", "T0", "C"), .data$region == !!region) %>% pull(feature)
+  ids <- names(Dv)
+  mr_screen(unname(Dv), ids, as.matrix(A$donors[match(ids, A$donors$donor_id), c("age", "male")]), mr_matrix(A$long, ids, f)) %>%
+    mutate(region = region)
+}))
+sparing_screen %>% group_by(region) %>% summarise(n_features = n(), n_q10 = sum(q < 0.1, na.rm = TRUE), min_q = min(q, na.rm = TRUE), .groups = "drop") %>%
+  show_table(caption = "Features associated with disproportionate regional tau involvement D (in-sample, all donors; BH within region).", digits = 3)
+sparing_screen %>% group_by(region) %>% slice_min(p, n = 6, with_ties = FALSE) %>% ungroup() %>%
+  left_join(prog %>% select(feature, beta_progression = beta, q_progression = q), by = "feature") %>%
+  show_table(caption = "Leading sparing-associated features (D in SD units per SD of feature; negative = more feature, less regional involvement than expected) with their association with global progression.", digits = 3)
+```
+
+## Three kinds of association, MEC features
+
+```{r}
+#| label: three-way
+mec_f <- A$dict %>% filter(prefix %in% c("T", "T0", "C"), region == "MEC") %>% pull(feature)
+three <- prog %>% filter(feature %in% mec_f) %>% select(feature, progression_beta = beta, progression_q = q) %>%
+  left_join(sparing_screen %>% filter(region == "MEC") %>% select(feature, sparing_beta = beta, sparing_q = q), by = "feature") %>%
+  left_join(screens %>% filter(outcome == "mem_level", adjustment == "M2") %>% select(feature, memory_beta = beta, memory_q = q), by = "feature") %>%
+  left_join(screens %>% filter(outcome == "casi", adjustment == "M2") %>% select(feature, casi_beta = beta, casi_q = q), by = "feature")
+three %>% summarise(across(ends_with("_q"), ~ sum(.x < 0.10, na.rm = TRUE))) %>%
+  show_table(caption = "MEC features at BH q < 0.10 for (1) global progression, (2) disproportionate MEC tau involvement, (3) memory and CASI beyond the M2 reference.")
+three %>% mutate(score = pmin(progression_q, sparing_q, memory_q, na.rm = TRUE)) %>% slice_min(score, n = 12) %>% select(-score) %>%
+  show_table(caption = "MEC features ordered by their strongest association of any kind.", digits = 3)
+```
+
+# 12. The medial temporal system and memory
+
+```{r}
+#| label: mtl-memory
+MEC_IDS <- cohorts$ids[[which(cohorts$cohort_id == "act_mec")]]
+FOLDS_MEC <- mr_folds(MEC_IDS, A$donors$gp[match(MEC_IDS, A$donors$donor_id)], repeats = 10)
+YC_MEC <- cached("outcome_cache_mec", mr_outcome_cache(A, FOLDS_MEC, par_map), params = paste(MEC_IDS, collapse = ","))
+fT_mec <- A$dict %>% filter(prefix %in% c("T", "T0"), region == "MEC") %>% pull(feature)
+fC_mec <- A$dict %>% filter(prefix == "C", region == "MEC") %>% pull(feature)
+fQ_mtl <- c("Q|MEC|at8_area", "Q|HIP|at8_area", "Q|MEC|abeta_area", "Q|HIP|abeta_area", "Q|MEC|tdp_area", "Q|HIP|tdp_area", "Qd|late_2_3")
+cv_mec <- cached("cv_mec_memory", map_dfr(c("mem_level", "casi", "exf_level", "lan_level"), function(o)
+  mr_cv_simple(A, o, FOLDS_MEC, list(M0 = list(), M0_C_MEC = list(C = fC_mec), M0_T_MEC = list(T = fT_mec),
+                                      M1_MTL = list(Q = fQ_mtl), M1_MTL_T_MEC = list(Q = fQ_mtl, T = fT_mec),
+                                      M1_MTL_CT_MEC = list(Q = fQ_mtl, C = fC_mec, T = fT_mec)),
+               par = par_map, Ycache = YC_MEC) %>% mutate(outcome = o)))
+perf_mec <- mr_perf(cv_mec)
+paired_mec <- map_dfr(list(c("M0", "M1_MTL"), c("M0", "M0_T_MEC"), c("M1_MTL", "M1_MTL_T_MEC"), c("M1_MTL", "M1_MTL_CT_MEC"), c("M0", "M0_C_MEC")),
+                      ~ mr_paired(cv_mec, .x[1], .x[2], B = B_BOOT))
+paired_mec %>% fmt_d() %>% select(model_a, model_b, outcome, n, delta, share_better) %>%
+  show_table(caption = sprintf("Medial temporal focus (ACT donors with MEC snRNA-seq, n %d): medial temporal pathology (MEC/HIP AT8, 6E10, pTDP-43, LATE-NC) and MEC composition / molecular state, held out (paired ΔR²).", length(MEC_IDS)))
+claim("12", "MEC molecular state adds no held-out information about memory beyond medial temporal pathology (interval not above 0)" =
+        isTRUE(paired_mec$lo[paired_mec$model_b == "M1_MTL_T_MEC" & paired_mec$outcome == "mem_level"] <= 0))
+hip_scr <- screens %>% filter(adjustment == "M2", outcome %in% c("mem_level", "casi")) %>%
+  left_join(A$dict %>% select(feature, region), by = "feature") %>% filter(region == "HIP")
+hip_scr %>% group_by(outcome) %>% summarise(n_donors = max(n), n_features = n(), min_q = min(q, na.rm = TRUE), .groups = "drop") %>%
+  show_table(caption = "Hippocampal features (AD-spectrum subset only) and memory / CASI beyond M2: in-sample screen (no held-out analysis at this sample size).", digits = 3)
+```
+
+The hippocampal molecular subset has `r sum(act_d$donor_id %in% n_reg("HIP"))` ACT donors and
+only `r length(cohorts$ids[[which(cohorts$cohort_id == "act_mtl")]])` have both MEC and HIP; a
+held-out model at that size would be dominated by its adjustment model, so the hippocampus is
+described, not modelled.
+
+# 13. A measurement-error counterexample
+
+If true exposure P* is measured by Q with error and a molecular feature T merely reflects P*, T can
+explain cognitive variation beyond Q without any causal role. The simulation (n 70, 5-fold CV)
+shows how much apparent increment that mechanism produces as the reliability of Q falls.
+
+```{r}
+#| label: measurement-error
+me_sim <- cached("measurement_error_sim", mr_measurement_error_sim())
+me_sim %>% show_table(caption = "Simulated held-out increment of a non-causal molecular correlate of true exposure (corr 0.6) over a noisy pathology measure Q, cognition determined by exposure only (corr −0.7).", digits = 3)
+```
+
+Here no molecular block improved prediction, so this mechanism is not needed to explain a positive
+result. It remains the leading caution for any future positive one: QNP burden in a few sections is
+an imperfect measure of cumulative exposure, and glial state tracks progression (Section 6).
+
+# 14. Informative donors (illustration, not validation)
+
+```{r}
+#| label: donors
+INFO <- c("H21.33.035", "H21.33.039", "H21.33.010", "H21.33.036", "H20.33.024", "H21.33.027")
+zcol <- function(f, ids = A$donors$donor_id) { v <- drop(mr_matrix(A$long, ids, f)); setNames((v - mean(v, na.rm = TRUE)) / sd(v, na.rm = TRUE), ids) }
+lead_feats <- unique(c(top_feats %>% filter(outcome %in% c("casi", "mem_level")) %>% group_by(outcome) %>% slice_head(n = 3) %>% pull(feature),
+                       sparing_screen %>% filter(region == "MEC") %>% slice_min(p, n = 3) %>% pull(feature)))
+dev_m2 <- sc_m2_all %>% filter(phenotype %in% c("global_casi_terminal", "mem_level_lmm")) %>% select(donor_id, phenotype, z) %>%
+  pivot_wider(names_from = phenotype, values_from = z)
+donor_tbl <- tibble(donor_id = INFO) %>%
+  left_join(A$donors %>% select(donor_id, gp, braak, late), by = "donor_id") %>%
+  left_join(dev_m2, by = "donor_id") %>%
+  mutate(D_MEC = D_reg$MEC[donor_id], D_HIP = D_reg$HIP[donor_id],
+         MEC_AT8_z = zcol("Q|MEC|at8_area")[donor_id], molecular_MEC = donor_id %in% n_reg("MEC"), molecular_HIP = donor_id %in% n_reg("HIP"))
+for (f in lead_feats) donor_tbl[[f]] <- zcol(f)[donor_tbl$donor_id]
+donor_tbl %>% show_table(caption = "Notebook 06 informative donors: Global pTau PS, in-sample M2 deviations (CASI, memory level; z), disproportionate MEC/HIP tau involvement (D, SD), MEC AT8 (z), and their z-scores on the leading features of Sections 9 and 11. These donors are part of every fit; they illustrate, they do not validate.", digits = 2)
+```
+
+H21.33.035 and H21.33.039 are matched on global and hippocampal tau but not on entorhinal tau, so any
+molecular difference between them is confounded with their different MEC/TEC involvement (the
+D_MEC and MEC AT8 columns). H21.33.010, H21.33.036 and H20.33.024 illustrate medial temporal sparing.
+
+# 15. Spatial gene-panel coverage of the pathway programs
+
+```{r}
+#| label: spatial-coverage
+panels <- read_csv(file.path(mp$molecular_dir, "spatial_gene_panels.csv"), show_col_types = FALSE)
+pdefs <- read_csv(mp$pathway_defs, show_col_types = FALSE) %>% filter(detectable)
+spatial_cov <- pdefs %>% distinct(pathway, msigdb_set, system, gene_symbol) %>%
+  crossing(panel = unique(panels$panel)) %>%
+  mutate(on_panel = paste(panel, gene_symbol) %in% paste(panels$panel, panels$gene_symbol)) %>%
+  group_by(pathway, system, panel) %>% summarise(n_genes = n(), n_on_panel = sum(on_panel), .groups = "drop") %>%
+  mutate(share = n_on_panel / n_genes)
+spatial_cov %>% select(pathway, system, panel, n_on_panel) %>% pivot_wider(names_from = panel, values_from = n_on_panel) %>%
+  show_table(caption = "Pathway genes present on the local spatial panels (MERFISH MTG / MEC / HPF, Xenium CaH): number of detectable member genes on each panel.")
+```
+
+# Part II — Hypothesis-driven refinement (2026-12-03)
+
+Part I (Sections 1–15) is unchanged: the broad ridge/REML analysis and its negative predictive
+result stand. Part II asks narrower questions with more sensitive estimators:
+
+- What neuronal information is actually local?
+- What exactly does Figure 4A show?
+- Do a few prespecified, anatomically and cellularly specific hypotheses find associations the broad
+  estimator cannot?
+- How much of the molecular signal is disease-associated, and how reliable is the rest?
+- What can each estimator detect?
+- What should be carried into the regional integrity and morphology analyses?
+
+Four kinds of conclusion are kept apart throughout:
+
+1. no demonstrated incremental prediction;
+2. no statistically supported association;
+3. insufficient sensitivity to detect an association;
+4. no relevant information in the measured features.
+
+# 16. What neuronal information is available locally
+
+```{r}
+#| label: neuronal-audit
+XF <- cached("focus_features", mr_focus_features(A, mp))
+longx <- bind_rows(A$long, XF)
+mer <- read_csv(file.path(mp$molecular_dir, "merfish_mtg_donor_subclass_fractions.csv"), show_col_types = FALSE)
+s3 <- read_csv(omics$s3_manifest, show_col_types = FALSE)
+cand <- read_csv(file.path(PROJECT_ROOT, "src/seaad/acquisition/selections/neuronal_pseudobulk_candidates_multiregion_2026.csv"), show_col_types = FALSE)
+pops <- c("EC IT", "L2/3 IT", "Sub-CA1", "CA2-4", "DG", "Sst", "Pvalb")
+neuronal_audit <- map_dfr(c(pops, "other neuronal subclasses"), function(pp) {
+  cc <- A$comp_counts %>% filter(str_detect(class, "^Neuronal"))
+  cc_p <- if (pp == "other neuronal subclasses") cc %>% filter(!subclass %in% pops) else cc %>% filter(subclass == pp)
+  comp_reg <- cc_p %>% group_by(region) %>% summarise(n = n_distinct(donor_id[n > 0]), .groups = "drop") %>% filter(n > 0)
+  key <- cand %>% filter(released_subclass == pp)
+  obj_local <- nrow(key) && file.exists(file.path(PROJECT_ROOT, "data/raw/sea-ad/multiregion_2026/pseudobulk_objects", basename(key$s3_key[1])))
+  m <- mer %>% filter(if (pp == "other neuronal subclasses") !subclass %in% pops & !is.na(frac_neuronal) else subclass == pp)
+  tibble(population = pp,
+         composition = if (nrow(comp_reg)) paste(sprintf("%s %d", comp_reg$region, comp_reg$n), collapse = ", ") else "–",
+         gene_level_pseudobulk_at_part2_audit = if (pp == "other neuronal subclasses") "not local (16 further subclass objects in the bucket)" else
+           sprintf("not local (bucket object %.0f MB; candidate manifest download_authorized = %s)", key$size_bytes[1] / 1e6, key$download_authorized[1]),
+         gene_level_pseudobulk_now = if (pp == "other neuronal subclasses") "not local (inventory only)" else if (obj_local) "LOCAL (acquired in Part III)" else "not local",
+         previously_computed_scores = "none (notebooks 02-03 scored glia only)",
+         nucleus_or_cell_level = if (nrow(m)) sprintf("MTG MERFISH: %d donors, 140-gene cell-typing panel", n_distinct(m$donor_id)) else
+           if (pp %in% c("EC IT", "Sub-CA1", "CA2-4", "DG")) "MEC / HPF MERFISH: one specimen each, no donor id (not usable at donor level)" else "–")
+})
+neuronal_audit %>% show_table(caption = "Neuronal information by population: composition (released supertype abundances, Multiregion 2026; ACT + ADRC donors per region), gene-level pseudobulk, previously computed molecular scores, and cell-level expression.")
+# The Part II audit (morning of 2026-12-03) found no neuronal pseudobulk; the authorized Part III acquisition
+# followed. Both states are recorded; the Part II conclusions below describe the data before acquisition.
+panel_cov <- read_csv(mp$pathway_defs, show_col_types = FALSE) %>% distinct(pathway, gene_symbol) %>%
+  mutate(on_mtg_merfish = gene_symbol %in% (read_csv(file.path(mp$molecular_dir, "spatial_gene_panels.csv"), show_col_types = FALSE) %>%
+                                              filter(panel == "MERFISH_MTG") %>% pull(gene_symbol))) %>%
+  group_by(pathway) %>% summarise(genes = n(), on_panel = sum(on_mtg_merfish), .groups = "drop")
+claim("16", "the MTG MERFISH panel covers at most 3 genes of any prespecified programme" = max(panel_cov$on_panel) <= 3)
+```
+
+**Verdict at the Part II audit** (before the Part III acquisition; the `..._now` column gives the current
+state).
+
+- **Gene-level neuronal expression (pseudobulk) was not in the repository.** The audit covered
+  `data/derivatives/sea-ad/`, `data/raw/sea-ad/`, the acquisition records and notebooks 01–06.
+  - Notebook 02 inventoried the neuronal subclass objects but fetched none ("Inventory only;
+    nothing was fetched").
+  - Every prepared pseudobulk (`omics_prepared/`) and every scored state (`omics_state/`,
+    `molecular/`) is glial.
+  - The `download_authorized = false` flag is not the evidence; the absence of the objects is.
+- **Neuronal composition is local and compatible.** It comes from the released supertype
+  abundances of the same Multiregion 2026 release, with the same taxonomy and donor IDs.
+- **Neuronal cell-level expression exists only as spatial transcriptomics.**
+  - MTG MERFISH: 27 donors (24 ACT), cell-level, SEA-AD MTG taxonomy. Its 140 genes (plus 40
+    blanks) form a cell-typing panel, covering at most `r max(panel_cov$on_panel)` genes of any
+    prespecified programme. It measures *which* neurons are present in unsorted tissue, not their
+    state.
+  - The MEC and HPF MERFISH objects are single specimens without a donor ID.
+- **Taxonomy resolution.** EC IT in MEC comprises six EC IT supertypes and two parasubicular
+  (ParaS) supertypes with no layer label; L2/3 IT supertypes are also present in MEC. Neither can
+  be equated with Layer II stellate/island cells or transentorhinal neurons.
+- **To measure neuronal state:** the seven prepared objects in
+  `src/seaad/acquisition/selections/neuronal_pseudobulk_nb07_multiregion_2026.json` (1.1 GB; pending
+  authorization) are the minimal set. Without them, every neuronal hypothesis below is a
+  *composition* hypothesis (neuronal preservation as captured share), not a molecular-state one.
+
+# 17. Figure 4A definitions and model nomenclature
+
+```{r}
+#| label: fig4a-definitions
+fig4a_definitions <- tribble(
+  ~column, ~dependent_variable, ~formula, ~cohort, ~feature_scale, ~outcome_scale, ~displayed_sign, ~multiplicity,
+  "Global tau progression", "Global pTau PS (released)", "gp ~ age + male + z(feature)",
+  "every donor with the feature (ACT + ADRC; region-specific)", "z over those donors", "raw PS units",
+  "t of the feature, sign reversed (blue = feature higher with less progression)", "BH over all T, T0 and C features of MTG, DFC, MEC, HIP (one family)",
+  "Excess regional tau progression", "D_r = standardized residual of Local pTau PS_r ~ age + male + ns(Global pTau PS, 3 df) (knots and coefficients from all donors with Local PS; per region; in-sample)",
+  "D_r ~ age + male + z(feature)", "every donor with Local PS_r and the feature (region r = the feature's own region)", "z", "SD of the residual (standardized D)",
+  "t, sign reversed (blue = feature higher with less regional involvement than global progression implies)", "BH within region",
+  "CASI / Memory / Executive / Language resilience", "the cognitive outcome itself: last CASI (points) or the estimated total domain level 3 y before death (covariate-only notebook 06 trajectory model, all ACT donors; in-sample)",
+  "y ~ age + male + education (+ CASI interval) + gp + gp^2 + z(feature)", "ACT donors with the feature", "z", "raw outcome units",
+  "t as estimated (blue = better cognition than expected given the Global pTau PS reference)", "BH within outcome over all T, T0 and C features")
+fig4a_definitions %>% show_table(caption = "Figure 4A, column by column, as implemented. Conditioning on gp and gp^2 makes the cognitive columns associations with resilience (the deviation from the Global pTau PS reference), by the Frisch-Waugh-Lovell theorem.")
+nomenclature <- tribble(
+  ~term, ~meaning,
+  "Global pTau PS reference (notebook 06 M2)", "covariates + Global pTau PS + its square: the tau-conditioned reference that defines resilience",
+  "NB07 M0", "the same reference as an unpenalized adjustment model (no biological block)",
+  "NB07 M1 / M2 / M3 / M4", "NB07 M0 + Q_prot / + composition / + glial state / + pathology x molecular interactions (block models)",
+  "C1 / C2 / C3 (Part II)", "focused conditioning: Global pTau PS reference / + regional proteinopathy relevant to the hypothesis / + the population's disease-associated supertype shares")
+nomenclature %>% show_table(caption = "Nomenclature. 'Beyond M2' in Figures 3 and 4 of the v1 report meant the notebook 06 Global pTau PS reference, not NB07 model M2; the reports now say so explicitly.")
+```
+
+As implemented, the intended definitions hold:
+
+- *Global tau progression* is the association of a feature with Global pTau PS.
+- *Excess regional tau progression* is Local pTau PS minus the Local pTau PS expected at the donor's
+  Global pTau PS, estimated separately for each region:
+  - it is the standardized residual (SD units), not raw;
+  - its expectation is a 3-df natural spline with age and sex, fitted in-sample on all donors with
+    that region's Local PS.
+
+The two pathology columns are sign-reversed so that blue always reads "favourable". A feature that is
+higher where there is *less* pathology is then blue in the same way as one that is higher where
+cognition is *better*. t statistics are **not** comparable across columns: cohorts, sample sizes,
+outcome reliability and conditioning differ by column.
+
+**How features are selected for Figure 4A.** The union of:
+
+- the 8 features most strongly associated with progression;
+- the 2 leading features per foundational cognitive outcome;
+- the 2 leading sparing features per region.
+
+Composition features (captured-nucleus shares, CLR) and within-cell-type molecular features (pathway
+scores of the reference supertype) are now tagged in the figure.
+
+# 18. Hypothesis registry
+
+The registry was written from the strategy's biological organisation — anatomy, cell identity and
+mechanism — *before* any focused outcome association was computed. The registry records what
+was already seen in the v1 broad screens:
+
+- Every feature available locally except the MERFISH fractions was among the ~500 screened features.
+  Their tests here are therefore prespecified in *form* (outcome, conditioning, direction) but not
+  naïve in the data.
+- The two v1 leads are kept in a separate post hoc family (F4), so they cannot be counted as
+  confirmation.
+
+```{r}
+#| label: registry
+REGISTRY <- mr_hypothesis_registry()
+REGISTRY %>% mutate(local_q = map_chr(local_q, paste, collapse = ", "), comp_adjust = map_chr(comp_adjust, ~ if (length(.x)) paste(.x, collapse = ", ") else "–")) %>%
+  select(id, family, cognitive_system, primary_outcome, anatomical_system, population, feature, feature_kind, molecular_property,
+         pathological_challenge, expected_direction, interaction_with, prior_exposure, evidence_limitation) %>%
+  show_table(caption = "Hypothesis registry. Families: F1 medial temporal / memory, F2 neocortical systems, F3 = the registered interactions, F4 = post hoc v1 leads (never confirmatory).")
+```
+
+**Statistical design.**
+
+- **Conditioning sets.**
+  - C1: the Global pTau PS reference (covariates + Global pTau PS + square).
+  - C2: C1 + the proteinopathy relevant to the hypothesis. For the medial temporal hypotheses this is
+    MEC and HIP AT8 and 6E10 plus LATE-NC 2–3; for DFC and lateral temporal ones, the local
+    AT8/6E10; for the donor-wide hypothesis, mean AT8/6E10 over six regions plus co-pathology.
+  - C3: C2 + the population's disease-associated supertype shares (molecular-state features only).
+  - Composition hypotheses are not conditioned on composition, and nothing is conditioned on NeuN or
+    morphology: those may lie on the causal path of buffering.
+- **Primary test.** The primary outcome under C1, two-sided (directional expectations are reported
+  and compared, not used to halve p). BH within F1 (6 tests) and within F2 (4 tests).
+- **Interaction family.** F3 holds the 4 registered interactions, under C2, with main effects
+  included.
+- **Cohorts.** Each hypothesis uses its largest region-specific ACT cohort, with one complete-case
+  cohort shared by its C1–C3 fits.
+
+# 19. Focused Kavli models
+
+```{r}
+#| label: focused
+dfun <- function(o, feats) {
+  yo <- Y_full %>% filter(outcome == o)
+  d <- A$donors %>% filter(is_act, donor_id %in% yo$donor_id) %>% mutate(gp2 = gp^2)
+  d$y <- yo$y[match(d$donor_id, yo$donor_id)]
+  ff <- unique(feats[feats %in% unique(longx$feature)])
+  M <- mr_matrix(longx, d$donor_id, ff); for (k in colnames(M)) d[[k]] <- M[, k]
+  d
+}
+focus <- cached("focused_models", mr_focus_adjust(mr_focus_run(REGISTRY, dfun, B = B_BOOT)))
+focus_primary <- focus %>% filter(primary) %>% left_join(REGISTRY %>% select(id, feature, expected_direction), by = "id") %>%
+  mutate(direction_agrees = case_when(expected_direction == "positive" ~ estimate > 0, expected_direction == "negative" ~ estimate < 0, TRUE ~ NA))
+focus_primary %>% select(id, family, outcome, conditioning, term, n, estimate, lo, hi, std_estimate, partial_r2, p, q, boot_lo, boot_hi,
+                         max_influence, most_influential, direction_agrees) %>%
+  show_table(caption = "Focused models, primary outcome. estimate: outcome units per SD of the feature (CASI points; domain factor-score units); std_estimate: per SD of the outcome; normal-theory and donor-bootstrap 95% intervals; partial R² of the feature; q: BH within family (primary tests only); max_influence: largest leave-one-donor-out change in the estimate, in SE units.", digits = 3)
+focus %>% filter(!primary) %>% select(id, outcome, conditioning, n, estimate, lo, hi, std_estimate, p) %>%
+  show_table(caption = "Secondary outcomes of the same hypotheses (descriptive, no multiplicity claim).", digits = 3)
+f1_q <- focus_primary %>% filter(!is.na(q), test_family != "F3 effect modification")
+claim("19", "at most one focused main-effect hypothesis reaches BH q < 0.10 in its family" = sum(f1_q$q < 0.10) <= 1,
+      "no registered interaction reaches BH q < 0.10" = all(focus_primary$q[focus_primary$test_family == "F3 effect modification"] >= 0.10, na.rm = TRUE))
+```
+
+```{r}
+#| label: focused-cv
+FOCUS_CV <- cached("focused_cv", {
+  map_dfr(split(REGISTRY, seq_len(nrow(REGISTRY))), function(hyp) {
+    d <- dfun(hyp$primary_outcome, c(hyp$feature, hyp$local_q[[1]]))
+    ok <- stats::complete.cases(d[unique(c("y", mr_focus_terms(hyp, "C2", hyp$primary_outcome == "casi"), hyp$feature))])
+    ids <- d$donor_id[ok]
+    fo <- mr_folds(ids, A$donors$gp[match(ids, A$donors$donor_id)], repeats = 10)
+    yc <- mr_outcome_cache(A, fo, par_map)
+    bind_rows(map_dfr(c("C1", "C2"), function(cn) mr_focus_cv(A, hyp, cn, fo, yc, XF) %>% mutate(conditioning = cn))) %>% mutate(id = hyp$id)
+  })
+})
+focus_cv <- FOCUS_CV %>% group_by(id, conditioning) %>% group_modify(~ mr_paired(.x %>% mutate(outcome = "y"), "base", "base+feature", B = B_BOOT) %>% select(-outcome)) %>% ungroup()
+# An unpenalized held-out comparison needs enough training donors per parameter: with ~25 training donors and
+# 12 parameters (C2 in the hippocampal subset) the baseline overfits so badly that the paired difference exceeds the
+# total variance. Increments are reported only when training donors >= 3 x parameters (intercept, terms, feature).
+n_par <- map_dfr(split(REGISTRY, seq_len(nrow(REGISTRY))), function(h) tibble(id = h$id, conditioning = c("C1", "C2"),
+  n_parameters = c(length(mr_focus_terms(h, "C1", h$primary_outcome == "casi")), length(mr_focus_terms(h, "C2", h$primary_outcome == "casi"))) + 2))
+focus_cv <- focus_cv %>% left_join(n_par, by = c("id", "conditioning")) %>%
+  mutate(donors_per_parameter = floor(n * (CV_K - 1) / CV_K) / n_parameters,
+         low_donors_per_parameter = donors_per_parameter < 3)
+focus_cv %>% select(id, conditioning, n, n_parameters, donors_per_parameter, low_donors_per_parameter, delta_r2, lo, hi, share_better) %>%
+  show_table(caption = "Held-out increment of each focused hypothesis (OLS, 5-fold x 10, outcomes rebuilt in every training fold; paired donor-bootstrap interval). Every estimate is reported, however poor: low_donors_per_parameter (< 3 training donors per parameter) flags unstable unpenalized comparisons, whose paired ΔR² can exceed 1 in magnitude because the baseline itself overfits; no fit failed numerically (supplement §33). The post hoc F4 leads were selected in these donors, so cross-validation does not remove their selection bias.", digits = 3)
+```
+
+**What the focused models establish.** The table above is the answer; the reading is mechanical:
+
+- an interval excluding zero under C1, with q < 0.10, is a supported association in these donors;
+- agreement under C2/C3 shows it is not carried by the measured regional proteinopathy or by the
+  population's disease-associated supertypes;
+- the held-out increment shows whether it carries predictive information for new donors of the same
+  cohort;
+- max_influence > 1 means a single donor moves the estimate by more than one standard error.
+
+# 20. Molecular variation beyond pathological progression
+
+```{r}
+#| label: reliability
+libsc <- read_csv(file.path(mp$molecular_dir, "library_pathway_scores.csv.gz"), show_col_types = FALSE)
+reliab <- cached("reliability", mr_reliability(libsc, A$donors))
+reliab %>% filter(region %in% c(MR_BROAD_REGIONS, "HIP")) %>% group_by(region, population) %>%
+  summarise(features = n(), median_libraries = median(mean_libraries, na.rm = TRUE), icc_single = median(icc_single, na.rm = TRUE),
+            reliability = median(reliability_aggregate, na.rm = TRUE), share_progression = median(share_progression, na.rm = TRUE),
+            reliability_residual = median(reliability_residual, na.rm = TRUE), .groups = "drop") %>%
+  show_table(caption = "Reliability of the reference-supertype pathway scores from repeated libraries of the same donor x region (median over pathways): ICC of one library, reliability of the aggregated feature (Spearman-Brown), share of the true between-donor variance explained by Global pTau PS (+ square, age, sex), and reliability of the progression-residual component.", digits = 2)
+hyp_rel <- REGISTRY %>% filter(feature_kind == "molecular_state", str_starts(feature, "T\\|")) %>%
+  mutate(region = str_split_fixed(feature, fixed("|"), 4)[, 2], population = str_split_fixed(feature, fixed("|"), 4)[, 3], pathway = str_split_fixed(feature, fixed("|"), 4)[, 4]) %>%
+  select(id, region, population, pathway) %>% left_join(reliab, by = c("region", "population", "pathway"))
+hyp_rel %>% select(id, region, population, pathway, n_replicated, reliability_aggregate, share_progression, reliability_residual) %>%
+  show_table(caption = "Reliability of the hypothesis molecular-state features.", digits = 2)
+prog_r2 <- map_dfr(mr_block(A$dict, "T"), function(f) {
+  v <- drop(mr_matrix(A$long, A$donors$donor_id, f)); d <- A$donors; ok <- !is.na(v) & !is.na(d$gp)
+  tibble(feature = f, r2_progression = summary(lm(v[ok] ~ d$gp[ok] + I(d$gp[ok]^2) + d$age[ok] + d$male[ok]))$r.squared)
+})
+claim("20", "aggregated glial pathway features are reliable (median reliability > 0.7)" = median(reliab$reliability_aggregate, na.rm = TRUE) > 0.7,
+      "progression explains a minority of the reliable between-donor variance (median share < 0.5)" = median(reliab$share_progression, na.rm = TRUE) < 0.5)
+res_tbl <- perf_main %>% filter(model %in% c("M0", "M0_T", "M0_Tres", "M2", "M3", "M2_Tres")) %>% select(outcome, model, r2_mean) %>%
+  pivot_wider(names_from = model, values_from = r2_mean) %>% mutate(outcome = FOUNDATIONAL[outcome])
+res_tbl %>% show_table(caption = "Broad estimator with the molecular block raw (M0_T, M3) or residualized on Global pTau PS (+ square, age, sex) inside each training fold (M0_Tres, M2_Tres). Held-out R².", digits = 3)
+```
+
+Two observations bear on the earlier worry that dimension reduction and regularization are
+dominated by disease-associated variation:
+
+- The aggregated glial features are reliable measurements: repeated libraries agree.
+- Progression accounts for only a modest share of their reliable between-donor variance (median
+  `r percent(median(reliab$share_progression, na.rm = TRUE), 1)`; the regression R² against Global pTau
+  PS over the whole T block has median `r sprintf("%.2f", median(prog_r2$r2_progression))`).
+  The residual, progression-independent variation is itself reliable (median
+  `r sprintf("%.2f", median(reliab$reliability_residual, na.rm = TRUE))`).
+
+So the broad null is not explained by unreliable residual molecular variation. Nor is it explained by
+shrinkage being spent on the disease axis: residualizing the block inside the training folds changes
+held-out performance little (table). With Global pTau PS already in the unpenalized model,
+residualization mainly changes how the penalty treats the shared component. It is not an
+intrinsically better estimator.
+
+# 21. What can each estimator detect?
+
+```{r}
+#| label: detectability
+det_inputs <- function(o) {
+  yo <- Y_full %>% filter(outcome == o); ids <- intersect(MAIN_IDS, yo$donor_id)
+  dd <- A$donors[match(ids, A$donors$donor_id), ]
+  X0 <- cbind(1, as.matrix(dd[c("age", "male", "education", if (o == "casi") "casi_interval")]), dd$gp, dd$gp^2)
+  Tm <- mr_matrix(A$long, ids, mr_block(A$dict, "T")); Tm <- scale(Tm); Tm[is.na(Tm)] <- 0; Tm <- Tm[, apply(Tm, 2, sd) > 0]
+  list(y = yo$y[match(ids, yo$donor_id)], X0 = X0, Tm = Tm, groups = sub("\\|[^|]+$", "", colnames(Tm)), gpz = as.numeric(scale(dd$gp)))
+}
+DET_GRID <- expand_grid(outcome = c("casi", "mem_level"), scenario = c("single", "programme", "interaction"),
+                        f = c(0.02, 0.05, 0.10, 0.20), rep = 1:100)
+detect <- cached("detectability_sim", {
+  inp <- map(c(casi = "casi", mem_level = "mem_level"), det_inputs)
+  bind_rows(par_map(split(DET_GRID, seq_len(nrow(DET_GRID))), function(g) {
+    i <- inp[[g$outcome]]; mr_detect_sim(i$y, i$X0, i$Tm, i$groups, i$gpz, g$scenario, g$f, g$rep) %>% mutate(outcome = g$outcome)
+  }))
+}, params = "grid100")
+detect_sum <- detect %>% group_by(outcome, scenario, f_residual) %>%
+  summarise(share_total = mean(share_total), p_detect_oracle = mean(detect_oracle), p_detect_focused = mean(detect_focused),
+            p_heldout_pos_oracle = mean(dr2_oracle > 0), p_heldout_pos_broad = mean(dr2_broad > 0),
+            dr2_oracle = mean(dr2_oracle), dr2_broad = mean(dr2_broad),
+            oracle_bias = mean(oracle_est - oracle_true), oracle_coverage = mean(oracle_cover), .groups = "drop")
+detect_sum %>% show_table(caption = "Detectability (100 replicates per cell; real donors, real T covariance, resampled residuals). f_residual: signal share of the residual variance after the Global pTau PS reference; share_total: share of the total outcome variance. Detection: oracle p < 0.05; focused = BH q < 0.05 for the true hypothesis among 6; held-out ΔR² > 0 for oracle (= focused with a correct hypothesis) and broad. Oracle bias / coverage of the effect estimate.", digits = 3)
+reml_check <- cv_main$info %>% filter(model %in% c("M0_T", "M3")) %>%
+  mutate(lamT = map_dbl(lambda, ~ .x[["T"]])) %>% group_by(outcome, model) %>%
+  summarise(folds = n(), at_lower_bound = mean(lamT <= 1 + 1e-9), shrunk_out = mean(lamT >= 1e5), median_lambda = median(lamT),
+            median_edf_T = median(edf - edf_x0 - if_else(model == "M3", 0, 0)), .groups = "drop")
+reml_check %>% mutate(outcome = FOUNDATIONAL[outcome]) %>% show_table(caption = "REML verification (main CV): share of folds with the molecular-block penalty at the variance cap (λ = 1) or shrunk out (λ ≥ 1e5), and the effective df beyond the adjustment model (M3: all blocks).", digits = 2)
+claim("21", "with a correct single-feature hypothesis, a signal of 10% of residual CASI variance is detected (p < 0.05) more often than the broad estimator yields a positive held-out increment" =
+        with(detect_sum %>% filter(outcome == "casi", scenario == "single", f_residual == 0.10), p_detect_oracle > p_heldout_pos_broad))
+```
+
+The injected signal is residualized on the reference model, so the progression reference cannot
+absorb it. For the interaction scenario it is also residualized on the feature's main effect. The
+simulation separates two causes of a missed effect:
+
+- **Too few donors:** visible as low oracle power, which even a perfectly specified test cannot
+  overcome.
+- **A procedure too insensitive:** visible as a gap between the oracle or focused rows and the broad
+  row at the same effect size.
+
+The effect sizes are illustrations on this cohort's scale, not minimum biologically meaningful
+effects. The REML table verifies the broad estimator as implemented:
+
+- blocks are standardized on training donors and scaled to unit total variance;
+- the variance cap is λ ≥ 1;
+- the share of folds at the cap or shrunk out shows how often the boundary decided the fit.
+
+# 22. Regional pathology for the hypothesis features
+
+```{r}
+#| label: focused-regional
+reg_feats <- REGISTRY %>% filter(!str_starts(family, "F4"), anatomical_system %in% c("MEC", "HIP", "DFC", "MTG"), str_detect(feature, "^(C|T|T0)\\|")) %>%
+  distinct(id, feature, region = anatomical_system)
+regional_focus <- cached("focused_regional", map_dfr(split(reg_feats, seq_len(nrow(reg_feats))), function(r) {
+  dd <- A$donors %>% mutate(adrc = as.numeric(!is_act))
+  v <- drop(mr_matrix(A$long, dd$donor_id, r$feature)); dd$fz <- v
+  dd$lp <- dd[[paste0("lp_", r$region)]]; dd$D <- unname(D_reg[[r$region]][dd$donor_id])
+  dd$at8 <- drop(mr_matrix(A$long, dd$donor_id, paste("Q", r$region, "at8_area", sep = "|")))
+  map_dfr(list(
+    list(y = "lp", what = "absolute Local pTau PS", adj = c("age", "male", "adrc"), set = "all"),
+    list(y = "lp", what = "absolute Local pTau PS", adj = c("age", "male"), set = "ACT"),
+    list(y = "D", what = "excess regional tau progression (D)", adj = c("age", "male", "adrc"), set = "all"),
+    list(y = "D", what = "excess regional tau progression (D)", adj = c("age", "male"), set = "ACT"),
+    list(y = "at8", what = "direct AT8 % area (log10)", adj = c("age", "male", "adrc", "gp"), set = "all")), function(s) {
+      x <- if (s$set == "ACT") dd %>% filter(is_act) else dd
+      x <- x[stats::complete.cases(x[c(s$y, s$adj, "fz")]), ]
+      sc <- mr_screen(x[[s$y]], x$donor_id, as.matrix(x[s$adj]), matrix(x$fz, ncol = 1, dimnames = list(NULL, r$feature)))
+      sc %>% mutate(id = r$id, region = r$region, outcome = s$what, cohort = s$set, adjustment = paste(s$adj, collapse = " + "))
+    })
+}))
+regional_focus %>% select(id, region, outcome, cohort, adjustment, n, beta, se, p) %>%
+  show_table(caption = "Hypothesis features and regional tau: absolute Local pTau PS, excess regional tau progression (D, standardized; in-sample expectation from Global pTau PS), and direct AT8 at fixed Global pTau PS. beta per SD of the feature. ACT + ADRC fits include a cohort indicator; ACT-only fits are the sensitivity.", digits = 3)
+```
+
+Absolute regional involvement and *excess* regional involvement answer different questions:
+
+- A feature can track absolute Local pTau PS only because both track global progression.
+- An association with D requires a regional departure from that.
+
+ADRC donors are more advanced, younger and ε4-enriched (notebook 04). The cohort indicator and the
+ACT-only refits show whether pooling the cohorts drives an estimate. Local and Global PS share one
+hierarchical model, so D is not an independently calibrated resistance measure.
+
+# 23. Regional integrity and morphology handoff (notebooks 08–09)
+
+```{r}
+#| label: integrity-handoff
+integ <- cached("integrity_table", mr_integrity_table(A, paths, XF))
+integ_cov <- integ$table %>% filter(cohort == "ACT") %>% group_by(region) %>%
+  summarise(across(c(local_ptau_ps, qnp_at8_log10_area, integrity_neun_log10_density, integrity_nuclei_log10_density, morph_neun_log10_soma_area,
+                     state_micro_MG4, mri_volume_mm3), ~ sum(!is.na(.x))), .groups = "drop")
+integ_cov %>% show_table(caption = "ACT donors with each proximal measurement per region (donor x region integrity table).")
+integ$dictionary %>% count(kind) %>% show_table(caption = "Measurement kinds in the integrity table: proportions, densities, soma/nucleus sizes and MRI volumes are different quantities and are never interchanged.")
+```
+
+The table `donor_region_integrity_table.csv` (one row per donor × core region) is ready for the
+regional model:
+
+`Integrity_ir = region_r + b1 GlobalPS_i + b2 LocalPS_ir + b3 T_ir + b4 LocalPS_ir × T_ir + u_i + e_ir`
+
+- **Integrity measures.** QNP NeuN density, nuclei density, NeuN soma area; MRI ROI volume where
+  mapped.
+- **Donor term.** The donor random intercept u_i keeps regions of one donor from being counted as
+  independent donors.
+- **Between and within donor.** Splitting T_ir into its donor mean and the within-donor regional
+  deviation (Mundlak; `R/seaad_multiscale.R::within_between()`, and the donor-wide / regional
+  components exported by notebook 07) separates donor-wide from regional molecular variation.
+  Region intercepts absorb normal regional specialization.
+- **Measurement kinds are not interchangeable:**
+  - neuronal *proportion* (captured share, sorting-dependent);
+  - neuronal *density* (QNP NeuN cells per area);
+  - absolute abundance (not released);
+  - tissue *volume* (MRI ROI).
+- **MRI ROI volumes have no intracranial-volume column**, so normalization is a notebook 08
+  decision.
+- **Mapping caveats.** MEC maps to the whole entorhinal ROI; DFC to rostral middle frontal, which is
+  approximate.
+- **Hypotheses stay eligible.** A molecular feature that failed to predict cognition here stays
+  eligible for these anatomy models.
+
+# Part III — Neuronal molecular extension (2026-12-03)
+
+The neuronal pseudobulk set was acquired on the user's authorization. Parts I and II are unchanged,
+except that the broad engine now carries a separate neuronal block. Every Part III question is answered
+against the Part I benchmark. That benchmark found no incremental held-out cognitive prediction from
+QNP, composition, glial state or interactions beyond Global pTau PS.
+
+# 24. Acquisition and verification
+
+```{r}
+#| label: neuronal-acquisition
+nprov <- jsonlite::fromJSON(file.path(mp$molecular_dir, "neuronal_features_provenance.json"))
+dprov <- jsonlite::fromJSON(file.path(PROJECT_ROOT, "data/derivatives/sea-ad/omics_inventory/neuronal_pseudobulk_nb07_download_provenance.json"))
+acq <- as_tibble(dprov$objects) %>% transmute(object = lineage, size_mb = size_bytes / 1e6, release, verification_status, download_timestamp,
+                                              sha256 = unname(unlist(nprov$inputs_sha256))[match(basename(local_path), basename(names(nprov$inputs_sha256)))])
+acq %>% show_table(caption = "Acquired neuronal pseudobulk objects (public bucket, Multiregion 2026 release). Size verified at download; SHA-256 recorded at feature construction.")
+ncov <- read_csv(file.path(mp$molecular_dir, "neuronal_coverage.csv"), show_col_types = FALSE)
+ncov_tbl <- ncov %>% filter(grain == "canonical") %>% mutate(act = donor_id %in% ACT_IDS) %>%
+  group_by(population, region = brain_region) %>%
+  summarise(donors = n(), scored = sum(scored), scored_act = sum(scored & act), median_nuclei = median(n_nuclei),
+            multiome_share = mean(frac_multiome), .groups = "drop") %>% filter(scored > 0)
+ncov_tbl %>% show_table(caption = "Neuronal coverage (canonical grain, >= 20 nuclei): donors per population x region, ACT donors scored, median nuclei, mean multiome share.")
+canon <- tibble(population = names(nprov$populations), canonical_excludes = map_chr(nprov$populations, ~ paste(.x$canonical_excludes, collapse = ", ")))
+canon %>% show_table(caption = "Canonical grain: every supertype of the population except those listed (SEA-AD disease-associated supertypes; for EC IT the parasubicular ParaS supertypes).")
+others <- read_csv(file.path(PROJECT_ROOT, "src/seaad/acquisition/selections/neuronal_pseudobulk_candidates_multiregion_2026.csv"), show_col_types = FALSE) %>%
+  filter(!released_object_name %in% c("EC-IT", "L23-IT", "Sub-CA1", "CA2-4", "DG", "Sst", "Pvalb")) %>%
+  transmute(population = released_subclass, size_mb = size_bytes / 1e6, regions = regions_represented, status = "not downloaded")
+others %>% show_table(caption = "Other neuronal populations in the bucket (inventory only; not acquired).")
+```
+
+**Compatibility.**
+
+- **Release and gene space.** Same release (Multiregion 2026, 2026-06-22), same 36,601-gene
+  reference and var index as the glial objects, and integer summed UMI counts.
+- **Donors and taxonomy.** The same donor IDs and the same supertype taxonomy as the released
+  abundances used for composition.
+- **Row structure.** One row per library preparation × supertype, with assay (`method`) and library
+  sequencing metrics.
+- **Sub-CA1 nuclei.** In HIP there are typically ~1,100 Sub-CA1 nuclei per donor. MEC Sub-CA1 is too
+  sparse to score.
+- **HIP neuronal assay.** All multiome.
+
+# 25. Normalization as a biological issue
+
+```{r}
+#| label: neuronal-normalization
+pern <- read_csv(file.path(mp$molecular_dir, "neuronal_per_nucleus_expression.csv.gz"), show_col_types = FALSE)
+npanel <- read_csv(file.path(mp$molecular_dir, "neuronal_pathway_panel.csv"), show_col_types = FALSE)
+nbg <- read_csv(file.path(mp$molecular_dir, "neuronal_pathway_background_summary.csv"), show_col_types = FALSE) %>% filter(grain == "canonical")
+nbg %>% select(population, pathway, n_genes_used) %>% pivot_wider(names_from = population, values_from = n_genes_used) %>%
+  left_join(npanel %>% select(pathway, system, primary), by = "pathway") %>% relocate(system, primary, .after = pathway) %>%
+  show_table(caption = "Neuronal pathway panel: detectable member genes per population (canonical grain).")
+yield <- pern %>% left_join(A$donors %>% select(donor_id, gp, age, male), by = "donor_id") %>%
+  filter((population == "EC IT" & brain_region == "MEC") | (population == "Sub-CA1" & brain_region == "HIP") |
+           (population == "L2/3 IT" & brain_region %in% c("MTG", "DFC")) | (population %in% c("Sst", "Pvalb") & brain_region == "MEC"), n_nuclei >= MR_MIN_NUCLEI) %>%
+  group_by(population, brain_region) %>% group_modify(function(x, k) {
+    x <- x %>% filter(stats::complete.cases(x[c("gp", "age", "male", "GEX_Mean_raw_reads_per_cell", "frac_multiome", "log2_umi_per_nucleus")]))
+    qc <- if (stats::sd(x$frac_multiome) > 0) "log(GEX_Mean_raw_reads_per_cell) + frac_multiome" else "log(GEX_Mean_raw_reads_per_cell)"
+    m <- lm(stats::as.formula(paste("log2_umi_per_nucleus ~ gp + age + male +", qc)), x)
+    co <- summary(m)$coefficients["gp", ]
+    tibble(n = nrow(x), slope_log2_umi_per_nucleus_per_unit_gp = co[1], se = co[2], p = co[4],
+           r2_qc_only = summary(lm(stats::as.formula(paste("log2_umi_per_nucleus ~", qc)), x))$r.squared)
+  }) %>% ungroup()
+yield %>% show_table(caption = "Transcript yield per captured nucleus (log2 UMI per nucleus) against Global pTau PS, adjusting for age, sex, sequencing depth (log mean reads per cell, nucleus-weighted over libraries) and multiome share. Sequencing saturation is missing for every multiome library and is not used; the library median UMI per cell is itself a yield measure and is deliberately not adjusted for. r2_qc_only: variance explained by the technical metrics alone.", digits = 3)
+```
+
+What the primary normalization can and cannot see:
+
+- TMM / log-CPM expresses every gene relative to the library. A proportional fall of many genes
+  together (a global loss of transcriptional output) is therefore invisible to it.
+- The competitive score is relative a second time: it compares a pathway with abundance-matched
+  background genes. It measures **relative pathway expression**, not absolute transcriptional
+  activity.
+- The per-nucleus measures above (UMIs per captured nucleus, overall and per programme) are the one
+  available view of yield. They are adjusted for sequencing depth and assay only; saturation is
+  missing for multiome libraries. They are not absolute calibration either: they depend on sequencing depth,
+  saturation, chemistry and nucleus capture. The table shows how much of their variance those
+  technical metrics explain.
+- These measures are used once below, as a sensitivity for the energetic and biosynthetic hypotheses
+  (§27), with the sequencing metrics as covariates. No absolute calibration is attempted: the
+  release has no spike-ins or cell-size measurements.
+- The Lu et al. preprint motivates this check. Its SEA-AD analyses may share donors, so agreement
+  would not be replication.
+
+# 26. Neuronal hypothesis registry (frozen before analysis)
+
+```{r}
+#| label: neuronal-registry
+REG_FILE <- file.path(PROJECT_ROOT, "results/frozen/nb07_neuronal_registry_20261203T113053.csv")
+stopifnot("registry snapshot taken before any neuronal-outcome association is unchanged" =
+            unname(tools::md5sum(REG_FILE)) == "e0dbd3c1bd76793bf1956d91d82cd5f1")
+REGISTRY_N <- mr_neuronal_registry()
+reg_snapshot <- read_csv(REG_FILE, show_col_types = FALSE)
+stopifnot("code registry equals the frozen snapshot" = identical(reg_snapshot$feature, REGISTRY_N$feature) &&
+            identical(reg_snapshot$primary_outcome, REGISTRY_N$primary_outcome))
+REGISTRY_N %>% mutate(local_q = map_chr(local_q, paste, collapse = ", "), comp_adjust = map_chr(comp_adjust, paste, collapse = ", ")) %>%
+  select(id, family, primary_outcome, anatomical_system, population, molecular_property, expected_direction, interaction_with, comp_adjust, evidence_limitation) %>%
+  show_table(caption = "Neuronal hypothesis registry (frozen 2026-12-03 11:30 before any neuronal-outcome association). F5 = primary family (8 tests), F6 = interactions (4), F7 = neocortical / inhibitory (4). C3 adds the population's own captured share.")
+mr_circuit_spec() %>% mutate(members = map_chr(members, paste, collapse = " + ")) %>%
+  show_table(caption = "F8 circuit aggregates (frozen with the registry): equal-weight mean of within-feature z-scores.")
+```
+
+The neuronal expression is new to this analysis but comes from the same SEA-AD donors: these tests
+are not independent cohort replication. The four systems each have one primary programme:
+
+- mitochondrial: OXPHOS;
+- synaptic: maintenance of synapse structure;
+- proteostasis: proteasome;
+- biosynthetic: cytoplasmic translation.
+
+The other panel members are within-system sensitivities.
+
+# 27. Focused neuronal models
+
+```{r}
+#| label: neuronal-focused
+focusN <- cached("focused_neuronal", mr_focus_adjust(mr_focus_run(REGISTRY_N, dfun, B = B_BOOT)) %>%
+                   mutate(test_family = recode(test_family, `F3 effect modification` = "F6 neuronal effect modification")))
+focusN_primary <- focusN %>% filter(primary) %>% left_join(REGISTRY_N %>% select(id, feature, expected_direction), by = "id") %>%
+  mutate(direction_agrees = case_when(expected_direction == "positive" ~ estimate > 0, TRUE ~ NA))
+focusN_primary %>% select(id, family, conditioning, term, n, estimate, lo, hi, std_estimate, partial_r2, p, q, max_influence, most_influential, direction_agrees) %>%
+  show_table(caption = "Focused neuronal models, primary outcome. C1 Global pTau PS reference; C2 + regional proteinopathy; C3 + the population's own captured share (state beyond preservation). q: BH within family on the primary tests.", digits = 3)
+FOCUS_CV_N <- cached("focused_cv_neuronal", {
+  map_dfr(split(REGISTRY_N, seq_len(nrow(REGISTRY_N))), function(hyp) {
+    d <- dfun(hyp$primary_outcome, c(hyp$feature, hyp$local_q[[1]]))
+    ok <- stats::complete.cases(d[unique(c("y", mr_focus_terms(hyp, "C2", FALSE), hyp$feature))])
+    ids <- d$donor_id[ok]
+    fo <- mr_folds(ids, A$donors$gp[match(ids, A$donors$donor_id)], repeats = 10)
+    yc <- mr_outcome_cache(A, fo, par_map)
+    map_dfr(c("C1", "C2"), function(cn) mr_focus_cv(A, hyp, cn, fo, yc, XF) %>% mutate(conditioning = cn)) %>% mutate(id = hyp$id)
+  })
+})
+n_parN <- map_dfr(split(REGISTRY_N, seq_len(nrow(REGISTRY_N))), function(h) tibble(id = h$id, conditioning = c("C1", "C2"),
+  n_parameters = c(length(mr_focus_terms(h, "C1", FALSE)), length(mr_focus_terms(h, "C2", FALSE))) + 2))
+focusN_cv <- FOCUS_CV_N %>% group_by(id, conditioning) %>%
+  group_modify(~ mr_paired(.x %>% mutate(outcome = "y"), "base", "base+feature", B = B_BOOT) %>% select(-outcome)) %>% ungroup() %>%
+  left_join(n_parN, by = c("id", "conditioning")) %>%
+  mutate(donors_per_parameter = floor(n * (CV_K - 1) / CV_K) / n_parameters, low_donors_per_parameter = donors_per_parameter < 3)
+focusN_cv %>% select(id, conditioning, n, donors_per_parameter, low_donors_per_parameter, delta_r2, lo, hi, share_better) %>%
+  show_table(caption = "Held-out increment of each neuronal hypothesis (OLS, 5-fold x 10, fold-built outcomes).", digits = 3)
+fN_q <- focusN_primary %>% filter(!is.na(q))
+claim("27", "no neuronal main-effect hypothesis reaches BH q < 0.05 in its family" = all(fN_q$q[fN_q$term == "main effect"] >= 0.05),
+      "no neuronal interaction reaches BH q < 0.10" = all(fN_q$q[fN_q$term != "main effect"] >= 0.10))
+```
+
+```{r}
+#| label: neuronal-sensitivities
+# restricted reference sensitivities for the primary C1 tests: Kavli spline of Global pTau PS, overall Global PS quadratic
+sp_all <- rs_fit_spline(A$donors$gp[A$donors$is_act], 3)
+dfun_ref <- function(o, feats) { d <- dfun(o, feats); B3 <- rs_ns_eval(sp_all, d$gp); d$ns1 <- B3[, 1]; d$ns2 <- B3[, 2]; d$ns3 <- B3[, 3]; d$cg2 <- d$cg^2; d }
+refsens <- map_dfr(split(REGISTRY_N, seq_len(nrow(REGISTRY_N))), function(h) {
+  d <- dfun_ref(h$primary_outcome, h$feature); base <- c("age", "male", "education")
+  bind_rows(mr_focus_estimate(d, c(base, "ns1", "ns2", "ns3"), h$feature, B = 300) %>% mutate(reference = "K_ptau_ns3"),
+            mr_focus_estimate(d, c(base, "cg", "cg2"), h$feature, B = 300) %>% mutate(reference = "C_glob_quad")) %>% mutate(id = h$id)
+})
+refsens %>% select(id, reference, n, estimate, lo, hi, std_estimate, p) %>%
+  show_table(caption = "Primary neuronal tests under the Kavli 3-df spline of Global pTau PS and under overall Global PS (quadratic).", digits = 3)
+# per-nucleus normalization sensitivity for the energetic and biosynthetic hypotheses
+pn_feats <- tribble(~id, ~population, ~region, ~programme, "N1", "EC IT", "MEC", "oxphos", "N4", "EC IT", "MEC", "cyto_translation",
+                    "N5", "Sub-CA1", "HIP", "oxphos", "N8", "Sub-CA1", "HIP", "cyto_translation")
+pernucleus <- pmap_dfr(pn_feats, function(id, population, region, programme) {
+  x <- pern %>% filter(.data$population == !!population, brain_region == region, n_nuclei >= MR_MIN_NUCLEI) %>%
+    transmute(donor_id, per_nucleus = .data[[paste0("log2_", programme, "_umi_per_nucleus")]], share = .data[[paste0(programme, "_share_of_library")]],
+              log_reads = log(GEX_Mean_raw_reads_per_cell), frac_multiome)
+  d <- dfun("mem_level", character(0)) %>% inner_join(x, by = "donor_id")
+  base <- c("age", "male", "education", "gp", "gp2")
+  qc <- c("log_reads", if (sd(d$frac_multiome, na.rm = TRUE) > 0) "frac_multiome")
+  bind_rows(mr_focus_estimate(d, c(base, qc), "per_nucleus", B = 500) %>% mutate(measure = "program UMIs per nucleus (log2) + sequencing metrics"),
+            mr_focus_estimate(d, c(base, qc), "share", B = 500) %>% mutate(measure = "program share of library UMIs + sequencing metrics")) %>%
+    mutate(id = id, population = population, region = region, programme = programme)
+})
+pernucleus %>% select(id, population, region, programme, measure, n, estimate, lo, hi, std_estimate, p) %>%
+  show_table(caption = "Normalization sensitivity (memory, C1 + sequencing metrics): per-nucleus program yield and program share of library, for the energetic (OXPHOS) and biosynthetic (cytoplasmic translation) hypotheses.", digits = 3)
+```
+
+# 28. Broad benchmark: glial, neuronal and combined molecular state
+
+```{r}
+#| label: neuronal-broad
+nb_pairs <- paired_main %>% filter(paste(model_a, model_b) %in% c("M2 M3", "M2 M2_TN", "M3 M2_TTN", "M2_TN M2_TTN", "M0 M0_T", "M0 M0_TN")) %>%
+  mutate(comparison = recode(paste(model_b, "vs", model_a), `M3 vs M2` = "glial state | NB07 M2", `M2_TN vs M2` = "neuronal state | NB07 M2",
+                             `M2_TTN vs M3` = "neuronal | M2 + glial", `M2_TTN vs M2_TN` = "glial | M2 + neuronal",
+                             `M0_T vs M0` = "glial state | NB07 M0", `M0_TN vs M0` = "neuronal state | NB07 M0"))
+nb_pairs %>% fmt_d() %>% mutate(outcome = FOUNDATIONAL[outcome]) %>% select(comparison, outcome, n, delta, share_better) %>%
+  show_table(caption = sprintf("Broad neuronal versus glial benchmark (same %d donors and folds as Part I; neuronal block = 16 pathways x L2/3 IT, Sst, Pvalb in MTG, DFC, MEC and EC IT in MEC; separate REML penalties).", length(MAIN_IDS)))
+TNdims <- tibble(block = c("T (glial)", "TN (neuronal)"), features = c(length(mr_block(A$dict, "T")), length(mr_block(A$dict, "TN"))),
+                 missing_in_main = c(mean(is.na(mr_matrix(A$long, MAIN_IDS, mr_block(A$dict, "T")))), mean(is.na(mr_matrix(A$long, MAIN_IDS, mr_block(A$dict, "TN"))))))
+TNdims %>% show_table(caption = "Broad molecular blocks in the main cohort (missing cells are imputed at the training mean inside folds).", digits = 3)
+claim("28", "neuronal state adds no positive held-out increment (interval above 0) beyond NB07 M2 for any foundational outcome" =
+        all(nb_pairs$lo[nb_pairs$comparison == "neuronal state | NB07 M2"] <= 0))
+```
+
+# 29. Circuit-informed aggregates
+
+```{r}
+#| label: circuit
+CIRC <- mr_circuit_spec()
+circuit_fit <- cached("circuit_fit", map_dfr(split(CIRC, seq_len(nrow(CIRC))), function(r) mr_circuit_fit(r, dfun)))
+circuit_fit <- circuit_fit %>% mutate(test_family = if_else(component == "equal-weight aggregate", "F8 circuit", NA_character_)) %>%
+  group_by(test_family) %>% mutate(q = if_else(is.na(test_family), NA_real_, p.adjust(p, "BH"))) %>% ungroup()
+circuit_fit %>% select(circuit, component, n, estimate, lo, hi, std_estimate, partial_r2, p, q) %>%
+  show_table(caption = "Memory: constituent features, the prespecified equal-weight aggregate and the joint model, each under C1 on the matched donors of the circuit (no imputation). q: BH over the four aggregates (F8).", digits = 3)
+circuit_cv <- cached("circuit_cv", map_dfr(split(CIRC, seq_len(nrow(CIRC))), function(r) {
+  d <- dfun("mem_level", r$members[[1]]); ids <- d$donor_id[stats::complete.cases(d[c("y", r$members[[1]])])]
+  fo <- mr_folds(ids, A$donors$gp[match(ids, A$donors$donor_id)], repeats = 10); yc <- mr_outcome_cache(A, fo, par_map)
+  mr_circuit_cv(A, r, fo, yc) %>% mutate(circuit = r$id)
+}))
+circuit_heldout <- circuit_cv %>% group_by(circuit) %>% group_modify(function(x, k) bind_rows(
+  mr_paired(x %>% mutate(outcome = "mem_level"), "base", "aggregate", B = B_BOOT), mr_paired(x %>% mutate(outcome = "mem_level"), "base", "joint", B = B_BOOT))) %>% ungroup()
+circuit_heldout %>% fmt_d() %>% select(circuit, model_b, n, delta, share_better) %>%
+  show_table(caption = "Held-out memory increment of the circuit aggregate and of the joint constituent model over C1 (matched donors; aggregate standardization fitted on training donors; weights fixed).")
+```
+
+The three-region circuit (EC IT in MEC, Sub-CA1 in HIP, L2/3 IT in MTG) has only
+`r circuit_fit$n[circuit_fit$circuit == "A3_oxphos" & circuit_fit$component == "equal-weight aggregate"]` matched
+donors, because the hippocampal snRNA-seq sampled only the AD-spectrum subset. The two-region circuit
+(EC IT + MTG L2/3 IT) has `r circuit_fit$n[circuit_fit$circuit == "A2_oxphos" & circuit_fit$component == "equal-weight aggregate"]`.
+The circuit questions are compared on these matched donors only; nothing is imputed.
+
+# 30. Cognitive-domain specificity
+
+```{r}
+#| label: specificity
+Yw_full <- Y_full %>% filter(outcome %in% c("mem_level", "exf_level", "lan_level", "common3_level")) %>% select(donor_id, outcome, y) %>%
+  pivot_wider(names_from = outcome, values_from = y)
+spec_vec <- function(f) {
+  if (f %in% CIRC$id) { m <- CIRC$members[[which(CIRC$id == f)]]; M <- mr_matrix(longx, A$donors$donor_id, m)
+    v <- rowMeans(scale(M)); setNames(v, A$donors$donor_id) }
+  else setNames(drop(mr_matrix(longx, A$donors$donor_id, f)), A$donors$donor_id)
+}
+specificity <- cached("specificity", imap_dfr(MR_SPECIFICITY_CANDIDATES, function(f, nm)
+  mr_specificity(spec_vec(f), Yw_full, A$donors %>% filter(is_act), B = B_BOOT) %>% mutate(candidate = nm, feature = f)))
+specificity %>% select(candidate, feature, n, term, estimate, lo, hi) %>%
+  show_table(caption = "Domain specificity on matched donors (standardized outcomes and feature; C1 covariates and Global pTau PS reference). The contrast is memory minus the mean of executive and language, with a paired donor bootstrap (all outcomes refitted on the same resamples).", digits = 3)
+```
+
+The four quantities are kept separate:
+
+- **Common preservation:** the common-level coefficient.
+- **Disproportionate domain association:** the contrast.
+- **Relative preservation:** the notebook 06 contrast phenotypes, not shown here.
+- **Absolute preservation relative to pathology:** each domain's own coefficient.
+
+A significant memory coefficient next to a non-significant executive coefficient does not establish
+specificity; only the contrast interval does.
+
+# 31. Sub-CA1 (and EC IT): denominators and alternative explanations
+
+```{r}
+#| label: subca1
+cc <- A$comp_counts
+glut <- function(region) cc %>% filter(.data$region == !!region, class == "Neuronal: Glutamatergic") %>% distinct(subclass) %>% pull()
+sub_rep <- mr_share_representations(cc, "HIP", "Sub-CA1", c("Sub-CA1", "CA2-4", "DG"))
+ec_rep <- mr_share_representations(cc, "MEC", "EC IT", glut("MEC"))
+rep_long <- bind_rows(sub_rep %>% mutate(population = "Sub-CA1", region = "HIP", ref_label = "CA2-4 + DG (hippocampal excitatory)"),
+                      ec_rep %>% mutate(population = "EC IT", region = "MEC", ref_label = "other glutamatergic neurons in MEC")) %>%
+  left_join(A$long %>% filter(feature %in% c("C|HIP|neu|Sub-CA1", "C|MEC|neu|EC IT")) %>%
+              mutate(population = if_else(str_detect(feature, "Sub-CA1"), "Sub-CA1", "EC IT")) %>% select(donor_id, population, clr_neuronal = value),
+            by = c("donor_id", "population"))
+denom <- cached("denominators", rep_long %>% group_by(population, region, ref_label) %>% group_modify(function(x, k) {
+  d <- dfun("mem_level", c("Q|HIP|at8_area", "Q|MEC|at8_area", "Q|HIP|tdp_area", "Qd|late_2_3")) %>% inner_join(x, by = "donor_id")
+  map_dfr(c(clr_neuronal = "CLR within neuronal nuclei (used so far)", log_share_neuronal = "log(target / all neuronal nuclei)",
+            log_share_all = "log(target / all captured nuclei; FACS-dependent)", log_ratio_reference = "log(target / reference group)"), function(lbl) {
+    v <- names(which(c(clr_neuronal = "CLR within neuronal nuclei (used so far)", log_share_neuronal = "log(target / all neuronal nuclei)",
+                       log_share_all = "log(target / all captured nuclei; FACS-dependent)", log_ratio_reference = "log(target / reference group)") == lbl))
+    bind_rows(mr_focus_estimate(d, c("age", "male", "education", "gp", "gp2"), v, B = 500) %>% mutate(conditioning = "C1"),
+              mr_focus_estimate(d, c("age", "male", "education", "gp", "gp2", "Q|HIP|at8_area", "Q|MEC|at8_area", "Q|HIP|tdp_area", "Qd|late_2_3"), v, B = 500) %>%
+                mutate(conditioning = "C1 + MTL tau + HIP pTDP-43 + LATE-NC")) %>% mutate(representation = lbl)
+  })
+}) %>% ungroup())
+denom %>% select(population, representation, conditioning, n, estimate, lo, hi, std_estimate, p) %>%
+  show_table(caption = "Memory association of the captured share under four denominators (pseudocount 0.5 nuclei; reference: Sub-CA1 vs CA2-4 + DG; EC IT vs the other MEC glutamatergic neurons).", digits = 3)
+rep_long %>% group_by(population) %>% summarise(donors = n(), zero_target = sum(zero_target), median_target = median(n_target),
+                                                median_neuronal = median(n_neuronal), median_all = median(n_all), .groups = "drop") %>%
+  show_table(caption = "Denominator coverage (nuclei per donor; zero_target = donors with no captured target nuclei).")
+```
+
+```{r}
+#| label: subca1-alternatives
+smix <- read_csv(file.path(mp$molecular_dir, "neuronal_supertype_mix.csv"), show_col_types = FALSE) %>%
+  filter(population == "Sub-CA1", brain_region == "HIP") %>% group_by(donor_id) %>%
+  summarise(ca1_fraction_of_subca1 = sum(n_nuclei[supertype == "CA1_1"]) / sum(n_nuclei), .groups = "drop")
+hip_lib <- read_csv(mp$audit, show_col_types = FALSE, col_select = c(donor_id, brain_region, source_library_preps)) %>% filter(brain_region == "HIP") %>%
+  mutate(lp = str_split(source_library_preps, fixed("|"))) %>% unnest(lp) %>% group_by(donor_id) %>% summarise(hip_libraries = n_distinct(lp), .groups = "drop")
+alt <- sub_rep %>% left_join(smix, by = "donor_id") %>% left_join(hip_lib, by = "donor_id") %>%
+  left_join(mr_share_representations(cc, "HIP", "CA2-4", c("Sub-CA1", "CA2-4", "DG")) %>% select(donor_id, ca24_log_share_neuronal = log_share_neuronal), by = "donor_id") %>%
+  left_join(mr_share_representations(cc, "HIP", "DG", c("Sub-CA1", "CA2-4", "DG")) %>% select(donor_id, dg_log_share_neuronal = log_share_neuronal), by = "donor_id") %>%
+  mutate(neuronal_log_share_all = log((n_neuronal + 0.5) / (n_all + 0.5)), log_hip_nuclei = log(n_all))
+alt_feats <- c(ca24_log_share_neuronal = "CA2-4 share of neuronal nuclei (competing population)", dg_log_share_neuronal = "DG share of neuronal nuclei (competing population)",
+               neuronal_log_share_all = "neuronal share of all HIP nuclei (sorting-dependent)", ca1_fraction_of_subca1 = "CA1 fraction within Sub-CA1 (subfield sampling)",
+               log_hip_nuclei = "captured HIP nuclei (recovery)", hip_libraries = "HIP libraries (sampling)", `Q|HIP|neun_cells` = "HIP NeuN density (QNP, independent)",
+               `Q|HIP|tdp_area` = "HIP pTDP-43 area (co-pathology)")
+d_alt <- dfun("mem_level", c("Q|HIP|neun_cells", "Q|HIP|tdp_area")) %>% inner_join(alt, by = "donor_id")
+alt_mem <- imap_dfr(alt_feats, ~ mr_focus_estimate(d_alt, c("age", "male", "education", "gp", "gp2"), .y, B = 500) %>% mutate(variable = .x))
+alt_cor <- imap_dfr(alt_feats, function(lbl, v) { ok <- !is.na(d_alt[[v]]) & !is.na(d_alt$log_share_neuronal)
+  tibble(variable = lbl, n = sum(ok), spearman_with_subca1_share = cor(d_alt[[v]][ok], d_alt$log_share_neuronal[ok], method = "spearman")) })
+alt_adj <- imap_dfr(alt_feats[c("ca1_fraction_of_subca1", "log_hip_nuclei", "Q|HIP|tdp_area", "Q|HIP|neun_cells")], function(lbl, v)
+  mr_focus_estimate(d_alt, c("age", "male", "education", "gp", "gp2", v), "log_share_neuronal", B = 500) %>% mutate(adjusted_for = lbl))
+alt_mem %>% left_join(alt_cor, by = "variable", suffix = c("", "_cor")) %>% select(variable, n, estimate, lo, hi, std_estimate, p, spearman_with_subca1_share) %>%
+  show_table(caption = "Alternative explanations for the Sub-CA1 association (HIP subset): each candidate's own memory association (C1) and its correlation with the Sub-CA1 share of neuronal nuclei.", digits = 3)
+alt_adj %>% select(adjusted_for, n, estimate, lo, hi, std_estimate, p) %>%
+  show_table(caption = "Sub-CA1 share of neuronal nuclei and memory (C1) after adding each alternative explanation.", digits = 3)
+```
+
+**How to read the Sub-CA1 checks.**
+
+- **The measurement.** It is a captured share of dissociated nuclei, not a count of neurons in a
+  geometrically defined subfield. "Sub-CA1" is a transcriptomic class (subiculum and CA1
+  supertypes); the dissected HIP block may sample subfields differently across donors.
+- **What the checks can establish.** Denominator agreement, competing-population and co-pathology
+  adjustments, and the independent NeuN density can show only whether the association is
+  *specific to the chosen representation*. They cannot show that it reflects neuronal survival.
+- **Hippocampal sclerosis is not released** and remains the main unmeasured explanation.
+- **EC IT.** The same representations are reported. Its small opposite-direction estimates are not
+  evidence that preserving entorhinal neurons is harmful: a captured share can rise when other
+  populations are lost.
+
+# 32. Detectability, calibrated, and the broad interaction audit
+
+```{r}
+#| label: detectability-calibrated
+DET2_GRID <- expand_grid(outcome = c("casi", "mem_level"), scenario = c("single", "programme", "interaction"),
+                         f = c(0, 0.02, 0.05, 0.10, 0.20), rep = 1:200)
+detect2 <- cached("detectability_calibrated", {
+  inp <- map(c(casi = "casi", mem_level = "mem_level"), det_inputs)
+  bind_rows(par_map(split(DET2_GRID, seq_len(nrow(DET2_GRID))), function(g) {
+    i <- inp[[g$outcome]]; mr_detect_sim2(i$y, i$X0, i$Tm, i$groups, i$gpz, g$scenario, g$f, g$rep) %>% mutate(outcome = g$outcome)
+  }))
+}, params = "grid200")
+thr <- detect2 %>% filter(f_residual == 0) %>% group_by(outcome, scenario) %>%
+  summarise(thr_p_oracle = quantile(p_oracle, 0.05), thr_q_focused = quantile(q_focused, 0.05),
+            thr_dr2_correct = quantile(dr2_correct, 0.95), thr_dr2_broad = quantile(dr2_broad, 0.95), thr_dr2_broad_int = quantile(dr2_broad_int, 0.95), thr_dr2_broad_int_free = quantile(dr2_broad_int_free, 0.95),
+            null_rate_nominal_oracle = mean(p_oracle < 0.05), null_rate_nominal_focused = mean(q_focused < 0.05),
+            null_rate_positive_broad = mean(dr2_broad > 0), null_rate_positive_broad_int = mean(dr2_broad_int > 0), .groups = "drop")
+mc <- function(p, n) sqrt(p * (1 - p) / n)
+det_cal <- detect2 %>% left_join(thr, by = c("outcome", "scenario")) %>% group_by(outcome, scenario, f_residual) %>%
+  summarise(n = n(), share_total = mean(share_total),
+            known_hypothesis_test = mean(p_oracle <= thr_p_oracle), focused_family_test = mean(q_focused <= thr_q_focused),
+            correct_model_heldout = mean(dr2_correct >= thr_dr2_correct), broad_heldout = mean(dr2_broad >= thr_dr2_broad),
+            broad_with_interaction_block_heldout = mean(dr2_broad_int >= thr_dr2_broad_int),
+            broad_with_unfloored_interaction_block_heldout = mean(dr2_broad_int_free >= thr_dr2_broad_int_free),
+            lamU_shrunk_out = mean(lamU_shrunk_out), edf_broad_int_free = mean(edf_broad_int_free),
+            nominal_known_p05 = mean(p_oracle < 0.05), nominal_focused_q05 = mean(q_focused < 0.05), nominal_broad_gain_pos = mean(dr2_broad > 0),
+            oracle_bias = mean(oracle_est - oracle_true), oracle_coverage = mean(oracle_cover),
+            lamI_at_floor = mean(lamI_at_floor), lamI_shrunk_out = mean(lamI_shrunk_out), edf_broad = mean(edf_broad), edf_broad_int = mean(edf_broad_int),
+            .groups = "drop") %>%
+  mutate(across(c(known_hypothesis_test, focused_family_test, correct_model_heldout, broad_heldout, broad_with_interaction_block_heldout,
+                  broad_with_unfloored_interaction_block_heldout), ~ mc(.x, n), .names = "mcse_{.col}"))
+thr %>% show_table(caption = "Zero-signal replicates (200 per outcome x scenario): calibration thresholds giving a 5% false-positive rate, and the null rejection rate of each nominal criterion.", digits = 3)
+det_cal %>% select(outcome, scenario, f_residual, share_total, known_hypothesis_test, focused_family_test, correct_model_heldout, broad_heldout,
+                   broad_with_interaction_block_heldout, broad_with_unfloored_interaction_block_heldout, mcse_broad_heldout) %>%
+  show_table(caption = "Detection at a calibrated 5% false-positive rate (Monte Carlo SE ~0.03 at 50%). known_hypothesis_test: power when the correct single hypothesis is tested; focused_family_test: the same inside a 6-hypothesis BH family (multiplicity cost); correct_model_heldout / broad_heldout: held-out increment of the correct small model / the broad ridge-REML model (cost of recovering the signal from 240 features); broad_with_interaction_block_heldout: broad model plus an every-feature x Global pTau PS block (positive control for interactions).", digits = 3)
+det_cal %>% filter(scenario == "interaction") %>% select(outcome, f_residual, broad_heldout, broad_with_interaction_block_heldout, broad_with_unfloored_interaction_block_heldout,
+                                                          lamI_at_floor, lamI_shrunk_out, lamU_shrunk_out, edf_broad, edf_broad_int, edf_broad_int_free, oracle_bias, oracle_coverage) %>%
+  show_table(caption = "Interaction audit: floored interaction block (penalty >= the main-effect penalty, the M4 design) versus the same block with its own unconstrained REML penalty. lamI_at_floor / lamI_shrunk_out: share of folds in which the floored penalty sits at its floor or is shrunk out; lamU_shrunk_out: the same for the unconstrained penalty; effective df; oracle bias and coverage.", digits = 3)
+m4_audit <- paired_main %>% filter(paste(model_a, model_b) %in% c("M3 M4", "M3 M4_free")) %>% fmt_d() %>% mutate(outcome = FOUNDATIONAL[outcome]) %>%
+  select(model_b, outcome, delta, share_better)
+m4_audit %>% show_table(caption = "Part I interaction model with the hierarchical floor (M4) and without it (M4_free), held out against M3.")
+claim("32", "the calibrated null false-positive rate of each criterion is 5% by construction; the nominal broad criterion (gain > 0) has a null rate above 5%" =
+        all(thr$null_rate_positive_broad > 0.05))
+```
+
+**Interaction audit.** The floor makes the interaction penalty at least the main-effect penalty. When an
+interaction carries signal but the main effects do not, REML shrinks the main effects out (penalty at
+the upper bound), and the floor then shrinks the interaction block out too: by construction this M4
+design cannot recover a pure interaction. The tables above show this directly (the floored penalty sits
+at the floor in most folds). The unconstrained block, and `M4_free` in the Part I benchmark, test
+whether removing the restriction changes anything. Further points:
+
+- **Why the broad estimator could not respond.** The main-effects ridge has no term for a feature ×
+  Global pTau PS product. The signal was residualized on the feature's main effect and the reference,
+  so it lies outside the fitted feature space, and recovery cannot rise with signal strength. That is
+  a mismatch between estimator and signal, not a defect in the REML fit.
+- **The positive control.** Adding an every-feature × Global pTau PS block (its own REML penalty,
+  floored at the main-effect penalty, unit-variance block scaling) tests whether the implementation
+  can recover the interaction once the interaction is in the feature space.
+- **What the floor and shrink-out shares show.** How often the variance-component boundary decided
+  the fit.
+
+# 33. Reliability definitions, model-failure criterion and nested discovery
+
+**What "reliability" means here.**
+
+- **Unit.** The release supplies, for many donor × region pairs, more than one *library preparation*
+  of the same population (separate rows, often of different sample names). It defines no specimen or
+  tissue-block field, so whether two libraries come from one dissection, one nuclei suspension or two
+  tissue pieces is unknown.
+- **ICC(1) of a single library.** The share of library-level variance that lies between donor ×
+  region cells. It therefore measures **repeatability across library preparations and sampled
+  nuclei**, with tissue sampling only to the unknown extent that libraries came from different
+  pieces. It is not reliability across independent tissue samples, and not biological variation
+  between donors by itself.
+- **Aggregate reliability** applies Spearman-Brown for the mean number of libraries per cell.
+- **"Share explained by progression"** is the variance of the cell means explained by Global pTau PS
+  (+ square, age, sex), divided by the estimated true between-cell variance. The residual reliability
+  subtracts that explained variance before the ratio. Both are moment estimates, clipped at 0–1.
+- **Where the reported values come from.** The Part II medians (0.73; ~15%) pool every glial pathway
+  in every region with ≥ 10 replicated cells. The neuronal values are below.
+
+```{r}
+#| label: reliability-neuronal
+nlib <- read_csv(file.path(mp$molecular_dir, "neuronal_library_pathway_scores.csv.gz"), show_col_types = FALSE)
+reliabN <- cached("reliability_neuronal", mr_reliability(nlib, A$donors))
+reliabN %>% group_by(population, region) %>% summarise(pathways = n(), replicated_cells = median(n_replicated), reliability = median(reliability_aggregate, na.rm = TRUE),
+                                                      share_progression = median(share_progression, na.rm = TRUE), reliability_residual = median(reliability_residual, na.rm = TRUE), .groups = "drop") %>%
+  show_table(caption = "Neuronal feature reliability from repeated library preparations (canonical grain; medians over pathways; NA where < 10 cells have >= 2 libraries).", digits = 2)
+```
+
+**Model failure.** No focused OLS fit failed numerically: every design had full rank, and the
+conditioning sets were never collinear. The Part II "not estimable" label has been withdrawn. It
+marked comparisons with fewer than three training donors per parameter, where the unpenalized
+baseline overfits; those estimates are now reported, extreme values included, with a
+`low_donors_per_parameter` flag.
+
+```{r}
+#| label: nested-discovery
+nested <- cached("nested_discovery", bind_rows(
+  mr_nested_discovery(A, FOLDS, YC, "exf_level", f_screen) %>% mutate(lead = "P1 (MTG Micro-PVM macroautophagy, executive)"),
+  mr_nested_discovery(A, FOLDS, YC, "mem_level", f_screen) %>% mutate(lead = "P2 (HIP OPC UPR, memory)")))
+nested_sum <- nested %>% group_by(lead) %>% group_modify(~ mr_paired(.x, "base", "discovered", B = B_BOOT)) %>% ungroup()
+nested_sel <- nested %>% distinct(lead, rep, fold, selected) %>% count(lead, selected, sort = TRUE) %>% group_by(lead) %>% slice_head(n = 3)
+claim("33", "every focused OLS estimate (Parts II and III) is finite: no rank or numerical failure" =
+        all(is.finite(c(focus$estimate, focus$se, focusN$estimate, focusN$se))))
+nested_sum %>% fmt_d() %>% select(lead, outcome, n, delta, share_better) %>%
+  show_table(caption = "The whole discovery procedure inside training folds (screen ~500 features beyond the reference on training donors, keep the smallest p, predict held-out donors): honest held-out increment of the procedure that produced each post hoc lead.")
+nested_sel %>% show_table(caption = "Features the nested procedure selected most often (out of 50 training folds).")
+```
+
+## 33a. Integrity handoff: neuronal columns
+
+```{r}
+#| label: integrity-neuronal
+integ$table %>% filter(cohort == "ACT") %>% select(region, starts_with("neuronal_state_")) %>%
+  pivot_longer(-region) %>% filter(!is.na(value)) %>% count(region, name) %>%
+  pivot_wider(names_from = region, values_from = n) %>% show_table(caption = "ACT donors with each neuronal state column in the donor x region integrity table.")
+```
+
+# 34. Exports
+
+```{r}
+#| label: exports
+blk_names <- c("Q_prot", "Q_all", "Q_ps", "C", "T", "T_path", "T0", "Tpool", "tech")
+feat_dict <- A$dict
+for (b in blk_names) feat_dict[[paste0("in_", b)]] <- feat_dict$feature %in% mr_block(A$dict, b)
+decomp <- mr_donor_region_decomposition(A$long, A$dict)
+donor_region <- A$long %>% left_join(A$dict %>% select(feature, prefix, region, population, variable, role), by = "feature") %>%
+  left_join(decomp %>% select(donor_id, feature, z_within_feature = z, donor_wide, regional_deviation, n_regions), by = c("donor_id", "feature"))
+donor_level <- decomp %>% distinct(donor_id, prefix, population, variable, donor_wide, n_regions) %>%
+  transmute(donor_id, feature = paste(prefix, "donor", population, variable, sep = "|"), value = donor_wide, n_regions)
+registry_tbl <- map_dfr(REG, ~ tibble(model = .x$id, label = .x$label, question = .x$question, family = .x$family,
+                                      reference = .x$ref, penalized_blocks = paste(.x$blocks, collapse = " + "),
+                                      floor_from = .x$floor_from %||% NA_character_)) %>%
+  mutate(unpenalized = "intercept, age, male, education (+ CASI-to-death interval for CASI) + reference function",
+         penalty_selection = "REML per block, coordinate search over 10^[-2, 6]; blocks standardized on training donors and scaled to unit total variance")
+cand <- screens %>% filter(adjustment == "M2") %>% select(outcome, feature, n, beta, se, p, q) %>%
+  left_join(screens %>% select(outcome, feature, adjustment, beta) %>% pivot_wider(names_from = adjustment, values_from = beta, names_prefix = "beta_adj_"),
+            by = c("outcome", "feature")) %>%
+  left_join(prog %>% select(feature, beta_progression = beta, q_progression = q), by = "feature") %>%
+  left_join(stab %>% select(outcome, feature, ridge_M3_mean_coef = mean_coef, ridge_M3_sign_consistency = sign_consistency), by = c("outcome", "feature")) %>%
+  left_join(en_freq %>% select(outcome, feature, enet_selection_freq = sel_freq), by = c("outcome", "feature")) %>%
+  left_join(A$dict %>% select(feature, prefix, region, population, variable, role), by = "feature") %>%
+  left_join(read_csv(mp$pathway_panel, show_col_types = FALSE) %>% select(variable = pathway, msigdb_set, system), by = "variable") %>%
+  mutate(evidence_level = "full-cohort descriptive association (not held-out)")
+write_csv(manifest, file.path(OUT_DIR, "biological_coverage_manifest.csv"))
+write_csv(cohorts %>% mutate(donor_ids = map_chr(ids, paste, collapse = "|")) %>% select(-ids), file.path(OUT_DIR, "cohort_definitions.csv"))
+write_csv(qnp_dictionary, file.path(OUT_DIR, "qnp_role_dictionary.csv"))
+write_csv(feat_dict, file.path(OUT_DIR, "molecular_feature_dictionary.csv"))
+write_csv(donor_region, file.path(OUT_DIR, "donor_region_features.csv.gz"))
+write_csv(donor_level, file.path(OUT_DIR, "donor_molecular_features.csv.gz"))
+write_csv(registry_tbl, file.path(OUT_DIR, "model_specification_registry.csv"))
+write_csv(fold_assign, file.path(OUT_DIR, "donor_fold_assignments.csv"))
+write_csv(bind_rows(cv_main$pred %>% mutate(cohort = "main"), cv_sec$pred %>% mutate(cohort = "main")) %>%
+            mutate(error = y - pred), file.path(OUT_DIR, "heldout_predictions.csv.gz"))
+write_csv(bind_rows(perf_main, perf_sec, perf_loo), file.path(OUT_DIR, "block_comparison_performance.csv"))
+write_csv(bind_rows(paired_main %>% mutate(selection = "REML"), paired_sec %>% mutate(selection = "REML"),
+                    paired_loo %>% mutate(selection = "LOO"), paired_mec %>% mutate(selection = "REML", cohort = "act_mec")),
+          file.path(OUT_DIR, "block_comparison_paired.csv"))
+write_csv(sparing_tbl, file.path(OUT_DIR, "regional_sparing_results.csv"))
+write_csv(sparing_screen, file.path(OUT_DIR, "regional_sparing_feature_associations.csv"))
+write_csv(cand, file.path(OUT_DIR, "candidate_molecular_program_annotations.csv"))
+write_csv(inter, file.path(OUT_DIR, "interaction_summaries.csv"))
+write_csv(spatial_cov, file.path(OUT_DIR, "pathway_spatial_panel_coverage.csv"))
+write_csv(pretrained %>% mutate(audit_date = "2026-12-02"), file.path(OUT_DIR, "pretrained_benchmark_manifest.csv"))
+write_csv(rep_tbl %>% mutate(representation = rep_models[model]), file.path(OUT_DIR, "representation_benchmark_results.csv"))
+# full-cohort fits of the main hierarchy (coefficients on the standardized feature scale) for reuse
+fits_full <- cached("fits_full", {
+  map(setNames(names(FOUNDATIONAL), names(FOUNDATIONAL)), function(o) {
+    yo <- Y_full %>% filter(outcome == o, donor_id %in% MAIN_IDS); ids <- yo$donor_id
+    dd <- A$donors[match(ids, A$donors$donor_id), ]
+    x0 <- mr_x0(dd, dd, "M2", casi = o == "casi")
+    map(c(M1 = "M1", M2 = "M2", M3 = "M3"), function(m) {
+      bl <- lapply(setNames(REG[[m]]$blocks, REG[[m]]$blocks), function(b) mr_scale_block(mr_matrix(A$long, ids, mr_block(A$dict, b)), mr_matrix(A$long, ids, mr_block(A$dict, b))))
+      f <- mr_gr_fit_predict(yo$y, x0$train, x0$test, bl)
+      list(lambda = f$lam, edf = f$edf, coefs = f$coefs, n = length(ids), scaling = map(bl, ~ list(mu = .x$mu, sd = .x$sd, scale = .x$scale)))
+    })
+  })
+})
+saveRDS(fits_full, file.path(OUT_DIR, "nb07_fitted_models.rds"))
+# --- Part II exports ---
+flat <- function(x) x %>% mutate(across(where(is.list), ~ map_chr(.x, ~ paste(.x, collapse = "; "))))
+write_csv(flat(REGISTRY), file.path(OUT_DIR, "hypothesis_registry.csv"))
+write_csv(focus, file.path(OUT_DIR, "focused_hypothesis_estimates.csv"))
+write_csv(focus_cv, file.path(OUT_DIR, "focused_hypothesis_heldout.csv"))
+write_csv(neuronal_audit, file.path(OUT_DIR, "neuronal_data_audit.csv"))
+write_csv(fig4a_definitions, file.path(OUT_DIR, "figure4a_column_definitions.csv"))
+write_csv(reliab, file.path(OUT_DIR, "molecular_feature_reliability.csv"))
+write_csv(detect, file.path(OUT_DIR, "detectability_simulation_replicates.csv.gz"))
+write_csv(detect_sum, file.path(OUT_DIR, "detectability_simulation_summary.csv"))
+write_csv(regional_focus, file.path(OUT_DIR, "focused_regional_associations.csv"))
+write_csv(integ$table, file.path(OUT_DIR, "donor_region_integrity_table.csv"))
+write_csv(integ$dictionary, file.path(OUT_DIR, "donor_region_integrity_dictionary.csv"))
+write_csv(XF, file.path(OUT_DIR, "focus_extra_features.csv"))
+# --- Part III exports ---
+write_csv(flat(REGISTRY_N), file.path(OUT_DIR, "neuronal_hypothesis_registry.csv"))
+write_csv(focusN, file.path(OUT_DIR, "neuronal_focused_estimates.csv"))
+write_csv(focusN_cv, file.path(OUT_DIR, "neuronal_focused_heldout.csv"))
+write_csv(refsens, file.path(OUT_DIR, "neuronal_reference_sensitivity.csv"))
+write_csv(pernucleus, file.path(OUT_DIR, "neuronal_per_nucleus_sensitivity.csv"))
+write_csv(yield, file.path(OUT_DIR, "neuronal_transcript_yield_vs_progression.csv"))
+write_csv(nb_pairs, file.path(OUT_DIR, "neuronal_vs_glial_broad_benchmark.csv"))
+write_csv(circuit_fit, file.path(OUT_DIR, "circuit_aggregate_estimates.csv"))
+write_csv(circuit_heldout, file.path(OUT_DIR, "circuit_aggregate_heldout.csv"))
+write_csv(specificity, file.path(OUT_DIR, "cognitive_domain_specificity.csv"))
+write_csv(denom, file.path(OUT_DIR, "population_share_denominators.csv"))
+write_csv(bind_rows(alt_mem %>% mutate(analysis = "own memory association"), alt_adj %>% mutate(analysis = "Sub-CA1 adjusted")), file.path(OUT_DIR, "subca1_alternative_explanations.csv"))
+write_csv(detect2, file.path(OUT_DIR, "detectability_calibrated_replicates.csv.gz"))
+write_csv(det_cal, file.path(OUT_DIR, "detectability_calibrated_summary.csv"))
+write_csv(thr, file.path(OUT_DIR, "detectability_null_thresholds.csv"))
+write_csv(m4_audit, file.path(OUT_DIR, "interaction_floor_audit.csv"))
+write_csv(reliabN, file.path(OUT_DIR, "neuronal_feature_reliability.csv"))
+write_csv(nested_sum, file.path(OUT_DIR, "nested_discovery_heldout.csv"))
+write_csv(acq, file.path(OUT_DIR, "neuronal_acquisition_provenance.csv"))
+write_csv(ncov_tbl, file.path(OUT_DIR, "neuronal_coverage_summary.csv"))
+jsonlite::write_json(list(
+  created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), notebook = "R/notebooks/07s_seaad_molecular_supplement.qmd",
+  inputs = setNames(as.list(unname(NB07_INPUT_MD5)), str_remove(NB07_INPUTS, paste0(PROJECT_ROOT, "/"))),
+  helper_md5 = setNames(as.list(unname(HELPER_MD5)), c("R/seaad_resilience.R", "R/seaad_molecular.R", "R/seaad_molecular_focus.R")),
+  molecular_features_provenance = prov_t,
+  nb06_foundation = "results/frozen/nb06_foundation_20261202 (verified unchanged)",
+  cohorts = setNames(as.list(cohorts$n), cohorts$cohort_id),
+  cv = list(k = CV_K, repeats = CV_REPEATS, stratified_by = "Global pTau PS tertile", seed = MR_SEED),
+  fold_fitted = c("cognitive outcome construction (M0 trajectory model)", "block standardization and imputation", "spline knots",
+                  "gene selection, PCA, random projections", "interaction axes", "block penalties (REML)", "regional expectations (sparing)"),
+  data_release = list(progression = basename(omics$cps_by_region), qnp = basename(paths$qnp_2026), cognition = basename(paths$cognition),
+                      snrna = "Multiregion 2026 (2026-06-22) glial pseudobulks"),
+  not_available = "neuronal pseudobulk (download not authorized); nucleus-level objects for pretrained encoders"),
+  file.path(OUT_DIR, "nb07_provenance.json"), auto_unbox = TRUE, pretty = TRUE)
+tibble(file = list.files(OUT_DIR)) %>% mutate(bytes = file.size(file.path(OUT_DIR, file))) %>%
+  show_table(caption = "Exports in data/derivatives/sea-ad/molecular_resilience/ (molecular features themselves: data/derivatives/sea-ad/molecular/).")
+```
+
+# 35. Register of stated findings and report bundle
+
+```{r}
+#| label: bundle
+stopifnot("inputs unchanged during the render" = identical(unname(tools::md5sum(NB07_INPUTS)), unname(NB07_INPUT_MD5)))
+write_csv(CLAIMS, file.path(TAB_DIR, "molecular_stated_findings.csv"))
+CLAIMS %>% show_table(caption = "Empirical statements and whether the data support them in this render.")
+saveRDS(list(
+  key = list(inputs = NB07_INPUT_MD5, helper = HELPER_MD5),
+  cohorts = cohorts %>% select(-ids), manifest = manifest, coverage_bias = cb, blocks_tbl = blocks_tbl, comp_dict = comp_dict,
+  qnp_dictionary = qnp_dictionary, panel = panel, rel = rel,
+  perf_main = perf_main, perf_sec = perf_sec, perf_loo = perf_loo, paired_main = paired_main, paired_sec = paired_sec,
+  paired_loo = paired_loo, complexity = complexity, pos_perf = pos_perf, spike = spike, perm_null = perm_null, perm_obs = perm_obs,
+  rep_tbl = rep_tbl, rep_models = rep_models, pretrained = pretrained, ref_tbl = ref_tbl,
+  nosa = mr_perf(cv_nosa$pred), mtg = mr_perf(cv_mtg),
+  n_fdr = n_fdr, lead = lead, top_feats = top_feats, screens = screens, prog = prog, stab = stab, en_freq = en_freq,
+  inter = inter, tpc_top = tpc_top, sparing_tbl = sparing_tbl, sparing_screen = sparing_screen, three = three,
+  paired_mec = paired_mec, perf_mec = perf_mec, hip_scr = hip_scr, me_sim = me_sim, donor_tbl = donor_tbl,
+  spatial_cov = spatial_cov, claims = CLAIMS, dict = A$dict, main_ids = MAIN_IDS,
+  donor_all = dev_m2 %>% left_join(A$donors %>% select(donor_id, gp, severe), by = "donor_id") %>%
+    mutate(D_MEC = D_reg$MEC[donor_id], D_HIP = D_reg$HIP[donor_id], main = donor_id %in% MAIN_IDS),
+  fig_alt = list(complexity = complexity),
+  neuronal_audit = neuronal_audit, panel_cov = panel_cov, fig4a_definitions = fig4a_definitions, nomenclature = nomenclature,
+  registry = flat(REGISTRY), focus = focus, focus_primary = focus_primary, focus_cv = focus_cv, reliab = reliab, hyp_rel = hyp_rel,
+  prog_r2 = prog_r2, res_tbl = res_tbl, detect_sum = detect_sum, reml_check = reml_check, regional_focus = regional_focus,
+  integ_cov = integ_cov, integ_kinds = integ$dictionary %>% count(kind),
+  acq = acq, ncov_tbl = ncov_tbl, others = others, yield = yield, registry_n = flat(REGISTRY_N), focusN = focusN, focusN_primary = focusN_primary,
+  focusN_cv = focusN_cv, refsens = refsens, pernucleus = pernucleus, nb_pairs = nb_pairs, circuit_fit = circuit_fit, circuit_heldout = circuit_heldout,
+  specificity = specificity, denom = denom, alt_mem = alt_mem, alt_cor = alt_cor, alt_adj = alt_adj, det_cal = det_cal, thr = thr,
+  reliabN = reliabN, nested_sum = nested_sum, nested_sel = nested_sel, m4_audit = m4_audit, tn_dims = TNdims,
+  constants = list(k = CV_K, repeats = CV_REPEATS, n_main = length(MAIN_IDS), foundational = FOUNDATIONAL)
+), file.path(OUT_DIR, "nb07_report_bundle.rds"))
+```

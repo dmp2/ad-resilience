@@ -1,0 +1,179 @@
+---
+title: "SEA-AD resilience donor gallery"
+subtitle: "Notebook 06 companion — one record per priority donor, for molecular and morphological follow-up"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    embed-resources: true
+    fig-align: center
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(knitr)
+  library(cowplot)
+  library(scales)
+})
+find_root <- function(p = getwd()) {
+  while (!dir.exists(file.path(p, ".git"))) {
+    if (identical(dirname(p), p)) stop("project root not found")
+    p <- dirname(p)
+  }
+  p
+}
+PROJECT_ROOT <- find_root()
+for (f in c("seaad_explore.R", "seaad_resilience.R", "seaad_resilience_temporal.R", "seaad_resilience_plots.R")) {
+  source(file.path(PROJECT_ROOT, "R", f))
+}
+theme_set(theme_fig())
+OUT_DIR <- file.path(PROJECT_ROOT, "data", "derivatives", "sea-ad", "resilience")
+FIG_DIR <- file.path(PROJECT_ROOT, "results", "analysis", "figures", "06_resilience", "donors")
+dir.create(FIG_DIR, recursive = TRUE, showWarnings = FALSE)
+B <- readRDS(file.path(OUT_DIR, "nb06_report_bundle.rds"))
+stopifnot("bundle was built from the current inputs and estimator code" =
+            identical(unname(tools::md5sum(names(B$key$inputs))), unname(B$key$inputs)) &&
+            identical(unname(tools::md5sum(file.path(PROJECT_ROOT, "R", "seaad_resilience.R"))), unname(B$key$helper)) &&
+            identical(unname(tools::md5sum(file.path(PROJECT_ROOT, "R", "seaad_resilience_temporal.R"))), unname(B$key$helper_temporal)))
+list2env(B[setdiff(names(B), "key")], envir = environment())
+PM <- constants$primary
+```
+
+This gallery holds one record per **priority donor**:
+
+- **Tiers A+, A−, B and C** (definitions in the main report, Section 3);
+- **every member of a pathology-matched pair.**
+
+Each record brings together, for one donor:
+
+- the released progression scores (overall Global PS, Global pTau PS, Global Aβ PS, original MTG
+  CPS), staging and co-pathology;
+- the clinical timeline;
+- resilience under the primary reference (M2) and its alternatives, with uncertainty and
+  observation support;
+- the donor's cognitive trajectories;
+- the modalities available for follow-up.
+
+It describes; it does not re-estimate anything. All values come from the notebook 06 supplement's
+bundle.
+
+**How to read the trajectory panel:**
+
+- **points:** observed harmonized visits;
+- **dashed grey:** the cohort-expected cognitive trajectory conditional on terminal pathology
+  (the donor's terminal Global pTau PS and demographics, held constant over the whole history);
+- **coloured line:** the donor's fitted individual trajectory (solid over observed visits, dotted
+  where extrapolated beyond the last visit), a model estimate rather than observations;
+- **band:** `r RS_TRAJ_BAND_TXT`;
+- **vertical lines:** onset (dotted), dementia diagnosis (solid orange) and last CASI (dashed).
+
+**How to read the tables.** Continuous z values are the quantities for inference; the class is
+the uncertainty-based classification under M2; the alternative-reference columns are point
+estimates only. A tier is a guide for targeted investigation, not a biological subtype.
+
+```{r}
+#| label: donors
+
+tier_of <- function(t) str_extract(t, "^(A\\+|A-|B|C|D|—)")
+prio <- reg_act %>% mutate(tier = tier_of(followup_tier)) %>%
+  filter(tier %in% c("A+", "A-", "B", "C") | donor_id %in% c(pairs$r, pairs$v)) %>%
+  mutate(order_key = match(tier, c("A+", "A-", "B", "C", "D", "—")), absz = abs(global_casi_terminal__z)) %>%
+  arrange(order_key, desc(absz))
+pair_of <- function(id) {
+  r <- pairs %>% filter(r == id | v == id)
+  if (!nrow(r)) return("—")
+  sprintf("%s (%s; partner %s)", r$pair, if (r$r == id) "resilient member" else "vulnerable member", if (r$r == id) r$v else r$r)
+}
+ctx <- list(fit = fit_m2, post = post_prim, donors = act, visits = va, clin = clin, reg = reg_act)
+TIER_TXT <- c(`A+` = "A+ — convincing resilience, substantial pathology", `A-` = "A− — convincing vulnerability, substantial pathology",
+              B = "B — global outlier only under M2 (tau distribution explains part)", C = "C — domain-specific resilience",
+              D = "D — selective profile only", `—` = "no tier (matched-pair member)")
+PH <- c(global_casi_terminal = "Terminal CASI", common_level_mv = "Common level", common3_level_mv = "Common level (3 domains)",
+        mem_level_lmm = "Memory level", exf_level_lmm = "Executive level", lan_level_lmm = "Language level",
+        mem_level_5y_lmm = "Memory level at 5 y", mem_rate_lmm = "Memory rate")
+ALT <- c(M3 = "M3 (+Aβ, co-path.)", M4 = "M4 (+tau distribution)", C_glob_quad = "Global PS", C_both_quad = "pTau + Aβ PS (separate)")
+core_g <- bind_rows(pheno_core, c3_core %>% select(any_of(names(pheno_core))),
+                    ref_sc %>% filter(model == PM, phenotype == "mem_level_5y_lmm") %>% select(donor_id, phenotype, z, z_sd))
+mods_of <- function(id) {
+  m <- modal %>% filter(donor_id == id) %>% select(where(is.logical)) %>% unlist()
+  paste(names(m)[m %in% TRUE], collapse = "; ")
+}
+stopifnot("every priority donor has a primary phenotype row" = all(prio$donor_id %in% pheno_core$donor_id))
+cat_n <- nrow(prio)
+```
+
+The gallery holds **`r cat_n` donors**:
+
+- `r sum(prio$tier == "A+")` A+;
+- `r sum(prio$tier == "A-")` A−;
+- `r sum(prio$tier == "B")` B;
+- `r sum(prio$tier == "C")` C;
+- `r sum(!prio$tier %in% c("A+", "A-", "B", "C"))` further matched-pair members.
+
+```{r}
+#| label: gallery
+#| results: asis
+
+for (i in seq_len(nrow(prio))) {
+  r <- prio[i, ]; id <- r$donor_id
+  cl <- clin %>% filter(donor_id == id); a <- act %>% filter(donor_id == id)
+  cat(sprintf("\n\n## %s · %s\n\n", id, TIER_TXT[[r$tier]]))
+  cp <- c(if (r$late %in% c("LATE Stage 2", "LATE Stage 3")) "LATE-NC 2–3" else paste("LATE:", r$late),
+          paste("arteriolosclerosis:", r$arteriolo), paste("Lewy:", r$lbd), paste("CAA:", r$caa))
+  dem <- case_when(cl$dementia_timing == "no dementia documented" ~ "no dementia documented",
+                   is.na(cl$dx_tau) ~ "dementia; diagnosis age not released",
+                   TRUE ~ sprintf("dementia diagnosed at %d (%d y before death)", r$age + as.integer(cl$dx_tau), as.integer(-cl$dx_tau)))
+  ons <- if (is.na(cl$onset_tau)) "not recorded" else sprintf("%d (%d y before death)", r$age + as.integer(cl$onset_tau), as.integer(-cl$onset_tau))
+  memv <- va %>% filter(donor_id == id, key == "mem")
+  rec <- tibble(
+    Field = c("Demographics", "Staging", "Progression scores (terminal brain)", "Co-pathology", "Tau distribution (NB05)",
+              "Clinical", "Symptom onset", "Consensus diagnosis", "Cognition observed", "Matched pair", "Available modalities"),
+    Value = c(sprintf("died %d · %s · %d y education · APOE %s", as.integer(r$age), r$sex, as.integer(r$education), r$apoe),
+              sprintf("ADNC %s · Braak %s · %s · CERAD %s", r$adnc, str_remove(r$braak, "Braak "), r$thal, r$cerad),
+              sprintf("Global PS %.2f · Global pTau PS %.2f · Global Aβ PS %.2f · original MTG CPS %.2f", r$CPS_Global, r$CPS_Global_pTau,
+                      r$CPS_Global_ABeta, r$cps_mtg),
+              paste(cp, collapse = " · "),
+              sprintf("hippocampal pattern %s SD · limbic–cortical contrast %s", ifelse(is.na(r$hip_pattern), "NA", sprintf("%+.2f", r$hip_pattern)),
+                      ifelse(is.na(r$lc_contrast), "NA", sprintf("%+.2f", r$lc_contrast))),
+              dem, ons, ifelse(is.na(cl$consensus_dx), "—", cl$consensus_dx),
+              sprintf("%d memory visits, %d to %d y before death; last CASI %d (%d months before death)", nrow(memv),
+                      as.integer(max(-memv$tau)), as.integer(min(-memv$tau)), as.integer(r$casi), as.integer(round(-12 * cl$last_casi_tau))),
+              pair_of(id), mods_of(id)))
+  cat(paste(kable(rec, format = "pipe"), collapse = "\n"), "\n\n")
+  res <- core_g %>% filter(donor_id == id, phenotype %in% names(PH)) %>%
+    transmute(phenotype, Phenotype = PH[phenotype],
+              `M2 z [90%]` = if_else(is.na(z_lo), sprintf("%+.2f (posterior SD %.2f)", z, z_sd), sprintf("%+.2f [%+.2f, %+.2f]", z, z_lo, z_hi)),
+              `held-out` = if_else(is.na(z_loo), "", sprintf("%+.2f", z_loo)), Class = coalesce(category, ""),
+              Stable = case_when(is.na(stable) ~ "", stable ~ "yes", TRUE ~ "no"))
+  alt <- bind_rows(ref_sc %>% filter(model %in% c("M3", "M4")), cps_sc %>% filter(model %in% c("C_glob_quad", "C_both_quad"))) %>%
+    filter(donor_id == id, phenotype %in% names(PH)) %>% transmute(phenotype, model = ALT[model], z = sprintf("%+.2f", z)) %>%
+    pivot_wider(names_from = model, values_from = z)
+  res <- res %>% left_join(alt, by = "phenotype") %>% arrange(match(phenotype, names(PH))) %>% select(-phenotype)
+  cat("**Resilience** (z; higher = more preserved than expected; M2 primary, other columns = alternative references, point estimates)\n\n")
+  cat(paste(kable(res, format = "pipe"), collapse = "\n"), "\n\n")
+  if (id %in% glob_sensitive) cat("*Overall-PS-reference-sensitive candidate:* terminal-CASI resilience weakens to *as expected* under overall Global PS but not under separate tau and amyloid terms. This may reflect the constrained form of overall PS, the functional form or uncertainty near the threshold; it is not evidence of tau-specific biology.\n\n")
+  if (id %in% final$scale_sensitive) cat(sprintf("*CASI-scale-sensitive:* on the logit CASI scale (bounded-outcome sensitivity, supplement §12.1) terminal-CASI z falls to %+.2f, below the +0.5 threshold; the raw-scale residual spread grows with progression, which inflates z for donors with substantial pathology just below the CASI ceiling.\n\n",
+                                                 final$logit_prio$z_logit[final$logit_prio$donor_id == id]))
+  if (id %in% final$pair_dev$donor_id) { pd <- final$pair_dev %>% filter(donor_id == id)
+    cat(sprintf("*Regional pathology (pair P3, supplement §12.2):* HIP and MEC Local pTau PS are %+.2f and %+.2f SD from the values expected at this donor's Global pTau PS. The pair is matched on global and hippocampal tau, not on entorhinal–transentorhinal tau.\n\n", pd$lpd_HIP, pd$lpd_MEC)) }
+  tp <- tpat %>% filter(donor_id == id, key %in% c("mem", "exf", "lan"))
+  ex <- pheno_core %>% filter(donor_id == id, phenotype == "mem_level_lmm")
+  cat(sprintf("**Time course** (over the observed visits): memory %s; executive %s; language %s. Memory level at the 3-year reference is %s.\n\n",
+              tp$pattern[tp$key == "mem"], tp$pattern[tp$key == "exf"], tp$pattern[tp$key == "lan"],
+              if (isTRUE(ex$extrap_years > 1)) sprintf("**extrapolated %.0f y** beyond the last visit", ex$extrap_years) else "within or near the observed visits"))
+  grp <- setNames(case_when(r$tier == "A+" ~ "better than expected", r$tier == "A-" ~ "worse than expected",
+                            r$tier == "B" ~ "Tier B", r$tier == "C" ~ "Tier C",
+                            id %in% pairs$r ~ "better than expected", TRUE ~ "worse than expected"), id)
+  p <- rs_traj_plot(id, grp, ctx, NULL, layout = "top", strip_size = 0.7)
+  path <- save_figure(p, id, 82)
+  rel <- file.path("..", "..", "results", "analysis", "figures", "06_resilience", "donors", basename(path))   # relative to R/notebooks
+  cat(sprintf("![](%s){width=100%%}\n\n", rel))
+}
+```

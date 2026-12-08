@@ -1,0 +1,744 @@
+---
+title: "SEA-AD anatomically guided biological reverse translation"
+subtitle: "Notebook 09 — main report: which pathological, cellular and molecular properties accompany the anatomy of cognitive resilience, and what anatomy adds beyond them"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(knitr)
+  library(cowplot)
+  library(scales)
+})
+find_root <- function(p = getwd()) {
+  while (!dir.exists(file.path(p, ".git"))) {
+    if (identical(dirname(p), p)) stop("project root not found")
+    p <- dirname(p)
+  }
+  p
+}
+PROJECT_ROOT <- find_root()
+for (f in c("seaad_explore.R", "seaad_resilience.R", "seaad_resilience_plots.R", "seaad_molecular.R", "seaad_anatomy.R",
+            "seaad_biology_anatomy.R")) source(file.path(PROJECT_ROOT, "R", f))
+theme_set(theme_fig())
+bp <- ba_paths(PROJECT_ROOT)
+FIG_DIR <- file.path(PROJECT_ROOT, "results", "analysis", "figures", "09_biological_anatomical")
+dir.create(FIG_DIR, recursive = TRUE, showWarnings = FALSE)
+B <- readRDS(file.path(bp$out_dir, "nb09_report_bundle.rds"))
+stopifnot("bundle was built from the current inputs" = identical(unname(tools::md5sum(names(B$key$inputs))), unname(B$key$inputs)),
+          "bundle was built with the current estimator code" = identical(unname(tools::md5sum(names(B$key$helper))), unname(B$key$helper)),
+          "bundle was built from the current verification inputs" = identical(unname(tools::md5sum(names(B$key$ver_inputs))), unname(B$key$ver_inputs)),
+          "bundle was built with the current verification code" = identical(unname(tools::md5sum(names(B$key$ver_helper))), unname(B$key$ver_helper)),
+          "every stated finding of the supplement holds" = all(B$claims$holds))
+invisible(list2env(B[setdiff(names(B), "key")], envir = environment()))
+options(knitr.kable.NA = "–")
+show_table <- function(x, caption = NULL, digits = 2) kable(x, caption = caption, digits = digits, format.args = list(big.mark = ""))
+fs <- function(x, d = 2) sprintf(paste0("%+.", d, "f"), x)
+fp1 <- function(x) sprintf("%+.1f%%", x)
+fq <- function(p) fmt_p(p)
+ci_pct <- function(r) sprintf("%s [%s, %s]", fp1(r$pct), fp1(r$pct_lo), fp1(r$pct_hi))
+ci_std <- function(r) sprintf("%s [%s, %s]", fs(r$estimate), fs(r$lo), fs(r$hi))
+OL <- c(casi = "CASI", mem_level = "Memory", exf_level = "Executive", lan_level = "Language", common3_level = "Common (3)",
+        contrast_mem = "Memory contrast", contrast_exf = "Executive contrast", contrast_lan = "Language contrast")
+PRED_LAB <- c(yield = "transcript yield", oxphos = "energetic (OXPHOS)", synapse_maintenance = "synaptic maintenance",
+              proteasome = "proteostatic (proteasome)", cyto_translation = "biosynthetic (translation)", share = "IT-type captured share (CLR)", MG4 = "microglial MG4",
+              astro_cholesterol = "astrocytic cholesterol")
+```
+
+```{r}
+#| label: numbers
+hb <- function(id) bind_rows(fa, fb, fc) %>% filter(hypothesis_id == id)
+sens <- function(o, pr, v) bind_rows(fa_sens, fb_sens) %>% filter(outcome == o, predictor == pr, variant == v)
+MECN <- "micro|MEC|Grey matter|neun_density"
+fsec <- function(o, pr) fb_sec %>% filter(outcome == o, predictor == pr)
+fcx <- function(id, ex) fc_comp %>% filter(hypothesis_id == id, explanation == ex)
+fdb <- function(pr) fd_bw %>% filter(predictor == pr)
+fdt <- function(w, t) fd_tq %>% filter(what == w, term == t)
+lad <- function(o, s, col) ladder[[col]][ladder$outcome_label == o & str_starts(ladder$step, s)]
+cvp <- function(o, a, b) cv_paired %>% filter(outcome == o, model_a == a, model_b == b)
+cvr2 <- function(o, m) cv_perf$r2_mean[cv_perf$outcome == o & cv_perf$model == m]
+cpf <- function(r) sprintf("%+.3f [%+.3f, %+.3f]", r$delta_r2, r$lo, r$hi)
+crel <- function(ph, o, m) cog_rel %>% filter(phenotype == ph, outcome == o, model == m)
+crs <- function(r) sprintf("%s [%s, %s]", fs(r$std_estimate), fs(r$lo / r$outcome_sd), fs(r$hi / r$outcome_sd))
+rcm <- function(r, cmp) rep_cmp %>% filter(region == r, str_starts(comparison, fixed(cmp)))
+rcf <- function(x) sprintf("%s [%s, %s]", fs(x$rho), fs(x$lo), fs(x$hi))
+fbp <- function(o, t) fb_path %>% filter(outcome == o, term == t)
+fc3_range <- range(fc_comp$pct[fc_comp$hypothesis_id == "F-C.3"])
+n_reg <- hyp09 %>% count(family)
+```
+
+Notebook 08 described which terminal anatomical phenotypes accompany cognition at comparable
+measured pathology. This notebook asks two questions in the reverse direction:
+
+- Which pathological, cellular and molecular properties accompany those anatomical phenotypes?
+- Does anatomy still carry cognitive information once the measured biology is in the model?
+
+The anatomical measurement is the outcome:
+
+**A = s(P) + Xβ + Qγ + Tθ + (Q×T)η + ε**
+
+| Term | Meaning |
+|---|---|
+| A | absolute anatomy: ln cm³ of an MRI label, ln fresh brain weight, or log10 of a QNP measure (per mm², µm²) |
+| s(P) | ns(Global pTau PS, 3 df; knots from the analysed donors) |
+| X | age, sex and, for MRI, the imaged hemisphere |
+| Q | measured proteinopathy and co-pathology |
+| T | composition, molecular state and transcript yield |
+
+**Registration.**
+
+- The registered hypotheses (`r nrow(hyp09)` in six families) were frozen in notebook 08 (MD5
+  `r reg09_md5`) before any association here was computed.
+- Families F-A to F-D and F-Bx use BH within family.
+- The matched held-out family F-M is judged by intervals only.
+- Every number, sensitivity and export is in the supplementary record
+  (`09s_seaad_biological_anatomical_supplement.html`).
+- All `r nrow(claims)` stated findings are registered there and verified on render.
+
+**Analysis choice made after seeing results.** The tissue-quality sensitivity (RIN, post-mortem
+interval, brain pH) was added after the first registered estimates were seen. Transcript yield
+tracked NeuN measures across several populations and regions, so tissue quality was the obvious
+competing explanation. It is reported for every family and changes no registered test.
+
+# 1. Correspondence and coverage
+
+```{r}
+#| label: fig1
+#| fig-width: 7.1
+#| fig-height: 6.4
+cd <- cohorts %>% mutate(lab = str_wrap(definition, 46), investigation = factor(investigation, unique(investigation))) %>%
+  mutate(lab = factor(lab, rev(lab)))
+pA <- ggplot(cd, aes(n, lab)) + geom_col(fill = "#c9d9ef", width = 0.7) +
+  geom_col(aes(x = n_act_cognition), fill = DIV_POS, width = 0.7, na.rm = TRUE) +
+  geom_text(aes(label = n), hjust = -0.2, size = 2.1, colour = INK2) +
+  facet_grid(investigation ~ ., scales = "free_y", space = "free_y") +
+  scale_x_continuous(limits = c(0, 92), expand = expansion(mult = c(0, 0))) +
+  labs(x = "donors (dark: ACT with cognition)", y = NULL, title = "Cohorts differ by investigation", subtitle = "donors with both the anatomical and the biological measurement") +
+  theme(axis.text.y = element_text(size = 5.3), strip.text.y = element_text(angle = 0, size = 5.8), panel.grid.major.y = element_blank())
+CORR_LAB <- c(`0` = "related only", `1` = "partial", `2` = "same block")
+td <- targets09 %>% mutate(label = paste0(target_id, " ", label), corr = factor(CORR_LAB[as.character(correspondence)], CORR_LAB),
+                           label = factor(label, rev(label)), priority = factor(priority, c("primary", "secondary", "exploratory")))
+pB <- ggplot(td, aes(n_with_molecular, label)) + geom_segment(aes(x = 0, xend = n_with_molecular, yend = label), colour = GRID, linewidth = 0.6) +
+  geom_point(aes(colour = corr, shape = priority), size = 1.8) +
+  scale_colour_manual(values = c(`same block` = DIV_POS, partial = "#9bbbe3", `related only` = MUTED), name = NULL) +
+  scale_shape_manual(values = c(primary = 16, secondary = 17, exploratory = 1), name = NULL) +
+  labs(x = "donors with target + counterpart", y = NULL, title = "Registered targets",
+       subtitle = "colour: correspondence") +
+  theme(axis.text.y = element_text(size = 5), legend.position = "bottom", legend.box = "horizontal", legend.text = element_text(size = 5.3),
+        legend.key.size = unit(2.2, "mm")) + guides(colour = guide_legend(ncol = 1), shape = guide_legend(ncol = 1))
+rd <- rep_cmp %>% mutate(comparison = str_replace(comparison, " within neurons", ""), comparison = str_replace(comparison, "(L2/3 IT|EC IT|Sub-CA1) share", "IT-type share"),
+                         region = factor(region, c("MEC", "HIP", "MTG", "STG", "DFC")))
+pC <- ggplot(rd, aes(rho, region, colour = comparison)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = lo, xmax = hi), position = position_dodge(0.6), linewidth = 0.45) + geom_point(position = position_dodge(0.6), size = 1.3) +
+  scale_colour_manual(values = c("#c2410c", DIV_POS, "#9bbbe3"), name = NULL) +
+  labs(x = "Spearman ρ (donor bootstrap 95%)", y = NULL, title = "Histological representation vs captured proportions",
+       subtitle = "representation = NeuN+ / nucleus density, same block") +
+  theme(legend.position = "bottom", legend.text = element_text(size = 5.3), legend.key.size = unit(2.2, "mm")) + guides(colour = guide_legend(ncol = 1))
+fig1 <- compose(pA, plot_grid(pB, pC, ncol = 2, rel_widths = c(1.05, 1), labels = c("B", "C"), label_size = 10, label_fontfamily = FIG_FONT, align = "h", axis = "b"),
+                ncol = 1, labels = c("A", ""), rel_heights = c(1, 1.15), align = "none")
+invisible(save_figure(fig1, "fig1_correspondence_coverage", 165))
+fig1
+```
+
+**Figure 1. Biological–anatomical correspondence and cohort coverage.**
+
+- **(A)** Donors per investigation: all donors (light) and ACT donors with cognition (dark).
+- **(B)** The 22 frozen targets. Each shows the donors that have both the target and its
+  molecular counterpart, coloured by how closely that counterpart corresponds anatomically.
+- **(C)** Compatible histological NeuN representation compared with transcriptomic captured
+  proportions.
+
+**Cohorts.** Each investigation uses every donor that has the anatomy and the biology, so the
+cohorts differ:
+
+| Investigation | Donors | Of whom ACT with cognition |
+|---|---|---|
+| Entorhinal: MEC NeuN density + EC IT state | `r cohorts$n[3]` | `r cohorts$n_act_cognition[3]` |
+| Entorhinal: entorhinal volume + EC IT state | `r cohorts$n[4]` | `r cohorts$n_act_cognition[4]` |
+| Hippocampal: hippocampal volume + Sub-CA1 share | `r cohorts$n[7]` | `r cohorts$n_act_cognition[7]` |
+| Distributed regional: MRI + an IT-type population | `r cohorts$n[9]` | – |
+| Matched cognition comparison (Section 4) | `r elig_n` | `r elig_n` |
+
+**Correspondence.**
+
+- The MEC dissection that yields EC IT is the same block as the QNP MEC measurements. It
+  overlaps the MRI entorhinal label only partly.
+- EC IT is a transcriptomic IT-type population, not layer II or transentorhinal neurons.
+- The QNP "TEC" annotation is not the anatomically defined transentorhinal cortex.
+- Sub-CA1 is a taxonomy spanning CA1 and the subiculum.
+- The temporal pole and fusiform gyrus were not sampled for snRNA-seq. They are analysed only as a
+  related temporal system.
+
+**Derived microscopic measures.** Two quantities were derived where the inputs are compatible:
+
+- *NeuN representation* (NeuN-positive / nucleus density). The two stains' analysed areas agree
+  to a median ratio of `r sprintf("%.3f", median(area_ratio, na.rm = TRUE))` (MTG, deprecated
+  sheet). Values above 1 (`r sum(rep_sum$n_incompatible)` of
+  `r sum(rep_sum$n_pairs)` compartment observations) were set missing as incompatible.
+- *NeuN-positive area fraction* (density × mean profile area, same segmentation). The released
+  "% NeuN area" equals this product in ITG and CaH. In MTG it is measured separately: the
+  product is `r sprintf("%.2f", prod_chk$ratio_median[prod_chk$region == "MTG"])` times the
+  released value, r = `r sprintf("%.2f", prod_chk$r_log[prod_chk$region == "MTG"])`.
+
+**Representation vs captured proportions (C).**
+
+- NeuN representation does not track the captured neuronal fraction in any region. That fraction
+  is set largely by FACS sorting (median `r sprintf("%.0f%%", 100 * cap_sum$neu_frac_median[cap_sum$region == "MTG"])`
+  in MTG). In STG the correlation is negative: `r rcf(rcm("STG", "NeuN representation vs captured"))`.
+- Within neurons, MTG NeuN representation tracks the L2/3 IT share:
+  ρ = `r rcf(rcm("MTG", "NeuN representation vs L2/3"))`.
+- In MEC and HIP neither comparison is supported.
+- Captured proportions are therefore not a proxy for histological neuronal density.
+
+# 2. Molecular and pathological associations with anatomical phenotypes
+
+```{r}
+#| label: fig2
+#| fig-width: 7.1
+#| fig-height: 7.4
+pmap_name <- function(p) case_when(str_detect(p, "yield") ~ "yield", str_detect(p, "MG4") ~ "MG4", str_detect(p, "astro_cholesterol") ~ "astro_cholesterol",
+                                   str_detect(p, "^C\\||share") ~ "share", TRUE ~ str_extract(p, "(oxphos|synapse_maintenance|proteasome|cyto_translation)$"))
+OUT_COLS <- c(`Brain weight (donor-wide)` = "macro", `Entorhinal volume` = "macro", `Hippocampal volume` = "macro", `MTG volume` = "macro", `STG volume` = "macro",
+              `ITG volume` = "macro", `DFC volume` = "macro", `MEC NeuN density` = "micro", `MEC nucleus density` = "micro", `MEC NeuN+ area` = "micro",
+              `EC NeuN (HIP section)` = "micro", `TEC NeuN` = "micro")
+omap <- c(`global|brain_weight_g` = "Brain weight (donor-wide)", `mri|ctx_entorhinal` = "Entorhinal volume", `micro|MEC|Grey matter|neun_density` = "MEC NeuN density",
+          `micro|MEC|Grey matter|nuclei_density` = "MEC nucleus density", `micro|MEC|Grey matter|neun_cell_area` = "MEC NeuN+ area",
+          `micro|HIP|EC|neun_density` = "EC NeuN (HIP section)", `micro|MEC|TEC|neun_density` = "TEC NeuN", `mri|sub_hippocampus` = "Hippocampal volume")
+hm <- bind_rows(
+  fa %>% transmute(outcome, predictor, std_estimate, p, q),
+  fb %>% transmute(outcome, predictor, std_estimate, p, q),
+  fb_sec %>% filter(set == "EC IT and MG4 against further entorhinal measures") %>% transmute(outcome, predictor, std_estimate, p, q = NA_real_),
+  fc_grid %>% filter(outcome == "mri|sub_hippocampus", predictor == "C|HIP|neu|Sub-CA1") %>% transmute(outcome, predictor, std_estimate, p, q = fc$q[fc$hypothesis_id == "F-C.3"]),
+  fd_ols %>% filter(region != "MEC") %>% transmute(outcome = paste(region, "volume"), predictor = what, std_estimate, p, q = NA_real_)) %>%
+  mutate(col = coalesce(omap[outcome], outcome), row = factor(PRED_LAB[pmap_name(predictor)], rev(PRED_LAB)), scale = OUT_COLS[col],
+         col = factor(col, names(OUT_COLS)), lab = paste0(sprintf("%+.2f", std_estimate), if_else(!is.na(q) & q < 0.10, "*", if_else(p < 0.05, "°", ""))))
+stopifnot("every heatmap predictor has a label" = !anyNA(hm$row), "one estimate per cell" = !anyDuplicated(hm[c("col", "row")]))
+pA <- ggplot(hm, aes(col, row, fill = std_estimate)) + geom_tile(colour = "white", linewidth = 0.6) +
+  geom_text(aes(label = lab), size = 1.9, family = FIG_FONT) + facet_grid(~ factor(scale, c("macro", "micro"), c("macroscopic anatomy", "microscopic anatomy")), scales = "free_x", space = "free_x") +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, limits = c(-0.5, 0.5), oob = squish, name = NULL) +
+  labs(x = NULL, y = NULL, title = "Biology of the same region (or donor-wide summary) against absolute anatomy",
+       subtitle = "SD anatomy per SD biology | age, sex, [hemisphere], ns(Global pTau PS) | * registered q < 0.10, ° p < 0.05 | hippocampus: Sub-CA1 (CLR)") +
+  heat_theme + theme(axis.text.x = element_text(angle = 35, hjust = 1, size = 5.6), axis.text.y = element_text(size = 6), legend.key.height = unit(5, "mm"),
+                     legend.key.width = unit(2.2, "mm"), legend.title.position = "top")
+ld <- ladder %>% filter(!str_starts(step, "1")) %>% mutate(step = factor(str_remove(step, "^\\d "), unique(str_remove(step, "^\\d "))),
+                                                          outcome_label = factor(outcome_label, unique(outcome_label)))
+pB <- ggplot(ld, aes(y = fct_rev(step))) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_col(aes(x = delta_r2), fill = "#d7e3f2", width = 0.7) + geom_point(aes(x = loo_delta_r2), colour = DIV_POS, size = 1.3) +
+  facet_wrap(~outcome_label, nrow = 1) + scale_x_continuous(breaks = c(-0.4, 0, 0.4)) + coord_cartesian(xlim = c(-0.5, 0.45)) +
+  labs(x = "ΔR² of the block (bar: in-sample; point: leave-one-out)", y = NULL, title = "Conditioning ladder: what each block adds to the anatomical outcome",
+       subtitle = "same donors at every step; unpenalized OLS; negative leave-one-out = does not generalize") +
+  theme(strip.text = element_text(size = 5.8), axis.text.y = element_text(size = 5.8))
+sd <- bind_rows(fd_bw %>% transmute(what = str_extract(predictor, "(?<=itx\\|)[a-z_]+"), term = str_extract(predictor, "(between|within)$"), estimate, lo, hi, variant = "registered"),
+                fd_tq %>% transmute(what, term, estimate, lo, hi, variant = "+ tissue quality")) %>%
+  mutate(what = factor(PRED_LAB[what], rev(PRED_LAB)), term = factor(recode(term, between = "shared (donor mean)", within = "local (regional deviation)"), c("shared (donor mean)", "local (regional deviation)")))
+pC <- ggplot(sd, aes(estimate, what, colour = variant)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = lo, xmax = hi), position = position_dodge(0.6), linewidth = 0.45) + geom_point(position = position_dodge(0.6), size = 1.3) +
+  facet_wrap(~term) + scale_colour_manual(values = c(registered = DIV_POS, `+ tissue quality` = MUTED), name = NULL) +
+  labs(x = "SD regional volume per SD (random-intercept REML)", y = NULL, title = "Shared versus local IT-type biology across five regions",
+       subtitle = sprintf("MTG, STG, ITG, DFC, MEC; %d donors, %d donor-region observations", fd_bw$n_donors[1], fd_bw$n_obs[1])) +
+  theme(legend.position = "bottom", axis.text.y = element_text(size = 6))
+fig2 <- compose(pA, pB, pC, ncol = 1, rel_heights = c(1.25, 0.8, 0.95), align = "none")
+invisible(save_figure(fig2, "fig2_molecular_pathological_associations", 188))
+fig2
+```
+
+**Figure 2. Molecular and pathological associations with anatomical phenotypes.**
+
+- **(A)** Standardized association (SD anatomy per SD biology) of each programme, transcript yield,
+  captured share and MG4 with absolute anatomy. The biology comes from the same dissection or,
+  for brain weight, from the donor-wide mean over MEC, MTG and DFC.
+- **(B)** The conditioning ladder for five primary anatomical outcomes.
+- **(C)** Shared (donor-mean) and local (within-donor regional) components of IT-type biology
+  against IT-matched regional volume, with the tissue-quality sensitivity.
+
+**Microscopic anatomy (MEC).** MEC NeuN-positive profile density is the anatomical measure most
+strongly accompanied by neuronal molecular state. Per SD of the predictor:
+
+| Predictor | Registered estimate | q | + tissue quality |
+|---|---|---|---|
+| EC IT transcript yield (F-B.7) | `r ci_pct(hb("F-B.7"))` | `r fq(hb("F-B.7")$q)` | `r fp1(sens(MECN, "yield|MEC|EC IT", "tissue quality")$pct)` (p `r fq(sens(MECN, "yield|MEC|EC IT", "tissue quality")$p)`) |
+| EC IT synaptic maintenance (F-B.5) | `r ci_pct(hb("F-B.5"))` | `r fq(hb("F-B.5")$q)` | `r fp1(sens(MECN, "N|MEC|EC IT|synapse_maintenance", "tissue quality")$pct)` (p `r fq(sens(MECN, "N|MEC|EC IT|synapse_maintenance", "tissue quality")$p)`) |
+| MEC MG4 (F-B.6) | `r ci_pct(hb("F-B.6"))` | `r fq(hb("F-B.6")$q)` | – |
+
+Both registered associations survive every registered sensitivity: the quadratic progression term,
+C2 (measured proteinopathy and co-pathology), C3 (EC IT captured share), deletion of the most
+influential donor, and tissue quality. Section 6 qualifies both. The yield association is partly carried
+by the severely affected donors. The synaptic association is a relative-normalization consequence of yield.
+
+Three features show these associations are not specific to one population or to composition:
+
+- **Shared across neuronal populations.** MEC Sst and Pvalb yield show the same positive relation
+  (`r fp1(fsec(MECN, "yield|MEC|Sst")$pct)` and `r fp1(fsec(MECN, "yield|MEC|Pvalb")$pct)` per SD).
+- **Not composition.** The EC IT captured share is unrelated: `r ci_pct(hb("F-B.1"))`.
+- **Not tissue cellularity.** The same EC IT yield is unrelated to MEC nucleus density:
+  `r ci_pct(fsec("micro|MEC|Grey matter|nuclei_density", "yield|MEC|EC IT"))`.
+
+The molecular-state block raises the leave-one-out R² of MEC NeuN density by
+`r sprintf("%.2f", lad("MEC NeuN density", "4", "loo_delta_r2"))` (B). This is an in-sample closed-form
+value; with fold-internal preprocessing the gain is smaller and its interval includes 0 (Section 6). Proteinopathy and composition
+add nothing that generalizes. MEC NeuN density itself is not related to Global pTau PS:
+`r ci_pct(fbp(MECN, "Global pTau PS (age, sex)"))`.
+
+The EC IT oxphos association (`r ci_pct(hb("F-B.3"))`) vanishes with tissue quality
+(`r fp1(sens(MECN, "N|MEC|EC IT|oxphos", "tissue quality")$pct)`). Together with the shared
+pattern across populations, this means part of the yield–NeuN link reflects tissue condition:
+RNA quality and NeuN immunoreactivity both depend on it. The part that persists after RIN,
+post-mortem interval and pH are adjusted is consistent with a tissue-wide neuronal state that both
+assays detect. It cannot be read as calibrated transcriptional output.
+
+**Macroscopic anatomy.**
+
+- **Entorhinal volume.** It is accompanied by none of the registered MEC measures (smallest q
+  `r fq(min(fb$q[fb$outcome == "mri|ctx_entorhinal"]))`), and no ladder block adds more than
+  `r sprintf("%.3f", max(ladder$loo_delta_r2[ladder$outcome_label == "Entorhinal volume"], na.rm = TRUE))` leave-one-out R².
+  It falls with Global pTau PS: `r ci_pct(fbp("mri|ctx_entorhinal", "Global pTau PS (age, sex)"))` per SD.
+- **Hippocampal volume.** It is larger with a higher Sub-CA1 captured share, as a CLR (F-C.3,
+  `r ci_pct(hb("F-C.3"))`, q `r fq(hb("F-C.3")$q)`; Section 3).
+- **Fresh brain weight.** No registered donor-wide predictor reaches q < 0.10 (F-A, smallest q
+  `r fq(min(fa$q))`). Donor-wide excitatory yield is the closest: `r ci_pct(hb("F-A.1"))`.
+- **Distributed volumes.** Across the five IT-matched regions (C), the shared component of
+  transcript yield relates to regional volume:
+  - `r ci_std(fdb("itx|yield@between"))` SD per SD (F-D.12, q `r fq(fdb("itx|yield@between")$q)`);
+  - with tissue quality, `r ci_std(fdt("yield", "between"))`.
+
+  Its local component does not: `r ci_std(fdb("itx|yield@within"))`. The secondary 40-label
+  profile mean shows the same donor-wide yield association.
+
+**Shared or region-specific?**
+
+- The five region-specific yield slopes are compatible with one common slope (heterogeneity p
+  `r fq(unique(fd_reg$het_p[fd_reg$what == "yield"]))`).
+- Synaptic maintenance is the only programme whose regional slopes differ (p
+  `r fq(unique(fd_reg$het_p[fd_reg$what == "synapse_maintenance"]))`): negative in the lateral
+  temporal and frontal regions, positive in MEC. That is not a registered test.
+- The temporal pole and fusiform gyrus, analysed only as a related system with MTG or ITG
+  biology, show nothing that survives BH (supplement §9).
+
+# 3. Focused entorhinal and hippocampal investigations
+
+```{r}
+#| label: fig3
+#| fig-width: 7.1
+#| fig-height: 6.6
+VAR_COL <- c(base = INK, quad = "#9bbbe3", C2 = "#5b8fd1", C3 = DIV_POS, `tissue quality` = "#c2410c", `without most influential donor` = MUTED, `no NeuN-floor donors` = "#d9d7d0")
+fbd <- fb_sens %>% filter(outcome == MECN, variant %in% c("base", "C2", "C3", "tissue quality", "without most influential donor")) %>%
+  mutate(pred = factor(PRED_LAB[pmap_name(predictor)], rev(PRED_LAB)), variant = factor(variant, names(VAR_COL)))
+pA <- ggplot(fbd, aes(pct, pred, colour = variant)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = pct_lo, xmax = pct_hi), position = position_dodge(0.75), linewidth = 0.4) + geom_point(position = position_dodge(0.75), size = 1) +
+  scale_colour_manual(values = VAR_COL, name = NULL) +
+  labs(x = "% MEC NeuN density per SD (95% CI)", y = NULL, title = "MEC biology and MEC NeuN density",
+       subtitle = sprintf("F-B, n = %d; EC IT state / share / yield, MEC MG4", hb("F-B.7")$n)) +
+  theme(legend.position = "bottom", legend.text = element_text(size = 5.2), legend.key.size = unit(2, "mm"), axis.text.y = element_text(size = 6)) +
+  guides(colour = guide_legend(nrow = 2))
+fx <- fbx %>% mutate(o = recode(outcome, `micro|MEC|Grey matter|neun_density` = "MEC NeuN density", `mri|ctx_entorhinal` = "entorhinal volume"),
+                     lab = paste(PRED_LAB[pmap_name(predictor)], "×", "MEC AT8"), slo = lo / outcome_sd, shi = hi / outcome_sd)
+pB <- ggplot(fx, aes(std_estimate, lab)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = slo, xmax = shi), colour = "#9bbbe3", linewidth = 0.5) + geom_point(colour = DIV_POS, size = 1.4) + facet_wrap(~o, ncol = 1) +
+  labs(x = "interaction (SD per SD²)", y = NULL, title = "Molecular state ×\nMEC AT8",
+       subtitle = sprintf("F-Bx; smallest q %s", fq(min(fbx$q)))) + theme(axis.text.y = element_text(size = 5.8))
+fcd <- fc_comp %>% filter(hypothesis_id == "F-C.3") %>% mutate(explanation = factor(explanation, rev(unique(explanation))))
+pC <- ggplot(fcd, aes(pct, explanation)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = pct_lo, xmax = pct_hi), colour = "#9bbbe3", linewidth = 0.5) + geom_point(colour = DIV_POS, size = 1.4) +
+  labs(x = "% volume per SD Sub-CA1 (CLR)", y = NULL, title = "Sub-CA1 (CLR) → hippocampal\nvolume, competing explanations",
+       subtitle = sprintf("F-C.3, n = %d (same donors in every row)", fcd$n[1])) + theme(axis.text.y = element_text(size = 5.8))
+hcl <- str_replace(colnames(hip_cor), " share$", " (CLR)")   # the registered composition features are centred log-ratios (supplement §17.1)
+hc <- as_tibble(hip_cor, rownames = "a") %>% pivot_longer(-a, names_to = "b", values_to = "rho") %>%
+  mutate(a = factor(hcl[match(a, colnames(hip_cor))], hcl), b = factor(hcl[match(b, colnames(hip_cor))], hcl)) %>% filter(as.integer(a) > as.integer(b))
+pD <- ggplot(hc, aes(b, fct_rev(a), fill = rho)) + geom_tile(colour = "white", linewidth = 0.4) + geom_text(aes(label = sprintf("%.2f", rho)), size = 1.55, family = FIG_FONT) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, limits = c(-0.8, 0.8), oob = squish, name = "ρ") +
+  labs(x = NULL, y = NULL, title = "Hippocampal composition, histology and volume", subtitle = "pairwise Spearman ρ (n 30–84 per pair)") +
+  heat_theme + theme(axis.text.x = element_text(angle = 40, hjust = 1, size = 5.2), axis.text.y = element_text(size = 5.2), legend.key.height = unit(4, "mm"), legend.key.width = unit(2, "mm"))
+fig3 <- compose(plot_grid(pA, pB, ncol = 2, rel_widths = c(1.35, 1), labels = c("A", "B"), label_size = 10, label_fontfamily = FIG_FONT),
+                plot_grid(pC, pD, ncol = 2, rel_widths = c(1, 1.15), labels = c("C", "D"), label_size = 10, label_fontfamily = FIG_FONT),
+                ncol = 1, labels = c("", ""), rel_heights = c(1, 1.05), align = "none")
+invisible(save_figure(fig3, "fig3_entorhinal_hippocampal", 168))
+fig3
+```
+
+**Figure 3. Focused entorhinal and hippocampal investigations.**
+
+- **(A)** MEC biology against MEC NeuN density under the base adjustment and four sensitivities.
+- **(B)** The registered MEC AT8 × molecular-state interactions.
+- **(C)** The Sub-CA1 (CLR) – hippocampal volume association after each competing explanation.
+- **(D)** Correlations among hippocampal captured composition (CLR), compartment histology, volume and
+  pathology. The CLR's Sub-CA1 – DG correlation (−0.15) differs from notebook 07's −0.88 by
+  denominator, not by error (Section 6).
+
+**Entorhinal.** The EC, TEC and MEC grey-matter measurements are kept apart:
+
+- **The two NeuN compartments.** EC (in the hippocampal section) and TEC repeat the MEC
+  grey-matter pattern: EC IT yield gives `r fp1(fsec("micro|HIP|EC|neun_density", "yield|MEC|EC IT")$pct)`
+  and `r fp1(fsec("micro|MEC|TEC|neun_density", "yield|MEC|EC IT")$pct)` per SD, and synaptic
+  maintenance relates negatively.
+- **MEC nucleus density** rises with Global pTau PS
+  (`r ci_pct(fbp("micro|MEC|Grey matter|nuclei_density", "Global pTau PS (age, sex)"))`) and is
+  untouched by neuronal state.
+- **Local AT8** adds nothing to any entorhinal outcome beyond ns(Global pTau PS).
+- **Interactions.** None of the six registered MEC AT8 × state interactions reaches q < 0.10 (B).
+  The largest are EC IT OXPHOS × AT8 on NeuN density (p `r fq(fbx$p[fbx$hypothesis_id == "F-Bx.1"])`)
+  and on entorhinal volume (p `r fq(fbx$p[fbx$hypothesis_id == "F-Bx.4"])`). In both, OXPHOS is
+  more positive where AT8 is high. These are suggestions, not findings.
+
+**Hippocampal.** The Sub-CA1 (CLR) – hippocampal volume association (n `r hb("F-C.3")$n`) stays
+between `r fp1(fc3_range[1])` and `r fp1(fc3_range[2])` per SD under every single competing
+explanation (C). It is weakest after adjustment for nucleus recovery: total captured nuclei and the
+captured neuronal fraction (`r ci_pct(fcx("F-C.3", "+ nucleus recovery"))`). The competing
+explanations do not account for it:
+
+- the loss of DG or CA2-4 nuclei (the other shares adjusted);
+- a CA1-rich versus subiculum-rich dissection (the CA1_1 : Sub supertype ratio adjusted);
+- tissue cellularity;
+- LATE-NC or pTDP-43;
+- local AT8 or 6E10;
+- tissue quality.
+
+The Sub-CA1 CLR is not, however, matched by higher NeuN density in the CA1 or subiculum compartments
+(F-C.1 q `r fq(hb("F-C.1")$q)`, F-C.2 q `r fq(hb("F-C.2")$q)`), so "preserved Sub-CA1 neurons" is not
+directly confirmed histologically. The DG CLR relates to neither DG density nor volume.
+
+These are 38–40 donors, mostly from the AD-spectrum hippocampal dissection subset. Hippocampal
+sclerosis is not released and remains an unmeasured alternative.
+
+# 4. Cognitive relevance and the matched multimodal comparison
+
+```{r}
+#| label: fig4
+#| fig-width: 7.1
+#| fig-height: 6.6
+MOD_COL <- c(M0 = MUTED, M1 = INK2, M2 = "#7a5aa6", M3 = DIV_POS, M4 = "#c2410c", M3_macro = "#9bbbe3", M3_micro = "#f2a600", M4_macro = "#f4a582")
+pd <- cv_perf %>% filter(outcome %in% c("casi", "mem_level", "exf_level", "lan_level", "common3_level")) %>%
+  mutate(outcome = factor(OL[outcome], OL), model = factor(model, names(MOD_COL)))
+pA <- ggplot(pd, aes(r2_mean, fct_rev(outcome), colour = model)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = r2_min, xmax = r2_max), position = position_dodge(0.75), linewidth = 0.3, alpha = 0.6) +
+  geom_point(position = position_dodge(0.75), size = 1.2) + scale_colour_manual(values = MOD_COL, name = NULL) +
+  labs(x = "held-out R² (mean; range over 10 repeats)", y = NULL, title = "Held-out R², identical folds",
+       subtitle = sprintf("%d matched ACT donors, 5-fold × 10", elig_n)) +
+  theme(legend.position = "bottom", legend.text = element_text(size = 5.4), legend.key.size = unit(2, "mm")) + guides(colour = guide_legend(nrow = 2))
+cc <- cv_paired %>% filter(outcome %in% c("casi", "mem_level", "common3_level"),
+                           paste(model_b, model_a) %in% c("M2 M1", "M3 M1", "M4 M2", "M4 M3", "M4 M0", "M3_macro M1", "M3_micro M1")) %>%
+  mutate(contrast = factor(paste(model_b, "vs", model_a), rev(c("M2 vs M1", "M3 vs M1", "M4 vs M2", "M4 vs M3", "M4 vs M0", "M3_macro vs M1", "M3_micro vs M1"))),
+         outcome = factor(OL[outcome], OL), kind = if_else(registered_contrast, "registered (F-M)", "descriptive"))
+pB <- ggplot(cc, aes(delta_r2, contrast, colour = kind)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = lo, xmax = hi), linewidth = 0.45) + geom_point(size = 1.3) + facet_wrap(~outcome, nrow = 1) +
+  scale_colour_manual(values = c(`registered (F-M)` = DIV_POS, descriptive = MUTED), name = NULL) +
+  labs(x = "paired held-out ΔR² (donor bootstrap 95%)", y = NULL, title = "What each modality adds") +
+  theme(legend.position = "bottom", axis.text.y = element_text(size = 5.8), axis.text.x = element_text(size = 5.5))
+ZV <- c(`MEC tau excess` = "excess_tau_MEC", `entorhinal vol` = "mri_ctx_entorhinal", `hippocampal vol` = "mri_sub_hippocampus", `MEC NeuN` = "micro_MEC_Grey matter_neun_density",
+        `EC IT (CLR)` = "ecit_share_z", `EC IT programmes` = "ecit_programmes_z", `EC IT yield` = "ecit_yield_z", `MEC MG4` = "mec_mg4_z", `Sub-CA1 (CLR)` = "subca1_share_z",
+        `memory (NB06)` = "mem_z", `CASI (NB06)` = "casi_z")
+dz <- don09 %>% mutate(lab = paste0(donor_id, if_else(selection == "named in the brief", " •", ""), if_else(!is.na(discordance), " ‡", ""), if_else(donor_id %in% ver$sev, " §", ""))) %>%
+  select(lab, selection, all_of(unname(ZV))) %>% pivot_longer(-c(lab, selection), names_to = "v", values_to = "z") %>%
+  mutate(v = factor(names(ZV)[match(v, ZV)], names(ZV)), lab = factor(lab, rev(unique(lab))),
+         grp = factor(case_when(v %in% names(ZV)[1] ~ "tau", v %in% names(ZV)[2:4] ~ "anatomy", v %in% names(ZV)[5:9] ~ "molecular", TRUE ~ "cognition"),
+                      c("tau", "anatomy", "molecular", "cognition")))
+pC <- ggplot(dz, aes(v, lab, fill = z)) + geom_tile(colour = "white", linewidth = 0.4) +
+  geom_tile(data = ~ filter(.x, is.na(z)), fill = "#b9b6ae", colour = "white") +
+  facet_grid(~grp, scales = "free_x", space = "free_x") +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, limits = c(-2.5, 2.5), oob = squish, na.value = "#b9b6ae", name = "z") +
+  labs(x = NULL, y = NULL, title = "Informative donors", subtitle = "• named in the brief; ‡ anatomy–molecular discordant;\n§ severely affected (release flag); grey = not measured") +
+  heat_theme + theme(axis.text.x = element_text(angle = 40, hjust = 1, size = 5.4), axis.text.y = element_text(size = 5.2), legend.key.height = unit(4, "mm"),
+                     legend.key.width = unit(2, "mm"), strip.text = element_text(size = 6))
+fig4 <- compose(plot_grid(pA, pC, ncol = 2, rel_widths = c(1, 1.25), labels = c("A", "C"), label_size = 10, label_fontfamily = FIG_FONT),
+                pB, ncol = 1, labels = c("", "B"), rel_heights = c(1.35, 0.8), align = "none")
+invisible(save_figure(fig4, "fig4_matched_comparison", 168))
+fig4
+```
+
+**Figure 4. Matched-donor comparison of pathology, molecular biology, anatomy and cognition.**
+
+- **(A)** Held-out R² of each model on identical donors and folds.
+- **(B)** Paired held-out ΔR² for the registered contrasts and the macroscopic and microscopic
+  anatomy subsets.
+- **(C)** The fixed list of informative donors:
+  - excess MEC tau (notebook 08);
+  - pathology-conditioned anatomical deviations (notebook 08);
+  - MEC and hippocampal molecular residuals (z given age, sex and ns(Global pTau PS));
+  - frozen notebook 06 cognition.
+  - § marks the release's severely affected donors (Section 6).
+
+**Matched comparison.** On `r elig_n` ACT donors with every modality, none of the twelve
+registered contrasts has an interval above zero (B).
+
+| Contrast | Common level | CASI | Memory |
+|---|---|---|---|
+| Anatomy beyond Q (M3 vs M1) | `r cpf(cvp("common3_level", "M1", "M3"))` | `r cpf(cvp("casi", "M1", "M3"))` | – |
+| Anatomy beyond the molecular model (M4 vs M2) | `r cpf(cvp("common3_level", "M2", "M4"))` | `r cpf(cvp("casi", "M2", "M4"))` | `r cpf(cvp("mem_level", "M2", "M4"))` |
+| Molecular block (M2 vs M1) | `r cpf(cvp("common3_level", "M1", "M2"))` | `r cpf(cvp("casi", "M1", "M2"))` | – |
+
+- For memory, REML shrinks the molecular block to nothing, so M2 and M1 coincide.
+- The detailed pathology block itself lowers held-out R² relative to M0 for CASI and memory.
+- The macroscopic part of anatomy carries what the anatomy block has. For CASI, M3_macro vs M1 is
+  `r cpf(cvp("casi", "M1", "M3_macro"))`; for M3_micro it is `r cpf(cvp("casi", "M1", "M3_micro"))`.
+- At this sample size the held-out comparison cannot show that anatomy carries cognitive
+  information beyond the measured molecular biology, nor the reverse.
+
+**In-sample cognitive relevance** (ACT donors, M2 reference, the same donors with and without the
+EC IT counterpart: share, yield and four programmes):
+
+- *Entorhinal volume → last CASI:* `r crs(crel("mri|ctx_entorhinal", "casi", "M2 reference + phenotype"))`
+  SD per SD; `r crs(crel("mri|ctx_entorhinal", "casi", "+ molecular counterpart"))` with the counterpart.
+- *Entorhinal volume → language:* `r crs(crel("mri|ctx_entorhinal", "lan_level", "M2 reference + phenotype"))`;
+  `r crs(crel("mri|ctx_entorhinal", "lan_level", "+ molecular counterpart"))` with the counterpart.
+- *MEC NeuN density → memory:* `r crs(crel(MECN, "mem_level", "M2 reference + phenotype"))`;
+  `r crs(crel(MECN, "mem_level", "+ molecular counterpart"))` with the counterpart.
+
+So the macroscopic entorhinal phenotype relates to terminal cognition largely independently of EC
+IT state. The microscopic NeuN phenotype shares its cognitive signal with the molecular state that
+accompanies it.
+
+**Informative donors (C).**
+
+- H21.33.035 and H21.33.039 keep their entorhinal pathology mismatch: 039 has the higher excess MEC
+  tau. H21.33.039 has no MRI.
+- Under the fixed anatomy–molecular rule, `r n_distinct(disc_list$donor_id)` donors are discordant
+  (|z| ≥ 1 in opposite directions):
+  - `r sum(disc_list$anatomy == "ec_vol_dev")` have a preserved entorhinal volume with low EC IT measures (`r sum(disc_list$anatomy == "ec_vol_dev" & str_starts(disc_list$molecular, "ecit_share"))` of them a low captured share);
+  - `r sum(disc_list$anatomy != "ec_vol_dev")` involve MEC NeuN density against the EC IT share.
+- Under the cognition–anatomy rule, `r n_distinct(anat_cog_list$donor_id[anat_cog_list$pattern == "cognition preserved despite small anatomy"])`
+  donors have preserved cognition despite small anatomy, and `r n_distinct(anat_cog_list$donor_id[anat_cog_list$pattern == "anatomy preserved, cognition worse"])`
+  have preserved anatomy with worse cognition.
+- These donors were case material for hypothesis refinement. They are not validation.
+
+# 5. Synthesis
+
+**Which biological properties relate to microscopic anatomy?**
+
+- MEC NeuN-positive profile density accompanies:
+  - higher neuronal transcript yield, in EC IT and in MEC Sst and Pvalb;
+  - lower synaptic-maintenance programme scores. Section 6 shows this is the relative-normalization
+    counterpart of higher yield, not lower synaptic transcription;
+  - higher microglial MG4 (registered, q < 0.10). It is robust to every sensitivity, including the
+    exclusion of severely affected donors.
+- The yield association survives progression, proteinopathy, co-pathology, composition and
+  tissue-quality adjustment in the full cohort.
+  - It is partly carried by the severely affected donors.
+  - It is not supported within the other high-pathology donors.
+  - Fold-safe, its held-out increment is positive but uncertain.
+- Captured composition does not relate to it, and neither does the nucleus density of the same
+  sections.
+- The pattern is population-general and partly tissue-quality-sensitive. It points to a shared
+  current condition detected by both NeuN-dependent assays, not to a specific EC IT programme or to
+  neuronal preservation.
+
+**Which relate to macroscopic anatomy?**
+
+- **Hippocampal volume** relates to the Sub-CA1 CLR (+15% per SD).
+  - It survives every single competing explanation and the exclusion of severely affected donors.
+  - It is not mirrored in subfield NeuN density.
+  - It is not a Sub-CA1 / DG trade-off.
+  - Whether it means preservation, dissection composition or sclerosis is unresolved.
+- **Distributed IT-matched cortical volume** relates to the donor-wide component of transcript
+  yield (q `r fq(fdb("itx|yield@between")$q)`; stable with tissue quality).
+- **Entorhinal volume and brain weight** have no registered molecular correlate. Entorhinal volume
+  follows Global pTau PS.
+
+**Shared or region-specific?** The yield association with regional volume is shared, a donor-wide
+neuronal component with homogeneous regional slopes. It is unchanged on a fixed region set and is not
+explained by donor-wide glial yield. The local, region-specific component is null for every
+programme. The single region-heterogeneous signal, synaptic maintenance, is descriptive.
+
+**Does molecular information modify pathology–anatomy relationships?** Not detectably. No
+registered or secondary AT8 × state interaction survives BH, and the interaction step of the ladder
+adds at most `r sprintf("%+.3f", max(ladder$loo_delta_r2[str_starts(ladder$step, "5")]))` leave-one-out R² for any outcome. Molecular state accompanies anatomy additively, at a given
+level of pathology.
+
+**Does morphology retain cognitive information beyond the evaluated molecular measurements?** In
+sample, entorhinal volume keeps most of its CASI and language association after its molecular
+counterpart is added. Held out on `r elig_n` matched donors, neither anatomy (M3 vs M1, M4 vs M2) nor
+molecular state (M2 vs M1, M4 vs M3) improves prediction reliably.
+
+Where anatomy carries information beyond biology, it could reflect any of:
+
+- premorbid size;
+- historical injury;
+- pathology that the QNP block measures inadequately.
+
+It is not evidence of unmeasured protective biology.
+
+**What motivates targeted follow-up?**
+
+1. **MEC NeuN density and neuronal transcriptional state.** Spatial transcriptomics, or matched
+   NeuN-immunostained sections with RNA-quality controls, would separate neuronal condition from
+   tissue handling.
+2. **Sub-CA1 representation and hippocampal volume.** Subfield-resolved cellular counts in the
+   imaged hemisphere, with hippocampal sclerosis assessment, would test preservation against
+   dissection composition.
+3. **Shared neuronal yield and distributed volume.** Pending donor imaging (shape, thickness, longitudinal
+   change) can ask whether this donor-wide association is premorbid or disease-related.
+4. **Entorhinal volume and terminal cognition independent of EC IT state.** Entorhinal and
+   transentorhinal shape or thickness, rather than label volume, are the natural next anatomical
+   outcome.
+
+# 6. Subsequent verification (2026-12-04)
+
+Everything in this section is a **subsequent, data-motivated investigation**, added after Sections 1–5
+had been seen and reported. It is not registered and it is not independent replication. The full record
+is supplement §17, with its diagnostic Figure S3.
+
+The registered estimates above are unchanged and byte-identical to the pre-verification snapshot
+(`results/frozen/nb09_pre_verification_20261204/`). Where the verification changes how a registered
+result should be read, the reading is changed here. The estimate is not.
+
+```{r}
+#| label: verification
+vs <- ver$summary
+vs %>% select(task, question, original, verification, status) %>%
+  show_table(caption = "Consolidated verification (subsequent analyses; supplement §17).")
+vf <- function(lbl, s) ver$sev_sens %>% filter(str_starts(label, lbl), subset == s)
+vp <- function(a, b) ver$mec_pair %>% filter(model_a == a, model_b == b)
+vb <- function(st) ver$bench %>% filter(outcome == "casi", str_starts(step, st))
+rc <- ver$recov
+```
+
+**Corrections to earlier statements.**
+
+1. **The Sub-CA1 feature is a centred log-ratio, not a share of neuronal nuclei.** Figures 2–4 now label
+   it "(CLR)".
+   - Notebook 07's ρ −0.88 between Sub-CA1 and DG used the log share of all captured neuronal nuclei.
+     Sub-CA1 and DG make up about `r sprintf("%.0f%%", 100 * ver$hip_recon[[6]][2])` of those nuclei,
+     so the two shares are forced to mirror each other.
+   - The CLR divides by the geometric mean of all `r str_extract(ver$hip_defs[[3]][2], "\\d+")` HIP neuronal subclasses
+     and removes that constraint.
+   - On identical donors the two give ρ `r sprintf("%.2f", ver$hip_recon[[3]][2])` and
+     `r sprintf("%.2f", ver$hip_recon[[4]][2])`. Notebook 07's value is reproduced exactly. Both are
+     correct, but they measure different things.
+2. **MG4 was omitted from the 2026-12-03 execution summary.** F-B.6 is a registered test:
+   `r ci_pct(hb("F-B.6"))`, q `r fq(hb("F-B.6")$q)`. It meets the q < 0.10 marker, not q < 0.05.
+   The Section 2 table and Figure 2A were already correct.
+3. **The inverse synaptic-maintenance association (F-B.5) is reinterpreted as relative normalization of
+   yield.**
+   - Synaptic-maintenance UMIs per captured nucleus rise with MEC NeuN density
+     (`r fp1(ver$mec_norm$pct[ver$mec_norm$programme == "synapse_maintenance" & str_starts(ver$mec_norm$measure, "programme UMIs") & !ver$mec_norm$adjusted_for_total_yield])`
+     per SD). So do the UMIs of every other programme.
+   - The competitive score falls because other transcripts rise faster in high-yield samples.
+   - Jointly with yield, synaptic maintenance is
+     `r with(ver$mec_est %>% filter(model == "P + yield + synaptic", term == "synaptic maintenance"), sprintf("%+.1f%% (p %s)", pct, fmt_p(p)))`.
+   - The registered estimate stands. Reading it as lower synaptic-maintenance transcription is withdrawn.
+4. **The yield–NeuN association (F-B.7) is qualified.**
+   - Without the `r length(ver$sev)` severely affected donors it is `r ci_pct(vf("F-B.7", "without severely affected"))`.
+   - Among the other high-pathology donors it is `r ci_pct(vf("F-B.7", "high pathology without severely affected"))`.
+   - Held out with fold-internal preprocessing, no molecular increment has an interval above 0, with or
+     without tissue quality in the baseline.
+   - Part of it is carried by a distinct subgroup, and part is continuous variation among the remaining donors.
+5. **The +0.34 ladder gain is exact but in-sample.** It is a closed-form leave-one-out gain over a step-3
+   model that itself generalizes poorly. With every preprocessing step refitted inside the training folds,
+   the molecular block adds `r cpf(vp("P", "P + molecular block"))`. That is positive in every repeat, but
+   the interval includes 0. The baseline's held-out R² is below zero.
+
+**Severely affected donors.**
+
+- **Representation.** The multiregional 2026 objects keep all `r length(ver$sev)` flagged donors. Notebooks
+  07–09 never excluded them, and the primary analyses still include them.
+- **Recovery.** In MEC they recovered a median `r rc$median_ec_it_nuclei[rc$group == "severely affected"]`
+  EC IT nuclei, against `r rc$median_ec_it_nuclei[rc$group == "other high pathology"]` for the other
+  high-pathology donors. Their sort plans were the same, and their UMIs per nucleus were fewer
+  (`r format(round(rc$median_umi_per_nucleus[rc$group == "severely affected"]), big.mark = ",")` vs
+  `r format(round(rc$median_umi_per_nucleus[rc$group == "other high pathology"]), big.mark = ",")`).
+- **Robust associations.** MG4 (`r ci_pct(vf("F-B.6", "without severely affected"))`) and Sub-CA1
+  (`r ci_pct(vf("F-C.3", "without severely affected"))`) do not depend on them.
+- **Figure 4C** marks them §.
+
+**Shared regional component.**
+
+- **Unequal coverage.** It is not an artefact of unequal region coverage: on a fixed MTG + DFC + MEC set
+  (73 donors) the estimate is unchanged.
+- **Where yield varies.** Yield is shared strongly across neuronal and glial populations within one
+  dissected sample, and only weakly across regions. Much of it is a property of the sample.
+- **Neuronal, not general.** Donor-wide glial yield does not track volume, and adjusting for it leaves
+  the neuronal component intact. The association is therefore with donor-wide neuronal yield, not with a
+  general tissue-yield factor.
+
+**The notebook 08 benchmark.** The notebook 08 40-label CASI increment
+(`r cpf(vb("a "))`) is reproduced on the `r elig_n` NB09 donors with NB09 folds (`r cpf(vb("c "))`). It
+holds with Q in the baseline (`r cpf(vb("d "))`). Notebook 09's anatomy representation gives
+`r cpf(vb("e "))`, so the absence of an anatomical increment in F-M is due to the representation, not to
+donors, folds, baseline or estimator.
+
+**Governing interpretation.** The quantities in this notebook belong to distinct categories:
+
+| Category | Measured here by | Not measured |
+|---|---|---|
+| challenge | Global pTau PS, regional AT8 / 6E10, LATE, LBD, vascular | duration, timing |
+| response | programme scores, glial states (MG4) | — |
+| current condition | NeuN immunoreactivity, transcript yield, nucleus recovery, RIN / PMI / pH | — |
+| population preservation | NeuN-positive profile density (also a condition measure: it needs NeuN immunoreactivity), captured composition, MRI volume | neuron counts in 3-D |
+| maintenance capacity | — | not measured by any terminal assay |
+| susceptibility | — | requires premorbid or longitudinal data |
+
+- **Shared dependencies.** NeuN-positive profile density and the NeuN-based nucleus sorting share their
+  dependencies: NeuN immunoreactivity, tissue condition and nuclear integrity.
+  - A donor with reduced NeuN immunoreactivity loses NeuN-positive profiles and NeuN-positive sorted
+    nuclei at once.
+  - The yield–NeuN association is therefore consistent with a shared current condition, and need not
+    reflect two independent readouts.
+- **What each result is.**
+  - **Yield:** a measure of current condition, not of response.
+  - **NeuN density:** a mixture of preservation and condition that this design cannot separate. A
+    second, NeuN-independent neuronal count would be needed.
+  - **MG4:** a response state that co-occurs with higher NeuN density. It is not evidence of microglial
+    protection.
+  - **Sub-CA1 CLR:** may index preservation or dissection composition; the question is unresolved.
+- **Not replication.** The investigations in notebooks 07–09 are successive analyses of the same donors.
+
+**Readiness for the cellular and spatial investigation.** Nothing was downloaded.
+
+```{r}
+#| label: inventory
+ver$inventory %>% select(item, status, coverage) %>% show_table(caption = "Cellular and spatial data: local versus candidate acquisitions (supplement §17.7).")
+```
+
+**Cellular hypertrophy as a hypothesis.** Neuronal and nuclear hypertrophy is restored as a hypothesis
+alongside loss and reduced immunoreactivity. Larger NeuN-positive profiles are not taken to mean healthier
+neurons.
+
+The next investigation can ask whether these carry distinct or shared information:
+
+- condition (NeuN histology, yield);
+- response (programmes);
+- morphology (profile and nuclear area);
+- preservation (composition, density).
+
+It would use the local QNP morphology, the supertype pseudobulk and the MERFISH MTG cell volumes. No
+neuronal condition score is constructed here.
+
+# 7. Limitations
+
+- **Cohort size.** Each investigation has 38–83 donors and the matched comparison has `r elig_n`
+  donors. Null held-out contrasts are wide, not evidence of no effect.
+- **Successive analyses.** The registered hypotheses were motivated by notebooks 07–08 on the same
+  donors, and Section 6 was motivated by Sections 1–5. Nothing here is independent replication.
+- **Shared NeuN dependency.** NeuN histology and NeuN-based nucleus sorting both depend on NeuN
+  immunoreactivity and tissue condition. Their associations are not independent confirmations.
+- **Severely affected donors.** They are included throughout, as the 2026 objects include them. Their low
+  nucleus recovery makes their molecular profiles less precise.
+- **Transcript yield is depth-adjusted but uncalibrated.** It depends on capture, chemistry and
+  tissue condition, and the tissue-quality sensitivity removes only the measured part.
+- **Captured shares are relative.** They are fixed in part by FACS sorting and dissection, and are
+  not neuronal abundance.
+- **QNP densities are 2-D profile densities.** The MRI is one hemisphere per donor and terminal,
+  and the snRNA-seq dissections carry no hemisphere.
+- **No anatomical correspondence is exact.** EC IT is not layer II or transentorhinal neurons,
+  Sub-CA1 is not a subfield, and the temporal pole and fusiform were not sampled for snRNA-seq.
+- **Hippocampal sclerosis is not released.** The hippocampal snRNA subset (40 donors) is enriched
+  for AD-spectrum donors.
+- **One sensitivity was added after results were seen.** The tissue-quality sensitivity was added
+  after the registered estimates were known. It changes no registered test.
+
+```{r}
+#| label: claims-summary
+claims %>% count(section) %>% left_join(claims %>% group_by(section) %>% summarise(all_hold = all(holds)), by = "section") %>%
+  show_table(caption = "Stated findings registered in the supplement, by section (all hold).")
+```

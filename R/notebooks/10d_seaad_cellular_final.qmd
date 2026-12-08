@@ -1,0 +1,972 @@
+---
+title: "SEA-AD cellular specialization — Stage 10D: bounded final investigation"
+subtitle: "Notebook 10, Stage 10D: the respiratory-chain observation at gene level, what profile compression transfers, compression across the sampling hierarchy, consolidated interpretations, the scientific record and the Notebook 11 handoff"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+**Status.** This is the last document of notebook 10. It resolves the specific interpretations left open by
+Stage 10C and prepares the notebook for freezing. It is not another discovery stage: no new association family
+is opened, no dataset is acquired and no unified health or observability score is fitted. Every analysis here
+was chosen after the Stage 10C review, so all of it is post hoc and exploratory.
+
+**What it builds on.** The registered analysis (`10s` → `10`), the Stage 10A–10B review (`10r`) and the Stage
+10C investigation (`10c`) are rebuilt read-only by running their code. None of their figure files or exports is
+rewritten. One new extraction was made from the local pseudobulk objects (no download):
+`PYTHONPATH=src/seaad python -m cli.omics_focal_programme_genes`. It writes gene-level counts and re-scored
+programmes for two programmes in three populations to `data/derivatives/sea-ad/cellular_specialization/final_10d`.
+
+**Kinds of statement.** Each checked statement here has a kind:
+
+- **assertion**: computational integrity (inputs, checksums);
+- **reproduction**: a number recomputed here equals or agrees with a stored number;
+- **description**: a statement in the text matches the computed output;
+- **hypothesis**: a prospective scientific expectation.
+
+The first three halt the render when they fail, because then the record or the text is wrong. A hypothesis is
+recorded with its outcome and never halts the render: a negative scientific result is not a computational
+failure. Passing these checks shows only that the text agrees with the outputs checked. It is not independent
+scientific confirmation.
+
+Render from `R/notebooks/` after `10s`, `10`, `10r` and `10c`: `~/.local/bin/quarto render 10d_seaad_cellular_final.qmd`.
+
+```{r}
+#| label: setup
+suppressPackageStartupMessages({
+  library(tidyverse); library(readxl); library(knitr); library(cowplot); library(scales); library(parallel); library(jsonlite)
+})
+find_root <- function(p = getwd()) {
+  while (!dir.exists(file.path(p, ".git"))) { if (identical(dirname(p), p)) stop("project root not found"); p <- dirname(p) }
+  p
+}
+PROJECT_ROOT <- find_root()
+dcp <- function(...) file.path(PROJECT_ROOT, ...)
+source(dcp("R", "seaad_cellular_review.R")); source(dcp("R", "seaad_cellular_10c.R")); source(dcp("R", "seaad_cellular_10d.R"))
+FP <- cf_paths(PROJECT_ROOT)
+for (d in c(FP$fig_dir, FP$tab_dir, FP$out_dir, FP$handoff_dir, FP$cache_dir)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+
+# Rebuild 10s -> 10 -> 10r -> 10c read-only: 10c's own setup rebuilds the registered and review objects and checks
+# the registered snapshot. Every figure write of 10c is replaced by a no-op, and its export chunk is not run.
+c_code <- str_replace_all(cr_registered_code(FP$c_qmd, "exports"), fixed("ggplot2::ggsave("), "cf_nosave(")
+cf_nosave <- function(...) invisible(NULL)
+invisible(capture.output(suppressMessages(eval(parse(text = c_code), envir = globalenv()))))
+source(dcp("R", "seaad_cellular_10d.R"))
+stopifnot("every Stage 10C statement rebuilt here still holds" = all(CCLAIMS$holds),
+          "every Stage 10A-10B statement rebuilt here still holds" = all(REVIEW_CLAIMS$holds),
+          "every registered notebook 10 statement still holds" = all(REG_CLAIMS$holds))
+
+D_HELPER <- dcp("R", "seaad_cellular_10d.R")
+D_EXTRACT <- c(dcp("src", "seaad", "omics", "focal_programme_genes.py"), dcp("src", "seaad", "cli", "omics_focal_programme_genes.py"))
+D_INPUTS <- c(focal_library = file.path(FP$out_dir, "focal_gene_library_umis.csv.gz"), focal_scores = file.path(FP$out_dir, "focal_relative_scores.csv.gz"),
+              focal_gene_z = file.path(FP$out_dir, "focal_gene_z.csv.gz"), focal_definitions = file.path(FP$out_dir, "focal_gene_definitions.csv"),
+              focal_provenance = file.path(FP$out_dir, "focal_programme_genes_provenance.json"), c_qmd = FP$c_qmd)
+D_KEY <- paste(c(unname(tools::md5sum(c(D_INPUTS, D_HELPER, C_HELPER))), C_KEY), collapse = "|")
+dcached <- function(name, expr, params = "") {
+  f <- file.path(FP$cache_dir, paste0(name, ".rds"))
+  key <- paste(D_KEY, params, paste(deparse(substitute(expr)), collapse = "\n"), sep = "#")
+  if (file.exists(f)) { x <- readRDS(f); if (identical(x$key, key)) return(x$value) }
+  v <- force(expr); saveRDS(list(key = key, value = v), f); v
+}
+DCLAIMS <- tibble(stage = character(), section = character(), kind = character(), claim = character(), holds = logical())
+dclaim <- function(section, kind, ...) {
+  stopifnot(kind %in% CF_KINDS); x <- list(...)
+  for (nm in names(x)) DCLAIMS <<- bind_rows(DCLAIMS, tibble(stage = "10D", section = section, kind = kind, claim = nm, holds = isTRUE(x[[nm]])))
+  invisible(all(vapply(x, isTRUE, logical(1))))
+}
+dv_fig <- function(p, name, w, h) {
+  ggplot2::ggsave(file.path(FP$fig_dir, paste0(name, ".png")), p, width = w, height = h, units = "mm", dpi = 300, bg = "white")
+  ggplot2::ggsave(file.path(FP$fig_dir, paste0(name, ".pdf")), p, width = w, height = h, units = "mm", device = cairo_pdf); invisible(p)
+}
+theme_set(theme_fig())
+f3 <- function(e, s) sprintf("%+.3f ± %.3f", e, s)
+```
+
+# 1. Inputs and integrity
+
+```{r}
+#| label: integrity
+prov_x <- jsonlite::read_json(D_INPUTS[["focal_provenance"]])
+chk <- tibble(check = names(prov_x$checks), value = unlist(prov_x$checks))
+lib_focal <- read_csv(D_INPUTS[["focal_library"]], show_col_types = FALSE)
+defs_focal <- read_csv(D_INPUTS[["focal_definitions"]], show_col_types = FALSE)
+rs_focal <- read_csv(D_INPUTS[["focal_scores"]], show_col_types = FALSE)
+gz_focal <- read_csv(D_INPUTS[["focal_gene_z"]], show_col_types = FALSE)
+manifest_d <- tibble(file = str_remove(c(D_INPUTS, D_EXTRACT, D_HELPER), paste0("^", PROJECT_ROOT, "/")),
+                     role = c(rep("Stage 10D extraction product", 5), "Stage 10C document (rebuilt read-only)", rep("Stage 10D extraction code", 2), "Stage 10D helper"),
+                     md5 = unname(tools::md5sum(c(D_INPUTS, D_EXTRACT, D_HELPER))))
+manifest_d %>% show_table(caption = "Stage 10D inputs (MD5; exported as d_input_manifest.csv with the Stage 10C manifest).")
+chk %>% mutate(value = signif(value, 4)) %>% show_table(caption = "Extraction checks recorded by the extraction itself (focal_programme_genes_provenance.json).")
+SNAPS <- tribble(~dir, ~kind,
+  "nb06_foundation_20261202", "final", "nb07_final_20261203", "final", "nb08_final_20261203", "final", "nb09_final_20261204", "final",
+  "nb10_registered_20261207", "final", "nb07_v2_20261203", "intermediate", "nb09_pre_verification_20261204", "intermediate")
+snaps <- map2_dfr(SNAPS$dir, SNAPS$kind, ~ cf_verify_snapshot(PROJECT_ROOT, file.path(FP$frozen, .x), .y,
+                                                               living = if (.x == "nb10_registered_20261207") SNAP_LIVING else character()))
+snaps %>% show_table(caption = "Frozen snapshots. Final: every listed live file unchanged. Intermediate (taken before a later, documented change of the live files): every stored copy matches its recorded MD5, and entries without a stored copy match the live file. live_changed counts live files that differ from the snapshot. The registered notebook 10 snapshot lists the interface document, which Stage 10D extends; for it the stored registered copy is verified, and living_changed counts it when the live version differs.")
+cx <- function(pat) chk$value[str_detect(chk$check, fixed(pat))]
+dclaim("1", "assertion",
+       "every final snapshot (notebooks 06-09 and the registered notebook 10) is unchanged" = all(snaps$all_ok[snaps$kind == "final"]) & all(snaps$live_changed[snaps$kind == "final"] == 0),
+       "every intermediate snapshot's stored copies are intact" = all(snaps$all_ok[snaps$kind == "intermediate"]),
+       "the registered notebook 10 snapshot check of 10r passes" = all(snap_check()$unchanged))
+dclaim("1", "reproduction",
+       "the extraction's library UMIs equal notebook 10's exactly (three populations)" = all(cx("max |library UMI") == 0),
+       "the extraction's released-set raw scores equal notebook 10's (max |difference| < 1e-12)" = all(cx("max |raw - notebook 10 raw|") < 1e-12),
+       "the redrawn competitive scores agree with notebook 10's (r > 0.97)" = all(cx("r(competitive") > 0.97))
+```
+
+Two intermediate snapshots record live files that were changed afterwards. `nb07_v2` was taken before the
+notebook 07 neuronal extension; `nb09_pre_verification` before the notebook 09 verification. Their stored copies
+are intact, and the final snapshots of notebooks 07 and 09 cover the changed files.
+
+# 2. Observation 10a: respiratory-chain assembly at gene level
+
+Stage 10C found that respiratory-chain assembly rises with Global pTau PS at fixed recovered yield in L2/3 IT
+and EC IT. Its gene set contains five mitochondrially encoded genes (MT-ND1, MT-ND2, MT-ND4, MT-ND5, MT-ND6).
+Here the programme is split into its nuclear-encoded and MT-encoded members and modelled in each representation.
+The models are those of Stage 10C:
+
+- absolute captured UMIs per nucleus;
+- the same at fixed recovered yield;
+- the share of UMIs;
+- the relative (competitive) score.
+
+Three yield references are used:
+
+- total;
+- nuclear-encoded (MT UMIs removed);
+- nuclear-encoded without the focal programme.
+
+The relative scores keep the notebook 07 normalization and matched-background construction. One variant
+renormalizes with the MT-encoded genes removed from the count matrix.
+
+```{r}
+#| label: rca-frame
+xf <- cf_focal_frame(lib_focal, defs_focal, st)
+xf <- xf %>% left_join(rs_focal %>% transmute(population, donor_id, brain_region, supertype, k = paste0("rel_", pathway, "_", variant), competitive_score) %>%
+                         pivot_wider(names_from = k, values_from = competitive_score), by = c("population", "donor_id", "brain_region", "supertype"))
+mt_content <- xf %>% filter(n_nuclei >= CS_MIN_NUCLEI) %>% group_by(population, region = brain_region) %>%
+  summarise(rows = n(), `MT-encoded share of programme UMIs` = median(rca_mt / umi_resp_chain_assembly), `MT-encoded share of all UMIs` = median(mt_umi / total_umi),
+            `programme share of all UMIs` = median(umi_resp_chain_assembly / total_umi), .groups = "drop")
+mt_content %>% show_table(caption = "Content of the respiratory-chain assembly programme in the modelled rows (medians over donor x supertype rows with >= 20 nuclei).", digits = 4)
+dclaim("2.1", "reproduction",
+       "the focal frame's yield equals notebook 10's supertype yield, and its nuclei equal notebook 10's" = max(abs(xf$st_yield - xf$yield_total)) < 1e-9 & all(xf$st_nuclei == xf$n_nuclei))
+```
+
+```{r}
+#| label: rca-representations
+REP <- tribble(~outcome, ~yref, ~representation,
+  "yield_total", NA, "recovered yield (total)",
+  "pn_mt", NA, "all MT-encoded UMIs per nucleus", "mt_frac", NA, "MT-encoded fraction of UMIs", "mt_frac", "yield_total", "MT-encoded fraction, at fixed yield",
+  "pn_rca", NA, "programme UMIs per nucleus", "pn_rca", "yield_total", "programme, at fixed total yield",
+  "pn_rca_nuc", NA, "nuclear-encoded members per nucleus", "pn_rca_nuc", "yield_total", "nuclear-encoded, at fixed total yield",
+  "pn_rca_nuc", "yield_nuclear", "nuclear-encoded, at fixed nuclear yield", "pn_rca_nuc", "yield_nuc_nofocal", "nuclear-encoded, at fixed nuclear yield without the programme",
+  "pn_rca_mt", NA, "MT-encoded members per nucleus", "pn_rca_mt", "yield_nuclear", "MT-encoded members, at fixed nuclear yield",
+  "share_rca", NA, "programme share of all UMIs", "share_rca_nuc", NA, "nuclear-encoded share of nuclear UMIs",
+  "rel_resp_chain_assembly_released", NA, "relative score, released set", "rel_resp_chain_assembly_released", "yield_total", "relative score, released set, at fixed yield",
+  "rel_resp_chain_assembly_without_mt", NA, "relative score without MT-encoded genes",
+  "rel_resp_chain_assembly_nuclear_norm", NA, "relative score, nuclear-encoded normalization", "rel_resp_chain_assembly_nuclear_norm", "yield_nuclear", "relative score, nuclear normalization, at fixed nuclear yield",
+  "rel_resp_chain_assembly_mt_only", NA, "relative score of the MT-encoded members only (diagnostic)")
+PRES <- c("pmi", "brain_ph", "rin")
+rca <- dcached("rca_representations", bind_rows(
+  pmap_dfr(list(rep(names(CF_REGION), each = nrow(REP)), rep(REP$outcome, 3), rep(REP$yref, 3)), function(p, o, y) cf_recovery(xf, D, p, o, if (is.na(y)) NULL else y)),
+  map_dfr(names(CF_REGION), function(p) bind_rows(cf_recovery(xf, D, p, "pn_rca", "yield_total", PRES), cf_recovery(xf, D, p, "pn_rca_nuc", "yield_nuclear", PRES),
+                                                   cf_recovery(xf, D, p, "pn_rca_mt", "yield_nuclear", PRES), cf_recovery(xf, D, p, "pn_mt", NULL, PRES)))))
+rca <- rca %>% left_join(REP %>% mutate(yref = coalesce(yref, "none")), by = c("outcome", "yield_ref" = "yref")) %>%
+  mutate(representation = if_else(adjustment != "", paste0(representation, " (+ PMI, pH, RIN)"), representation))
+rca %>% transmute(population, representation, n_rows, gamma = if_else(is.na(gamma), "", sprintf("%.2f", gamma)), `per SD Global pTau PS` = f3(slope, se), p) %>%
+  pivot_wider(names_from = population, values_from = c(n_rows, gamma, `per SD Global pTau PS`, p), names_glue = "{population}: {.value}") %>%
+  select(representation, starts_with("L2/3"), starts_with("EC"), starts_with("Sub")) %>% select(-contains("n_rows")) %>%
+  show_table(caption = "Respiratory-chain assembly by representation (log2 scale; REML with donor effect; age, sex, depth, multiome share). gamma = recovery slope on the yield reference.", digits = 3)
+rx <- function(pop, rep_) rca %>% filter(population == pop, representation == rep_)
+P3 <- names(CF_REGION)
+dclaim("2.2", "reproduction",
+       "the programme slope at fixed total yield reproduces Stage 10C's (L2/3 IT, EC IT; |difference| < 1e-6)" =
+         all(sapply(c("L2/3 IT", "EC IT"), function(p) abs(rx(p, "programme, at fixed total yield")$slope - prec$slope_at_fixed_yield[prec$population == p & prec$programme == "resp_chain_assembly"]) < 1e-6)))
+dclaim("2.2", "description",
+       "the nuclear-encoded members follow recovered yield (gamma 0.9-1.1) with no pathology slope at fixed nuclear yield (|slope| < 0.03, p > 0.05) in all three populations" =
+         all(sapply(P3, function(p) with(rx(p, "nuclear-encoded, at fixed nuclear yield"), gamma > 0.9 & gamma < 1.1 & abs(slope) < 0.03 & p > 0.05))),
+       "excluding the programme from the yield reference changes the nuclear-encoded slope by < 0.005" =
+         all(sapply(P3, function(p) abs(rx(p, "nuclear-encoded, at fixed nuclear yield")$slope - rx(p, "nuclear-encoded, at fixed nuclear yield without the programme")$slope) < 0.005)),
+       "the MT-encoded members scale weakly with nuclear yield (gamma < 0.5) and rise with Global pTau PS at fixed nuclear yield (p < 0.01) in all three populations" =
+         all(sapply(P3, function(p) with(rx(p, "MT-encoded members, at fixed nuclear yield"), gamma < 0.5 & slope > 0 & p < 0.01))),
+       "all MT-encoded UMIs per nucleus rise with Global pTau PS in all three populations (p < 0.01), also with PMI, pH and RIN (p < 0.05)" =
+         all(sapply(P3, function(p) rx(p, "all MT-encoded UMIs per nucleus")$p < 0.01 & rx(p, "all MT-encoded UMIs per nucleus")$slope > 0 & rx(p, "all MT-encoded UMIs per nucleus (+ PMI, pH, RIN)")$p < 0.05)),
+       "in L2/3 IT the released relative score rises (p < 0.01); without the MT-encoded genes its interval includes 0 under both normalizations" =
+         rx("L2/3 IT", "relative score, released set")$p < 0.01 & rx("L2/3 IT", "relative score without MT-encoded genes")$p > 0.05 & rx("L2/3 IT", "relative score, nuclear-encoded normalization")$p > 0.05,
+       "the relative score without MT-encoded genes keeps the released score's sign in L2/3 IT (attenuated, not reversed)" =
+         sign(rx("L2/3 IT", "relative score without MT-encoded genes")$slope) == sign(rx("L2/3 IT", "relative score, released set")$slope) &
+         rx("L2/3 IT", "relative score without MT-encoded genes")$slope < rx("L2/3 IT", "relative score, released set")$slope)
+```
+
+```{r}
+#| label: rca-genes
+gsel <- function(pw, pop) intersect(paste0("g_", defs_focal %>% filter(pathway == pw, population == pop, detectable_released) %>% pull(gene_symbol)), names(xf))
+genes_d <- dcached("focal_gene_slopes", bind_rows(
+  map_dfr(P3, ~ cf_gene_slopes(xf, D, .x, gsel("resp_chain_assembly", .x)) %>% mutate(pathway = "resp_chain_assembly")),
+  map_dfr(P3, ~ cf_gene_slopes(xf, D, .x, gsel("chaperone_folding", .x)) %>% mutate(pathway = "chaperone_folding"))))
+gsum <- genes_d %>% group_by(pathway, population, mt_encoded) %>%
+  summarise(genes = n(), `UMI share` = sum(umi_share), `median gamma` = median(gamma), `median slope` = median(slope),
+            `share-weighted slope` = sum(umi_share * slope) / sum(umi_share), `genes with slope p < 0.05` = sum(2 * pnorm(-abs(slope / se)) < 0.05), .groups = "drop")
+gsum %>% show_table(caption = "Gene-level representation (log2 UMI per nucleus + 1) at fixed nuclear yield, detectable genes of each set, by MT-encoded status. Single-gene gammas are below the programme-level gamma because the +1 offset compresses low-count genes; the programme-level models above give the recovery slope.", digits = 3)
+genes_d %>% filter(population == "L2/3 IT") %>% group_by(pathway) %>% slice_max(abs(umi_share * slope), n = 8) %>% ungroup() %>%
+  transmute(pathway, gene, mt_encoded, `UMI share` = umi_share, gamma, `slope at fixed nuclear yield` = f3(slope, se)) %>%
+  show_table(caption = "L2/3 IT (MTG): the eight genes contributing most (UMI share x slope) to each programme's deviation.", digits = 3)
+gs <- function(pw, pop, mt) gsum %>% filter(pathway == pw, population == pop, mt_encoded == mt)
+dclaim("2.3", "description",
+       "the five MT-ND genes are the only MT-encoded members and are detectable in L2/3 IT" = gs("resp_chain_assembly", "L2/3 IT", TRUE)$genes == 5,
+       "in every population the MT-encoded members' median slope exceeds the nuclear-encoded members' (L2/3 IT, EC IT, Sub-CA1)" =
+         all(sapply(P3, function(p) gs("resp_chain_assembly", p, TRUE)$`median slope` > gs("resp_chain_assembly", p, FALSE)$`median slope` + 0.1)),
+       "the nuclear-encoded members' share-weighted slope is within 0.03 of 0 in every population" = all(abs(gsum$`share-weighted slope`[gsum$pathway == "resp_chain_assembly" & !gsum$mt_encoded]) < 0.03))
+```
+
+```{r}
+#| label: chaperone
+CH <- c("programme UMIs per nucleus, at fixed total yield" = "pn_chap|yield_total", "at fixed nuclear yield" = "pn_chap|yield_nuclear",
+        "at fixed nuclear yield without the programme" = "pn_chap|yield_nuc_nochap", "relative score, released" = "rel_chaperone_folding_released|",
+        "relative score, nuclear-encoded normalization" = "rel_chaperone_folding_nuclear_norm|")
+chap <- dcached("chaperone_representations", bind_rows(
+  imap_dfr(CH, function(v, lab) { o <- str_split_1(v, fixed("|")); map_dfr(P3, ~ cf_recovery(xf, D, .x, o[1], if (o[2] == "") NULL else o[2]) %>% mutate(representation = lab)) }),
+  map_dfr(P3, ~ cf_recovery(xf, D, .x, "pn_chap", "yield_nuclear", PRES) %>% mutate(representation = "at fixed nuclear yield (+ PMI, pH, RIN)"))))
+chap %>% transmute(population, representation, gamma = if_else(is.na(gamma), "", sprintf("%.2f", gamma)), `per SD Global pTau PS` = f3(slope, se), p) %>%
+  show_table(caption = "Chaperone-mediated protein folding (comparison programme; no MT-encoded members).", digits = 4)
+chx_ <- function(pop, r) chap %>% filter(population == pop, representation == r)
+dclaim("2.4", "description",
+       "in L2/3 IT chaperone folding rises at fixed yield under every yield reference and with PMI, pH and RIN (p < 0.01)" =
+         all(chap$p[chap$population == "L2/3 IT" & str_starts(chap$representation, "programme|at fixed")] < 0.01),
+       "in L2/3 IT both relative-score variants rise (p < 0.01)" = all(chap$p[chap$population == "L2/3 IT" & str_starts(chap$representation, "relative")] < 0.01),
+       "in EC IT and Sub-CA1 no chaperone representation has p < 0.05" = all(chap$p[chap$population != "L2/3 IT"] > 0.05))
+```
+
+```{r}
+#| label: fig-rca
+#| fig-width: 7.1
+#| fig-height: 6.4
+FD1 <- c("programme, at fixed total yield", "nuclear-encoded, at fixed nuclear yield", "MT-encoded members, at fixed nuclear yield", "all MT-encoded UMIs per nucleus",
+         "MT-encoded fraction, at fixed yield", "relative score, released set", "relative score without MT-encoded genes", "relative score, nuclear-encoded normalization")
+pa <- rca %>% filter(representation %in% FD1) %>% mutate(representation = factor(representation, rev(FD1)), population = factor(population, P3))
+pA <- ggplot(pa, aes(slope, representation, colour = population)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_pointrange(aes(xmin = slope - 1.96 * se, xmax = slope + 1.96 * se), position = position_dodge(width = 0.6), size = 0.18, linewidth = 0.4) +
+  scale_colour_manual(values = setNames(CAT4[1:3], P3), name = NULL) +
+  labs(x = "per SD Global pTau PS (log2; 95%)", y = NULL, title = "Resp.-chain assembly: MT-\nencoded members carry it") +
+  theme(legend.position = "bottom", axis.text.y = element_text(size = 6.2))
+pg_ <- genes_d %>% filter(population == "L2/3 IT") %>% mutate(kind = case_when(mt_encoded ~ "MT-encoded (respiratory chain)", pathway == "resp_chain_assembly" ~ "nuclear-encoded (respiratory chain)", TRUE ~ "chaperone folding"))
+pB <- ggplot(pg_, aes(gamma, slope, colour = kind, size = umi_share)) + geom_hline(yintercept = 0, colour = MUTED, linewidth = 0.3) + geom_vline(xintercept = 1, colour = MUTED, linewidth = 0.3, linetype = 2) +
+  geom_point(alpha = 0.85) + geom_text(data = pg_ %>% filter(mt_encoded | (pathway == "chaperone_folding" & slope > 0.06 & umi_share > 0.02)), aes(label = gene), size = 1.9, vjust = -0.9, colour = INK, show.legend = FALSE) +
+  scale_colour_manual(values = c(`MT-encoded (respiratory chain)` = CAT4[2], `nuclear-encoded (respiratory chain)` = CAT4[1], `chaperone folding` = CAT4[4]), name = NULL) +
+  scale_size_area(max_size = 3, guide = "none") +
+  labs(x = "recovery slope gamma (dashed: 1)", y = "slope at fixed nuclear yield", title = "L2/3 IT genes: recovery and pathology slope") +
+  theme(legend.position = "bottom") + guides(colour = guide_legend(nrow = 3))
+fig_d1 <- plot_grid(pA, pB, nrow = 1, rel_widths = c(1.15, 1), labels = c("A", "B"), label_size = 9)
+dv_fig(fig_d1, "figD1_respiratory_chain_gene_level", 180, 160)
+fig_d1
+```
+
+**Observation D1: the respiratory-chain deviation belongs to the mitochondrially encoded transcripts. The
+nuclear-encoded complex-assembly genes follow recovery exactly.**
+
+- **Directly observed.**
+  - **Nuclear-encoded members.** These are `r gs("resp_chain_assembly", "L2/3 IT", FALSE)$genes` of the
+    detectable genes in L2/3 IT. They scale with recovered nuclear yield (gamma
+    `r sprintf("%.2f", rx("L2/3 IT", "nuclear-encoded, at fixed nuclear yield")$gamma)`) and have no pathology
+    slope at fixed nuclear yield:
+    - L2/3 IT `r with(rx("L2/3 IT", "nuclear-encoded, at fixed nuclear yield"), f3(slope, se))`;
+    - EC IT `r with(rx("EC IT", "nuclear-encoded, at fixed nuclear yield"), f3(slope, se))`;
+    - Sub-CA1 `r with(rx("Sub-CA1", "nuclear-encoded, at fixed nuclear yield"), f3(slope, se))`.
+
+    Removing the programme itself from the yield reference changes nothing. Their share of nuclear UMIs is flat.
+  - **MT-encoded members.** The five MT-ND genes carry a median
+    `r sprintf("%.0f%%", 100 * mt_content$"MT-encoded share of programme UMIs"[mt_content$population == "L2/3 IT"])`
+    (L2/3 IT) to `r sprintf("%.0f%%", 100 * mt_content$"MT-encoded share of programme UMIs"[mt_content$population == "Sub-CA1"])`
+    (Sub-CA1) of the programme's UMIs. They scale weakly with nuclear yield (gamma
+    `r sprintf("%.2f", rx("L2/3 IT", "MT-encoded members, at fixed nuclear yield")$gamma)` in L2/3 IT) and rise with
+    pathology at fixed yield in all three populations:
+    - L2/3 IT `r with(rx("L2/3 IT", "MT-encoded members, at fixed nuclear yield"), f3(slope, se))`;
+    - Sub-CA1 `r with(rx("Sub-CA1", "MT-encoded members, at fixed nuclear yield"), f3(slope, se))`.
+
+    The same holds for all MT-encoded UMIs per nucleus. It holds with PMI, pH and RIN adjusted
+    (L2/3 IT `r with(rx("L2/3 IT", "all MT-encoded UMIs per nucleus (+ PMI, pH, RIN)"), f3(slope, se))`).
+  - **Sub-CA1.** In 10C its programme-level slope at fixed yield did not pass the multiple-testing threshold
+    (q `r fmt_p(prec$q[prec$population == "Sub-CA1" & prec$programme == "resp_chain_assembly"])`, n
+    `r rx("Sub-CA1", "programme, at fixed total yield")$n_rows` rows). Its MT-encoded members rise like those of the
+    other populations.
+  - **Relative scores.** In L2/3 IT the released relative score rises
+    (`r with(rx("L2/3 IT", "relative score, released set"), f3(slope, se))`). Without the MT-encoded genes it is
+    attenuated: `r with(rx("L2/3 IT", "relative score without MT-encoded genes"), f3(slope, se))`, and
+    `r with(rx("L2/3 IT", "relative score, nuclear-encoded normalization"), f3(slope, se))` with nuclear
+    normalization. Both intervals include 0, and the sign is kept. The MT-only diagnostic score carries the rise.
+- **What this does and does not establish.** The respiratory-chain observation is a property of how many
+  MT-encoded transcripts are captured per nucleus. It is not a property of nuclear-encoded complex-assembly gene
+  expression. This attenuation does **not** establish contamination. In nuclear preparations MT-encoded reads
+  can come from:
+  - mitochondria or cytoplasm carried over with the nucleus;
+  - ambient RNA;
+  - differences in mitochondrial transcription or mitochondrial content.
+
+  The rise survives PMI, pH and RIN, so those measured preservation variables do not explain it. Nor does it
+  establish mitochondrial dysfunction or adaptation. The local data cannot tell these sources apart.
+- **Biological explanations still open.** More mitochondrial transcript per captured nucleus in more affected
+  tissue: mitochondrial content, mtDNA transcription, or perinuclear mitochondria retained with the nucleus.
+- **Measurement explanations.** Nuclear integrity and the release or retention of cytoplasm differ with tissue
+  condition. Ambient RNA composition differs between dissections.
+- **Observations needed to tell them apart.** Nucleus-level MT fraction distributions (inside versus outside
+  cell calls, ambient estimates). mtDNA copy number or mitochondrial protein in the same tissue. Matched
+  whole-cell or spatial MT transcript measurements.
+
+**Comparison: chaperone-mediated folding persists, in L2/3 IT only.** This set has no MT-encoded member. In L2/3
+IT it rises at fixed yield under every yield reference
+(`r with(chx_("L2/3 IT", "at fixed nuclear yield"), f3(slope, se))` at fixed nuclear yield). It still rises with
+PMI, pH and RIN adjusted, and in both relative scores. In EC IT and Sub-CA1 it does not. Several genes contribute,
+led by CLU, HSP90AB1, HSPH1, HSPA8 and HSPA13, so it is not a single-gene effect. Persistence does not make it
+biological adaptation. Chaperone and heat-shock transcripts also respond to agonal state and ischaemia, which PMI,
+pH and RIN measure only partly. It stays a small, population-specific candidate.
+
+**Reconciliation with notebook 09.** Notebook 09 found that absolute programme UMIs per nucleus follow recovered
+yield. Its inverse relative synaptic-maintenance association was relative normalization of yield. Stage 10D
+agrees:
+
+- Nuclear-encoded programme members follow recovery (gamma about 1).
+- What looks like a programme-specific deviation in a relative representation can come from the representation.
+  In notebook 09 it was the normalization; here it is the MT-encoded genes inside a gene set.
+
+The one deviation that survives every representation is the small L2/3 IT chaperone deviation.
+
+# 3. What profile compression transfers
+
+## 3.1 What the existing analysis did and did not show
+
+```{r}
+#| label: transfer-existing
+ordering <- tibble(
+  quantity = c("Pearson r, registered slope vs reference yield (L2/3 IT supertypes)", "Pearson r, interneuron-implied vs registered slope (Stage 10C)",
+               "Pearson r, implied slope vs reference yield (exact if implied is linear in r)"),
+  value = c(cor(reg_l23$per$slope, reg_l23$per$ref_mean), imp_r, cor(imp$implied, imp$r)))
+ordering %>% show_table(caption = "Why the Stage 10C prediction r largely reproduces the registered ordering.", digits = 3)
+reg_exp <- read_csv(file.path(PROJECT_ROOT, "data/derivatives/sea-ad/cellular_specialization/registered_fa_supertype_heterogeneity.csv"), show_col_types = FALSE) %>% filter(hypothesis_id == "F-A.24")
+fx_ <- chal %>% select(model, n_obs, n_donors, df1, df2, F, p) %>% bind_rows(reg_exp %>% transmute(model = "registered F-A.24 (notebook 10 export)", n_obs, n_donors, df1, df2, F, p)) %>%
+  arrange(match(model, c("registered F-A.24 (notebook 10 export)", "registered (all rows)")))
+fx_ %>% show_table(caption = "MTG L2/3 IT supertype heterogeneity of the pathology slope (registered Wald F; df1 = supertypes - 1; df2 = the mixed model's donor-level df). The comparisons after a transformation use only rows from donors with an interneuron transformation.", digits = 3)
+fq <- function(m) fx_ %>% filter(model == m)
+dclaim("3.1", "reproduction",
+       "the registered F of Figure C4B ('registered (all rows)') equals the notebook 10 F-A.24 export (F, df1, df2, rows, donors)" =
+         isTRUE(all.equal(fq("registered (all rows)")$F, fq("registered F-A.24 (notebook 10 export)")$F, tolerance = 1e-8)) &
+         fq("registered (all rows)")$df1 == fq("registered F-A.24 (notebook 10 export)")$df1 & fq("registered (all rows)")$df2 == fq("registered F-A.24 (notebook 10 export)")$df2 &
+         fq("registered (all rows)")$n_obs == fq("registered F-A.24 (notebook 10 export)")$n_obs)
+dclaim("3.1", "description",
+       "the same-rows baseline has fewer rows than the registered test and a smaller F" =
+         fq("registered model, rows with an interneuron transformation")$n_obs < fq("registered (all rows)")$n_obs &
+         fq("registered model, rows with an interneuron transformation")$F < fq("registered (all rows)")$F,
+       "the implied slopes are an exact linear function of reference yield (|r| > 0.999)" = abs(cor(imp$implied, imp$r)) > 0.999,
+       "the registered slopes are themselves ordered by reference yield (|r| > 0.8), within 0.05 of the reported prediction r" =
+         abs(cor(reg_l23$per$slope, reg_l23$per$ref_mean)) > 0.8 & abs(abs(cor(reg_l23$per$slope, reg_l23$per$ref_mean)) - imp_r) < 0.05)
+```
+
+The Stage 10C prediction, r `r sprintf("%.2f", imp_r)`, is almost exactly the registered correlation between
+supertype slope and reference yield, `r sprintf("%.2f", abs(cor(reg_l23$per$slope, reg_l23$per$ref_mean)))` in
+magnitude. Under an affine log-yield model the implied slopes are a linear function of reference yield
+(r `r sprintf("%.3f", cor(imp$implied, imp$r))`). Any transformation whose slope falls with pathology would
+reproduce the ordering. The existing implementation therefore did **not** test the stronger question: does a
+donor's own interneurons predict that donor's excitatory profile better than pathology and preparation alone, or
+better than another donor's interneurons? The F statistics are reconciled in the table above: F-A.24 on all rows,
+and the smaller same-rows baseline against which the "after" F values are read.
+
+## 3.2 Donor-held-out prediction
+
+For each donor, the L2/3 IT profile is predicted without using that donor's L2/3 IT data. Everything that
+defines a prediction is estimated from the other donors:
+
+- depth and multiome coefficients;
+- reference profiles and their centres;
+- every calibration and covariate model.
+
+Each donor profile is decomposed on centred references:
+
+> y − r = level + κ · (r − centre) + departure
+
+Level is the general log-yield departure, κ the compression (κ < 0 compresses) and the departures the
+population-specific residuals. Errors are reported separately for the level and for the centred profile.
+
+The predictors are:
+
+1. **no donor information**: the mean donor;
+2. **pathology**: Global pTau PS, age, sex;
+3. **pathology + preservation + preparation**: adds PMI, pH, RIN, severe status, MTG multiome share, sort plan and
+   read depth;
+4. **the donor's own interneurons**: Sst and Pvalb, uncalibrated, or calibrated through a population-level
+   regression fitted on the other donors;
+5. **covariates + own interneurons**;
+6. **pairing nulls**: another donor's calibrated interneuron transformation, from any donor or from the 5 donors
+   most similar in pathology, preservation and age.
+
+```{r}
+#| label: transfer-folds
+TF <- cf_transfer_frame(st, D, CS_MIN_NUCLEI, CS_MIN_SUPERTYPE_DONORS)
+tres <- dcached("transfer_folds", bind_rows(parallel::mclapply(unique(TF$m0$donor_id), cf_transfer_fold, m0 = TF$m0, DV = TF$DV, mc.cores = N_CORES)))
+PRED <- c("no donor information (mean)", "pathology (Global pTau PS, age, sex)", "pathology + preservation + preparation", "own interneurons, uncalibrated",
+          "own interneurons, calibrated", "covariates + own interneurons", "another donor's interneurons (any)", "another donor's interneurons (5 most similar)")
+tsum <- tres %>% group_by(predictor) %>% summarise(donors = n(), `mean |level error|` = mean(abs_level), `centred RMSE` = mean(centred), `total RMSE` = mean(total),
+                                                   `mean |κ error|` = mean(abs_kap_err), .groups = "drop") %>% arrange(match(predictor, PRED))
+tsum %>% show_table(caption = sprintf("Held-out prediction of each donor's L2/3 IT supertype profile (MTG; %d donors with >= 3 L2/3 IT and >= 4 interneuron rows; log2 UMI per nucleus).", n_distinct(tres$donor_id)), digits = 3)
+COV <- "pathology + preservation + preparation"; OWN <- "own interneurons, calibrated"; BOTH <- "covariates + own interneurons"; SIM <- "another donor's interneurons (5 most similar)"
+pairs_t <- bind_rows(map_dfr(c("abs_level", "centred", "total", "abs_kap_err"), function(v) bind_rows(
+  cf_paired(tres, "pathology (Global pTau PS, age, sex)", "no donor information (mean)", v), cf_paired(tres, COV, "pathology (Global pTau PS, age, sex)", v),
+  cf_paired(tres, OWN, COV, v), cf_paired(tres, BOTH, COV, v), cf_paired(tres, OWN, SIM, v), cf_paired(tres, OWN, "no donor information (mean)", v))))
+pairs_t %>% filter(!(measure == "abs_kap_err" & b == SIM)) %>% transmute(comparison = paste(a, "−", b), measure, n, `mean paired difference` = sprintf("%+.4f [%+.4f, %+.4f]", mean_diff, lo, hi), `share of donors a better` = share_a_better) %>%
+  show_table(caption = "Paired donor-level differences in error (negative favours the first predictor; donor bootstrap 95%).", digits = 2)
+calib <- map_dfr(c(COV, OWN, BOTH, "own interneurons, uncalibrated", "pathology (Global pTau PS, age, sex)"), function(p) {
+  x <- tres %>% filter(predictor == p)
+  tibble(predictor = p, `level: calibration slope` = coef(lm(obs_lvl ~ pred_lvl, x))[2], `level: r` = cor(x$obs_lvl, x$pred_lvl),
+         `κ: calibration slope` = coef(lm(obs_kap ~ pred_kap, x))[2], `κ: r` = cor(x$obs_kap, x$pred_kap))
+})
+calib %>% show_table(caption = "Calibration: observed donor level and compression regressed on their held-out predictions (slope 1 = calibrated).", digits = 2)
+pq <- function(a, b, v) pairs_t %>% filter(a == !!a, b == !!b, measure == v)
+cq <- function(p) calib %>% filter(predictor == p)
+dclaim("3.2", "description",
+       "the donor's own calibrated interneurons predict the general level better than pathology + preservation + preparation (paired interval below 0)" = pq(OWN, COV, "abs_level")$hi < 0,
+       "and better than the 5 most similar donors' interneurons (interval below 0)" = pq(OWN, SIM, "abs_level")$hi < 0,
+       "for the centred profile, own interneurons add nothing beyond the covariates (paired interval includes 0)" = pq(OWN, COV, "centred")$lo < 0 & pq(OWN, COV, "centred")$hi > 0,
+       "for compression κ, own interneurons and the covariates predict about equally (|r difference| < 0.1; κ-error interval includes 0)" =
+         abs(cq(OWN)$`κ: r` - cq(COV)$`κ: r`) < 0.1 & pq(OWN, COV, "abs_kap_err")$lo < 0 & pq(OWN, COV, "abs_kap_err")$hi > 0,
+       "the calibrated level prediction from own interneurons is well calibrated (slope 0.8-1.2) and correlates r > 0.6" = cq(OWN)$`level: calibration slope` > 0.8 & cq(OWN)$`level: calibration slope` < 1.2 & cq(OWN)$`level: r` > 0.6,
+       "pathology alone does not predict the level better than no donor information (interval includes 0)" =
+         pq("pathology (Global pTau PS, age, sex)", "no donor information (mean)", "abs_level")$lo < 0 & pq("pathology (Global pTau PS, age, sex)", "no donor information (mean)", "abs_level")$hi > 0)
+```
+
+```{r}
+#| label: fig-transfer
+#| fig-width: 7.1
+#| fig-height: 5.6
+pe <- tsum %>% select(predictor, `mean |level error|`, `centred RMSE`) %>% pivot_longer(-predictor, names_to = "measure") %>%
+  mutate(predictor = factor(predictor, rev(PRED)), kind = case_when(str_starts(predictor, "own|covariates \\+") ~ "own interneurons", str_starts(predictor, "another") ~ "pairing null", TRUE ~ "no interneurons"))
+pA <- ggplot(pe, aes(value, predictor, fill = kind)) + geom_col(width = 0.65) + facet_wrap(~ measure, scales = "free_x") +
+  scale_fill_manual(values = c(`own interneurons` = CAT4[2], `pairing null` = "#b8b8b8", `no interneurons` = "#9bb7e0"), name = NULL) +
+  labs(x = "mean over held-out donors (log2)", y = NULL, title = "Held-out error: level and centred profile") + theme(legend.position = "bottom", axis.text.y = element_text(size = 6))
+cal_ <- tres %>% filter(predictor %in% c(COV, OWN)) %>% mutate(predictor = factor(predictor, c(COV, OWN)))
+pB <- ggplot(cal_, aes(pred_lvl, obs_lvl, colour = predictor)) + geom_abline(colour = MUTED, linewidth = 0.3, linetype = 2) + geom_point(size = 0.9, alpha = 0.8) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.6) + scale_colour_manual(values = setNames(c("#7f9fd0", CAT4[2]), c(COV, OWN)), name = NULL) +
+  labs(x = "predicted level", y = "observed level", title = "Level: donor-specific transfer") + theme(legend.position = "bottom") + guides(colour = guide_legend(nrow = 2))
+pC <- ggplot(cal_, aes(pred_kap, obs_kap, colour = predictor)) + geom_abline(colour = MUTED, linewidth = 0.3, linetype = 2) + geom_point(size = 0.9, alpha = 0.8) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.6) + scale_colour_manual(values = setNames(c("#7f9fd0", CAT4[2]), c(COV, OWN)), name = NULL) +
+  labs(x = "predicted κ", y = "observed κ", title = "Compression: no gain over covariates") + theme(legend.position = "bottom") + guides(colour = guide_legend(nrow = 2))
+fig_d2 <- plot_grid(pA, plot_grid(pB, pC, nrow = 1, labels = c("B", "C"), label_size = 9), ncol = 1, rel_heights = c(1, 1.05), labels = c("A", ""), label_size = 9)
+dv_fig(fig_d2, "figD2_profile_transfer", 180, 150)
+fig_d2
+```
+
+**Observation D2: what transfers between neuronal populations is mainly the donor's general yield level.
+Compression is predicted about as well by pathology and preparation.**
+
+- **General level: donor-specific transfer.** A donor's own interneurons predict the general level of that
+  donor's L2/3 IT yield (calibrated r `r sprintf("%.2f", cq(OWN)$"level: r")`, calibration slope
+  `r sprintf("%.2f", cq(OWN)$"level: calibration slope")`). Pathology, preservation and preparation do much worse
+  (r `r sprintf("%.2f", cq(COV)$"level: r")`). The paired level-error difference is
+  `r with(pq(OWN, COV, "abs_level"), sprintf("%+.3f [%+.3f, %+.3f]", mean_diff, lo, hi))` log2. Own interneurons
+  also beat the interneurons of the most similar donors
+  (`r with(pq(OWN, SIM, "abs_level"), sprintf("%+.3f [%+.3f, %+.3f]", mean_diff, lo, hi))`), so the level is
+  specific to the specimen or donor. It is not a generic property of donors with similar pathology or
+  preservation.
+- **Centred profile and compression: no additional transfer.** For the centred L2/3 IT profile, own interneurons
+  add nothing beyond the covariates (centred RMSE difference
+  `r with(pq(OWN, COV, "centred"), sprintf("%+.4f [%+.4f, %+.4f]", mean_diff, lo, hi))`). Compression κ is
+  predicted equally well by own interneurons (r `r sprintf("%.2f", cq(OWN)$"κ: r")`) and by the covariates
+  (r `r sprintf("%.2f", cq(COV)$"κ: r")`). Combining them helps little (r `r sprintf("%.2f", cq(BOTH)$"κ: r")`).
+  Most of the centred error is in the population-specific departures, which no predictor reduces much.
+- **Three components, kept apart.**
+  - **General pathology-associated compression** is real in MTG: it is the source of the registered ordering.
+  - **Quantitative transfer across neuronal populations** holds strongly for the level and modestly for κ.
+  - **Additional donor- or specimen-specific transfer** is established for the level, not for the compression.
+- **Revision of Stage 10C (O-C9).** "The supertype specialization is a donor-level compression shared with the
+  interneurons" stands as a description of the ordering. The evidence that it is a donor-specific transfer
+  rested on the r = 0.85 ordering, which any pathology-linked compression reproduces. The compression is better
+  described as a general, pathology- and preparation-associated property of MTG profiles. What a donor's
+  interneurons carry specifically is the overall yield level of that specimen.
+- **Not established.** The compression is not shown to be a technical artifact, and compression-adjusted
+  residuals are not shown to be pure biology.
+
+# 4. Compression across the sampling hierarchy
+
+Donor × region components were computed from every neuronal supertype of a region with ≥ 20 nuclei in ≥ 20
+donors (L2/3 IT, Sst and Pvalb in neocortex; also EC IT in MEC and LEC; Sub-CA1, CA2-4 and DG in HIP). Each region
+uses its own leave-donor-out reference. Library components use the same references, from each library's own
+supertype rows.
+
+```{r}
+#| label: hierarchy-regions
+NPOP <- c("L2/3 IT", "Sst", "Pvalb", "EC IT", "Sub-CA1", "CA2-4", "DG")
+REGS <- c("MTG", "DFC", "STG", "ITG", "FI", "AnG", "V1C", "MEC", "LEC", "HIP")
+RF <- dcached("region_frames", map(setNames(REGS, REGS), ~ cf_region_frame(st, .x, NPOP, CS_MIN_NUCLEI, CS_MIN_SUPERTYPE_DONORS)))
+rprep <- imap_dfr(RF, ~ .x %>% group_by(donor_id) %>% summarise(multiome = stats::weighted.mean(frac_multiome, n_nuclei), planned_neun = stats::weighted.mean(planned_neun, n_nuclei, na.rm = TRUE), .groups = "drop") %>% mutate(region = .y))
+RC <- imap_dfr(RF, ~ cf_components(.x, 6) %>% mutate(region = .y)) %>% select(-set) %>% left_join(rprep, by = c("donor_id", "region")) %>%
+  left_join(D %>% transmute(donor_id, zgp, age, male, severe = as.numeric(severe), pmi, brain_ph, rin), by = "donor_id")
+reg_tab <- RC %>% group_by(region) %>% group_modify(function(x, k) {
+  f <- summary(lm(kap ~ zgp + age + male, x))$coef
+  tibble(donors = nrow(x), `supertypes (median rows)` = median(x$n), `reference range (median SD)` = median(x$rc_sd), `κ SD` = sd(x$kap), `median κ SE` = median(x$kap_se),
+         `κ reliability` = 1 - mean(x$kap_se^2) / var(x$kap), `κ per SD Global pTau PS` = f3(f["zgp", 1], f["zgp", 2]), p = f["zgp", 4])
+}) %>% ungroup() %>% arrange(match(region, REGS))
+reg_tab %>% show_table(caption = "Donor x region profile components by region (all neuronal supertypes of the region; age and sex adjusted pathology slope of κ, OLS). Reliability = 1 - mean(SE²) / var(κ).", digits = 3)
+RCr <- RC %>% group_by(region) %>% mutate(k_res = resid(lm(kap ~ zgp + age + male)), l_res = resid(lm(lvl ~ zgp + age + male))) %>% ungroup()
+Wk <- RCr %>% select(donor_id, region, k_res) %>% pivot_wider(names_from = region, values_from = k_res)
+cmk <- cor(as.matrix(Wk[-1])[, REGS], use = "pair")
+icc_k <- cs_icc(RCr$k_res, RCr$donor_id); icc_l <- cs_icc(RCr$l_res, RCr$donor_id)
+rel_k <- RC %>% group_by(region) %>% summarise(rel = 1 - mean(kap_se^2) / var(kap), .groups = "drop")
+icc_k_v1 <- with(RCr %>% filter(region != "V1C"), cs_icc(k_res, donor_id))
+cross <- tibble(quantity = c("ICC across regions, κ at fixed pathology", "ICC across regions, κ at fixed pathology (without V1C)", "ICC across regions, level at fixed pathology",
+                             "median between-region r of κ residuals (pairs without V1C)", "median between-region r of κ residuals (pairs with V1C)", "median κ reliability (regions)"),
+                value = c(icc_k[["icc"]], icc_k_v1[["icc"]], icc_l[["icc"]], median(cmk[setdiff(REGS, "V1C"), setdiff(REGS, "V1C")][upper.tri(cmk[setdiff(REGS, "V1C"), setdiff(REGS, "V1C")])]),
+                          median(cmk["V1C", setdiff(REGS, "V1C")]), median(rel_k$rel)))
+cross %>% show_table(caption = "Repeatability of the donor components across regions of the same donor (residuals on Global pTau PS, age, sex within region).", digits = 3)
+rt <- function(r) reg_tab %>% filter(region == r)
+dclaim("4.1", "description",
+       "κ falls with Global pTau PS in MTG (p < 0.01), rises in MEC (p < 0.05) and has p > 0.05 in DFC, STG, ITG, AnG, V1C, LEC and HIP" =
+         rt("MTG")$p < 0.01 & str_starts(rt("MTG")$`κ per SD Global pTau PS`, "-") & rt("MEC")$p < 0.05 & str_starts(rt("MEC")$`κ per SD Global pTau PS`, "\\+") &
+         all(reg_tab$p[reg_tab$region %in% c("DFC", "STG", "ITG", "AnG", "V1C", "LEC", "HIP")] > 0.05),
+       "at fixed pathology, κ is repeatable across a donor's regions (ICC > 0.2), and V1C does not share it (median r with other regions < 0.1)" =
+         icc_k[["icc"]] > 0.2 & median(cmk["V1C", setdiff(REGS, "V1C")]) < 0.1,
+       "the hippocampal κ is the least reliable (reliability < 0.4)" = rel_k$rel[rel_k$region == "HIP"] < 0.4 & rel_k$rel[rel_k$region == "HIP"] == min(rel_k$rel))
+```
+
+```{r}
+#| label: hierarchy-covariates
+hx_fit <- function(v) {
+  d <- RC %>% filter(!is.na(planned_neun)) %>% mutate(across(c(age, pmi, brain_ph, rin, multiome, planned_neun), ~ .x - mean(.x)))
+  X <- cbind(stats::model.matrix(~ 0 + region, d), zgp = d$zgp, age = d$age, male = d$male, PMI = d$pmi, pH = d$brain_ph, RIN = d$rin, severe = d$severe,
+             `multiome share` = d$multiome, `planned NeuN+ share` = d$planned_neun)
+  f <- ba_lmm(d[[v]], X, d$donor_id); tm <- c("zgp", "PMI", "pH", "RIN", "severe", "multiome share", "planned NeuN+ share")
+  tibble(component = v, term = tm, estimate = f$coef[tm], se = f$se[tm], p = 2 * stats::pt(-abs(f$coef[tm] / f$se[tm]), f$df), n = f$n, donors = f$n_donors)
+}
+hcov <- dcached("hierarchy_covariates", bind_rows(hx_fit("kap"), hx_fit("lvl")))
+hcov %>% transmute(component = recode(component, kap = "κ (compression)", lvl = "level"), term, n, donors, estimate = f3(estimate, se), p) %>%
+  show_table(caption = "Donor x region components on pathology, preservation, severe status and preparation jointly (region fixed effects, donor random effect; REML). Per unit: SD Global pTau PS, hour PMI, pH unit, RIN unit, severe vs not, share 0-1.", digits = 4)
+hc <- function(v, t) hcov %>% filter(component == v, term == t)
+dclaim("4.2", "description",
+       "pooled over regions, neither κ nor the level has a Global pTau PS association with p < 0.05 once region, preservation and preparation are in the model" =
+         hc("kap", "zgp")$p > 0.05 & hc("lvl", "zgp")$p > 0.05)
+```
+
+```{r}
+#| label: hierarchy-libraries
+LC <- dcached("library_components", imap_dfr(RF, function(f, rg) cf_library_components(lib, f, CS_MIN_NUCLEI, 6) %>% mutate(region = rg)))
+li <- lib %>% distinct(library_prep, donor_id, brain_region, method, facs_plan, planned_neun)
+LC <- LC %>% left_join(li, by = c("donor_id", "library_prep", "region" = "brain_region"))
+m2l <- LC %>% group_by(donor_id, region) %>% filter(n() >= 2) %>% ungroup() %>% mutate(sample = paste(donor_id, region))
+lw <- m2l %>% group_by(sample) %>% summarise(v_k = var(kap), se2 = mean(kap_se^2), .groups = "drop")
+co_pairs <- function(var_, min_samples = 5) {
+  m2l %>% filter(!is.na(.data[[var_]])) %>% group_by(sample) %>% summarise(lv = list(sort(unique(.data[[var_]]))), .groups = "drop") %>% filter(lengths(lv) >= 2) %>%
+    mutate(pr = map(lv, ~ combn(.x, 2, paste, collapse = "|"))) %>% unnest(pr) %>% count(pr) %>% filter(n >= min_samples) %>% pull(pr) %>% str_split("\\|")
+}
+paired_lib <- function(var_, lev) {
+  m2l %>% group_by(sample) %>% filter(n_distinct(.data[[var_]]) >= 2) %>% group_by(sample, g = .data[[var_]]) %>% summarise(k = mean(kap), l = mean(lvl), .groups = "drop") %>%
+    filter(g %in% lev) %>% group_by(sample) %>% filter(n() == 2) %>% summarise(dk = k[g == lev[2]] - k[g == lev[1]], dl = l[g == lev[2]] - l[g == lev[1]], .groups = "drop") %>%
+    summarise(contrast = paste(lev[2], "−", lev[1]), samples = n(), `κ difference` = sprintf("%+.3f ± %.3f", mean(dk), sd(dk) / sqrt(n())),
+              `level difference` = sprintf("%+.3f ± %.3f", mean(dl), sd(dl) / sqrt(n())), p_k = if (n() > 2) t.test(dk)$p.value else NA_real_, p_l = if (n() > 2) t.test(dl)$p.value else NA_real_)
+}
+lib_tab <- tibble(quantity = c("library components (>= 6 supertype rows)", "dissections with >= 2 such libraries", "ICC of κ, libraries of the same dissection",
+                               "ICC of level, libraries of the same dissection", "mean within-dissection variance of κ", "mean estimation variance of κ (SE²)"),
+                  value = c(nrow(LC), n_distinct(m2l$sample), cs_icc(m2l$kap, m2l$sample)[["icc"]], cs_icc(m2l$lvl, m2l$sample)[["icc"]], mean(lw$v_k), mean(lw$se2)))
+lib_tab %>% show_table(caption = "Repeated libraries from the same dissection (donor x region sample).", digits = 3)
+meths <- sort(unique(LC$method))
+plib <- bind_rows(map_dfr(co_pairs("method"), ~ paired_lib("method", c(setdiff(.x, "10xMulti"), intersect(.x, "10xMulti"))) %>% mutate(factor = "chemistry")), map_dfr(co_pairs("facs_plan"), ~ paired_lib("facs_plan", .x) %>% mutate(factor = "sort plan"))) %>% relocate(factor)
+plib %>% show_table(caption = "Paired within-dissection comparisons of library components, for every pair of chemistries or sort plans that co-occur in >= 5 dissections (mean ± SE over dissections; one-sample t).", digits = 3)
+sort_pairs_any <- m2l %>% filter(!is.na(facs_plan)) %>% group_by(sample) %>% summarise(k = n_distinct(facs_plan), .groups = "drop") %>% summarise(n = sum(k >= 2)) %>% pull(n)
+samp <- RC %>% count(donor_id, region) %>% nrow()
+dclaim("4.3", "description",
+       "κ is repeatable across libraries of the same dissection (ICC > 0.5)" = lib_tab$value[3] > 0.5,
+       "the within-dissection variance of κ does not exceed its estimation variance" = lib_tab$value[5] <= lib_tab$value[6],
+       "the level is less repeatable across libraries than κ" = lib_tab$value[4] < lib_tab$value[3],
+       "between dissections κ rises with multiome share (p < 0.05), while within dissections multiome libraries do not have higher κ (paired mean < 0)" =
+         hc("kap", "multiome share")$p < 0.05 & hc("kap", "multiome share")$estimate > 0 &
+         as.numeric(str_extract(plib$`κ difference`[plib$contrast == "10xMulti − 10Xv3.1"], "^[+-][0-9.]+")) < 0,
+       "the level falls with PMI and severe status and rises with RIN (p < 0.05)" = hc("lvl", "PMI")$p < 0.05 & hc("lvl", "PMI")$estimate < 0 & hc("lvl", "severe")$p < 0.05 & hc("lvl", "severe")$estimate < 0 & hc("lvl", "RIN")$p < 0.05 & hc("lvl", "RIN")$estimate > 0)
+dclaim("4.4", "assertion",
+       "the release has one dissection (sample) per donor x region, so distinct dissections of the same donor and region cannot be compared" =
+         read_csv(file.path(PROJECT_ROOT, "data/derivatives/sea-ad/cellular_specialization/sampling_hierarchy.csv"), show_col_types = FALSE) %>%
+           filter(str_starts(quantity, fixed("samples (donor x region"))) %>% pull(n) == nrow(lib %>% distinct(donor_id, brain_region)))
+```
+
+```{r}
+#| label: fig-hierarchy
+#| fig-width: 7.1
+#| fig-height: 5.2
+pr_ <- reg_tab %>% mutate(est = as.numeric(str_extract(`κ per SD Global pTau PS`, "^[+-][0-9.]+")), se = as.numeric(str_extract(`κ per SD Global pTau PS`, "[0-9.]+$")), region = factor(region, rev(REGS)))
+pA <- ggplot(pr_, aes(est, region)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) + geom_pointrange(aes(xmin = est - 1.96 * se, xmax = est + 1.96 * se), colour = INK, size = 0.2, linewidth = 0.45) +
+  labs(x = "κ per SD Global pTau PS (95%)", y = NULL, title = "κ vs pathology, by region")
+hm <- as_tibble(cmk, rownames = "a") %>% pivot_longer(-a, names_to = "b", values_to = "r") %>% mutate(a = factor(a, REGS), b = factor(b, rev(REGS)))
+pB <- ggplot(hm, aes(a, b, fill = r)) + geom_tile(colour = "white", linewidth = 0.3) + geom_text(aes(label = if_else(a != b, sprintf("%.1f", r), "")), size = 1.7, colour = INK) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, limits = c(-1, 1), name = "r") +
+  labs(x = NULL, y = NULL, title = "κ at fixed pathology: between-region r") + theme(axis.text.x = element_text(angle = 45, hjust = 1, size = 6), axis.text.y = element_text(size = 6), panel.grid = element_blank(), axis.line = element_blank(), legend.key.height = unit(4, "mm"))
+lw2 <- m2l %>% group_by(sample) %>% mutate(i = row_number()) %>% filter(i <= 2) %>% select(sample, i, kap) %>% pivot_wider(names_from = i, values_from = kap, names_prefix = "lib")
+pC <- ggplot(lw2, aes(lib1, lib2)) + geom_abline(colour = MUTED, linewidth = 0.3, linetype = 2) + geom_point(size = 0.8, alpha = 0.7, colour = CAT4[1]) +
+  labs(x = "κ, first library", y = "κ, second library", title = "Same dissection, two libraries")
+fig_d3 <- plot_grid(pA, pB, pC, nrow = 1, rel_widths = c(0.8, 1.15, 0.9), labels = c("A", "B", "C"), label_size = 9)
+dv_fig(fig_d3, "figD3_compression_hierarchy", 180, 72)
+fig_d3
+```
+
+**Observation D3: compression is a repeatable donor-level property whose pathology association is regional. It is
+not a brain-wide pathology effect.**
+
+- **Directly observed.**
+  - **Pathology association by region.** κ falls with Global pTau PS in MTG
+    (`r rt("MTG")$"κ per SD Global pTau PS"`) and FI. It rises in MEC (`r rt("MEC")$"κ per SD Global pTau PS"`).
+    Elsewhere it is flat.
+  - **A donor property at fixed pathology.** κ is repeatable across a donor's regions
+    (ICC `r sprintf("%.2f", icc_k[["icc"]])`; median between-region r
+    `r sprintf("%.2f", cross$value[4])` without V1C). V1C does not share it.
+  - **Libraries of the same dissection.** κ agrees closely between them (ICC
+    `r sprintf("%.2f", lib_tab$value[3])`). The between-library variance is no larger than the estimation
+    variance. The level is less repeatable across libraries (ICC `r sprintf("%.2f", lib_tab$value[4])`).
+  - **Pooled over regions.** With region, PMI, pH, RIN, severe status, multiome share and sort plan in the model,
+    neither κ nor the level keeps a Global pTau PS association.
+  - **Preservation and severe status.** The level falls with PMI
+    (`r with(hc("lvl", "PMI"), f3(estimate, se))` per hour) and in severely affected donors
+    (`r with(hc("lvl", "severe"), f3(estimate, se))`), and rises with RIN (`r with(hc("lvl", "RIN"), f3(estimate, se))`).
+  - **Chemistry: the two levels disagree.** Between dissections κ is higher where more of the libraries are
+    multiome (`r with(hc("kap", "multiome share"), f3(estimate, se))` per unit share). Within the
+    `r plib$samples[plib$contrast == "10xMulti − 10Xv3.1"]` dissections that have both chemistries, the multiome
+    libraries have, if anything, lower κ (`r plib$"κ difference"[plib$contrast == "10xMulti − 10Xv3.1"]`). So the
+    between-dissection association is not a chemistry effect on the same tissue; it reflects which donors and
+    regions were profiled with multiome. Within dissections, high-throughput v3.1 libraries have a much higher
+    level than multiome libraries (`r plib$"level difference"[plib$contrast == "10xMulti − 10xV3.1_HT"]` for
+    multiome − HT, `r plib$samples[plib$contrast == "10xMulti − 10xV3.1_HT"]` dissections). This is one reason the
+    level is a property of the library and the specimen, not of the donor alone.
+  - **Sort plan.** Within-dissection sort-plan contrasts are too few to test (`r sort_pairs_any` dissections
+    with libraries of two plans).
+- **Region composition matters.** Each region's populations and reference range differ: MEC includes EC IT, HIP
+  has only about 7 eligible supertypes. So "κ" is not the same quantity in every region.
+- **Sampling levels that cannot be examined.** Distinct dissections of the same donor and region: the release
+  has one sample per donor × region.
+- **Interpretation.** Compression is consistent with a property of the specimen or donor that the same
+  dissection reproduces. It is shared by most regions of a donor and only partly aligned with pathology, and
+  that alignment is regional. It is not shown to be technical, and not shown to be biological.
+
+# 5. Consolidated interpretations
+
+## 5.1 Pathology references
+
+```{r}
+#| label: references
+dec3 <- dec %>% filter(ph %in% names(PHEN06)[1:5]) %>% group_by(ph, model) %>%
+  summarise(n = sum(!is.na(remaining)), v_m2 = var(z2[!is.na(remaining)]), `var(absorbed)/var(M2)` = var(absorbed, na.rm = TRUE) / v_m2,
+            `var(remaining)/var(M2)` = var(remaining, na.rm = TRUE) / v_m2, `2 cov/var(M2)` = 2 * cov(absorbed, remaining, use = "complete") / v_m2,
+            `1 - r²(M2, remaining)` = 1 - cor(z2, remaining, use = "complete")^2, .groups = "drop") %>% select(-v_m2) %>%
+  left_join(CC_REFS %>% select(model, relation_to_M2), by = "model")
+dec3 %>% filter(model %in% c("M1", "M3", "M4", "C_glob_quad", "S_braak", "A_late")) %>% arrange(relation_to_M2, model, ph) %>%
+  show_table(caption = "Exact three-term decomposition of the M2 phenotype's variance (the three middle columns sum to 1). 1 - r² is the share of M2 variance not linearly shared with the phenotype under the reference.", digits = 3)
+d3 <- function(m, p) dec3 %>% filter(model == m, ph == p)
+dclaim("5.1", "reproduction",
+       "the three-term decomposition sums to 1 for every reference and phenotype (|error| < 1e-8)" =
+         max(abs(dec3$`var(absorbed)/var(M2)` + dec3$`var(remaining)/var(M2)` + dec3$`2 cov/var(M2)` - 1)) < 1e-8,
+       "the C1 ratio agrees with var(absorbed)/var(M2) on the rows with a remaining phenotype (|difference| < 0.02)" =
+         max(abs(dec_sum %>% filter(ph %in% names(PHEN06)[1:5]) %>% arrange(ph, model) %>% pull(share_absorbed) -
+                 dec3 %>% arrange(ph, model) %>% pull(`var(absorbed)/var(M2)`)), na.rm = TRUE) < 0.02)
+dclaim("5.1", "description",
+       "for M1 (replaces M2), the covariance term is negative for CASI and memory, so var(absorbed)/var(M2) is not a share" = d3("M1", "CASI")$`2 cov/var(M2)` < 0 & d3("M1", "memory")$`2 cov/var(M2)` < 0)
+roles <- tribble(~reference, ~role, ~`question it answers`, ~`do not use it for`,
+  "M2 (Global pTau PS + PS²)", "primary challenge reference", "how a donor's cognition departs from what its overall tau progression predicts", "questions about co-pathology burden",
+  "M1 (original MTG CPS)", "complementary; contains tissue integrity", "departure from what MTG pathology including cellular loss predicts", "conditioning any tissue-substrate (NeuN, yield, morphology) analysis: it absorbs them",
+  "M3 (M2 + Aβ, LATE, arteriolosclerosis, LBD)", "complementary co-pathology reference", "departure beyond tau and the measured co-pathologies", "interpreting co-pathology-sensitive markers (HIP MG4) as tau-specific",
+  "released CPS / PS", "released progression scores", "progression as the consortium defines it", "a fitted resilience reference without stating which")
+roles %>% show_table(caption = "Roles of the pathology references kept after Stage 10D.")
+```
+
+M2 stays the primary pathological challenge reference. M1 and M3 are kept as complementary references because
+they answer different questions (table above).
+
+How to read Figure C1:
+
+- **The plotted ratio.** For an extending reference, var(absorbed) / var(M2) roughly measures what the broader
+  reference takes from M2. For a replacing reference (M1, M5, the S and C models) the absorbed and remaining
+  parts covary, and the ratio is not a variance share.
+- **M1's covariance.** For M1 the covariance term is negative for CASI and memory, so the ratio overstates what
+  is "absorbed". The quantity to report is 1 − r²(M2, remaining).
+- **Panel B.** Its partial rank correlations of features with the absorbed and remaining parts do not add up to
+  the M2 correlation. They show where an association sits, not a covariance decomposition.
+
+## 5.2 What each measurement observes
+
+PMI, pH and RIN are kept as standard **sensitivity** variables. They are not universal causal adjustments: they
+can be consequences of agonal state and disease, as well as causes of measurement variation. Results are
+reported with and without them.
+
+```{r}
+#| label: constructs
+constructs <- tribble(~construct, ~`what observes it here`, ~`what it is not`,
+  "specimen preservation", "PMI, brain pH, RIN; the severely affected status (low RIN, low pH)", "a direct measure of neuronal state",
+  "neuronal immunoreactivity", "NeuN+ density and NeuN+ profile area (QNP); NeuN-based sorting", "neuronal number: tracks PMI, pH and RIN, and LATE only through preservation",
+  "neuronal abundance", "nucleus density and the NeuN+ / nucleus ratio in the same sections; snRNA-seq composition (CLR)", "a census: segmentation and sorting define the counts",
+  "tissue geometry", "MRI volumes (cm³, one hemisphere), QNP section areas", "cell number or cell state",
+  "molecular recovery", "transcript yield per nucleus; MT-encoded UMIs per nucleus; profile level, compression and departures", "transcriptional output in vivo: capture, integrity and nuclear isolation enter every count",
+  "biological condition", "programmes at fixed recovered yield; glial states (MG4)", "established without a measurement explanation being excluded")
+constructs %>% show_table(caption = "Constructs kept apart in notebook 10's final interpretation.")
+```
+
+## 5.3 Hippocampal nuclei and NeuN+ density as one measurement
+
+Stage 10C found higher haematoxylin nucleus density in CA1, Sub and EC with both hippocampal AT8 and pTDP-43,
+while NeuN+ density did not change. Here the two are modelled jointly from the same sections. The difference
+between their slopes is the slope of the log NeuN+ / nucleus ratio, and it is tested directly. The two counts
+come from different segmentations, so the ratio is not a strict proportion: it exceeds 1 in a few donors.
+
+```{r}
+#| label: hip-ratio
+hr <- dcached("hip_ratio", map_dfr(c("CA1", "Sub", "EC"), ~ cf_hip_ratio(hsf, ids, Xs, TAUH, TDPH, .x)))
+hr %>% mutate(estimate = sprintf("%+.3f [%+.3f, %+.3f]", estimate, lo, hi)) %>% select(subfield, n, exposure, measure, estimate) %>%
+  pivot_wider(names_from = measure, values_from = estimate) %>% rename(`log10 NeuN+ density` = neun, `log10 nucleus density` = nuclei, `log10 NeuN+ / nucleus (difference)` = ratio) %>%
+  show_table(caption = "Joint model per subfield: log10 densities on standardised hippocampal AT8 and pTDP-43 (+ age, sex); donor bootstrap 95%. The ratio column is the NeuN+ slope minus the nucleus slope.")
+hq <- function(s, e, m) hr %>% filter(subfield == s, exposure == e, measure == m)
+ratio_excl <- sum(hr$measure == "ratio" & (hr$lo > 0 | hr$hi < 0))
+prec_ratio <- hr %>% filter(measure != "ratio") %>% group_by(measure) %>% summarise(w = median(hi - lo), .groups = "drop")
+dclaim("5.3", "description",
+       "nucleus density rises with AT8 in all three subfields (intervals above 0)" = all(sapply(c("CA1", "Sub", "EC"), function(s) hq(s, "AT8", "nuclei")$lo > 0)),
+       "nucleus density also rises with pTDP-43 in all three subfields (intervals above 0)" = all(sapply(c("CA1", "Sub", "EC"), function(s) hq(s, "pTDP-43", "nuclei")$lo > 0)),
+       "no NeuN+ density slope has an interval excluding 0" = !any(hr$lo[hr$measure == "neun"] > 0 | hr$hi[hr$measure == "neun"] < 0),
+       "no NeuN+ - nucleus slope difference (log ratio) excludes 0: the discordance is not a supported difference between slopes" = ratio_excl == 0,
+       "the NeuN+ slopes are at least 4 times less precise than the nucleus slopes (median interval width)" = prec_ratio$w[prec_ratio$measure == "neun"] > 4 * prec_ratio$w[prec_ratio$measure == "nuclei"])
+```
+
+**Observation D4: higher nucleus density is supported; a NeuN+ / nucleus discordance is not.**
+
+- **Directly observed.** In the joint model, nucleus density rises with hippocampal AT8 and with pTDP-43 in CA1,
+  Sub and EC; every interval is above 0. NeuN+ density shows no slope. However, none of the six NeuN+ − nucleus
+  slope differences (the log ratio) excludes 0 (for example CA1, AT8:
+  `r with(hq("CA1", "AT8", "ratio"), sprintf("%+.3f [%+.3f, %+.3f]", estimate, lo, hi))` log10 per SD).
+- **Why.** The NeuN+ slopes are far less precise: the median interval is
+  `r sprintf("%.2f", prec_ratio$w[prec_ratio$measure == "neun"])` log10 wide for NeuN+ and
+  `r sprintf("%.2f", prec_ratio$w[prec_ratio$measure == "nuclei"])` for nuclei. "Nuclei up, NeuN+ flat" is
+  therefore a difference in significance and precision. It is not a demonstrated difference in how the two
+  densities respond. The Stage 10C wording, "unchanged NeuN+ density", is replaced by "no supported change in
+  NeuN+ density".
+- **What remains.** More nuclei per area with both pathologies, and a NeuN+ response that these data cannot
+  determine.
+
+If a discordance were established, the candidate processes would be:
+
+- more non-neuronal nuclei: gliosis or inflammatory infiltration;
+- tissue shrinkage concentrating all nuclei, with neurons lost or less immunoreactive at the same time;
+- loss of NeuN immunoreactivity in surviving neurons.
+
+The data here cannot separate them. The observation needed is a cell-type-resolved count in the same sections,
+for example Iba1, GFAP and Olig2 nuclei, or a second neuronal marker, with precision enough to bound the NeuN+
+response.
+
+## 5.4 Tau and TDP-43, cognition and specificity
+
+- **Tau and TDP-43.** The convergent-response hypothesis is kept. Hippocampal tau and pTDP-43 vary nearly
+  independently at fixed overall progression, and both are followed by higher nucleus density and higher HIP
+  MG4, with no supported change in NeuN+ density. This is not a claim that the two are biologically equivalent, nor that their
+  effects are independent: the snRNA-seq subset is too small to test an interaction, and the one marginal
+  difference (HIP shared yield) did not survive Global pTau PS.
+- **Molecular and cognitive.** The negative molecular–cognitive findings are retained as results. At fixed
+  progression, cellular programme state and supertype composition did not track the cognitive phenotypes or
+  their contrasts beyond chance (Stage 10C, O-C11 and O-C12).
+- **The functional-specificity simulation.** It concerns the implemented representations: three anatomical
+  systems (MTL, temporal, frontal) from regional MRI and NeuN+ density, three cognitive levels and contrasts. It
+  also concerns the specified effect sizes (anatomical R² 0.15) and the NB06 reliabilities. It shows that a
+  strong mapping between those representations would usually have been detected and a partial one would not.
+  It does not establish the absence of finer-scale functional specificity, for example laminar, subfield or
+  circuit-level specificity, or specificity carried by measures not represented here.
+
+# 6. The scientific and computational record
+
+```{r}
+#| label: record
+kind_of <- function(claim) case_when(str_detect(claim, regex("reproduc|exactly|identical|unchanged|equals|sums to|matches the", ignore_case = TRUE)) ~ "reproduction",
+                                     TRUE ~ "description")
+register <- bind_rows(
+  REG_CLAIMS %>% transmute(stage = "registered (10s/10)", section, claim, holds, kind = kind_of(claim)),
+  REVIEW_CLAIMS %>% transmute(stage = "10A-10B (10r)", section, claim, holds, kind = kind_of(claim)),
+  CCLAIMS %>% transmute(stage = "10C (10c)", section, claim, holds, kind = kind_of(claim)))
+register %>% count(stage, kind) %>% pivot_wider(names_from = kind, values_from = n, values_fill = 0) %>%
+  show_table(caption = "Checked statements of the earlier stages by kind (classified retrospectively by wording). None is a prospective hypothesis: the registered hypotheses' outcomes, including nulls, are registered results in the notebook 10 exports and never halted a render.")
+posthoc <- tribble(~stage, ~section, ~`original statement`, ~`revised statement`, ~reason,
+  "10C", "4.2", "no outcome's AT8 - pTDP-43 difference excludes 0 (age, sex)", "only HIP shared yield has an AT8 - pTDP-43 difference that excludes 0 (age, sex), and no outcome does with Global pTau PS",
+  "the data contradicted the first wording (HIP shared yield, n 40, +0.44 [+0.01, +1.02]); the statement was rewritten to the observed result",
+  "10C", "5.3", "this heterogeneity is not ordered by reference yield (|rho| < 0.3)", "an ordering by reference yield is not established (Spearman p > 0.05), and the relative score is less ordered",
+  "the data contradicted the first wording (rho -0.50 over 10 supertypes, p 0.14); rewritten to the observed result",
+  "10C", "6.1", "median r across populations in different regions > 0.3", "> 0.25",
+  "post hoc threshold change after seeing cytoplasmic translation at 0.298; the descriptive content (moderate cross-region coordination) is unchanged")
+posthoc %>% show_table(caption = "Post hoc changes to checked statements (all made before the first Stage 10C report).")
+corrections <- tribble(~stage, ~what, ~error, ~consequence,
+  "10C", "claims 6.1 (OXPHOS, synapse maintenance)", "dplyr data masking: helper arguments named like a column (p) matched the column, so the claims evaluated false although the values supported them",
+  "computational; arguments renamed before the first report; no reported number changed",
+  "10C", "Figure C4B critical value", "one dashed line at qf(0.95, 9, 600) for every bar; df2 is the mixed model's donor-level df (about 60), and the split tests have df1 = 4",
+  "corrected in Stage 10D: each bar has its own critical value; no F or p changed",
+  "10C", "Figure C4B baseline", "the bar 'registered' showed the all-rows F (F-A.24) while the text compared the transformations with the same-rows F",
+  "corrected in Stage 10D: both baselines shown; the text states which is which",
+  "10C", "Figure C1 legend", "'% of M2 variance absorbed' for a ratio that is a variance share only when the parts are uncorrelated",
+  "relabelled var(absorbed)/var(M2); exact decomposition in Stage 10D section 5.1",
+  "10A-10D", "registered-snapshot check", "the registered snapshot lists the live interface document docs/cellular_specialization.md, which Stage 10D extends as instructed, so the live check would fail on documentation alone",
+  "for that one entry the check verifies the stored registered copy in the snapshot; every code, report, export, figure and table entry is still checked live")
+corrections %>% show_table(caption = "Corrections that follow from computational or presentation errors.")
+revised <- tribble(~`earlier claim`, ~source, ~`status after Stage 10D`,
+  "the respiratory-chain assembly programme deviates beyond recovery in L2/3 IT and EC IT (O-C14 / Observation 10a)", "10C", "resolved: carried by the five MT-encoded genes; nuclear-encoded members follow recovery (Observation D1)",
+  "the MTG L2/3 IT supertype specialization is a donor-level compression shared with interneurons, transferred donor-specifically (O-C9)", "10C", "revised: the ordering is general pathology-associated compression; donor-specific transfer is established for the yield level, not for compression (Observation D2)",
+  "profiles compress with pathology", "10C", "qualified: regional (MTG, FI fall; MEC rises; others flat); compression itself is a repeatable donor-level property (Observation D3)",
+  "registered F-A: supertype-differential decline of L2/3 IT yield (C10-1)", "registered", "stands as computed; interpretation as supertype-specific vulnerability not supported (10C, 10D)",
+  "AT8 x EC IT product term (C10-5)", "registered", "qualified in 10A: one donor carries it; not EC IT-specific",
+  "selective yield as population-specific decline (C10-2)", "registered", "reinterpreted in 10A: effectively a donor-wide neuron-glia balance",
+  "LATE goes with higher NeuN+ density", "10B", "revised in 10C: largely tissue preservation",
+  "hippocampal nucleus density rises while NeuN+ density does not", "10C", "qualified: nucleus density rises (supported); no NeuN+ - nucleus slope difference excludes 0, so the discordance is a difference in precision, not a demonstrated difference (Observation D4)")
+revised %>% show_table(caption = "Claims revised or contradicted by later data (kept in the record with their status).")
+registry_status <- tribble(~id, ~`registered hypothesis (short)`, ~computation, ~`status after Stage 10D`, ~basis,
+  "C10-1", "MTG L2/3 IT supertypes decline differentially with PS; supertype resolution adds held-out information", "stands as computed",
+  "reinterpreted: the ordering is MTG pathology-associated profile compression, not supertype-specific vulnerability; the F-R gains shrink without the severely affected donors",
+  "10A verification; 10C O-C9; 10D D2, D3",
+  "C10-2", "Sst, Pvalb (MEC, MTG) and L2/3 IT (MTG) selective yield declines beyond the shared component", "stands as computed",
+  "reinterpreted: 'selective' yield is a donor-wide neuron-glia balance shared across neuronal populations; a population-specific decline is not supported",
+  "10A O6 and verification",
+  "C10-3", "shared library yield falls with PS, tracks RIN, PMI, pH, and accompanies MEC NeuN+ density", "stands as computed",
+  "preservation-sensitive: NeuN+ density is partly tissue preservation; the general yield level falls with PMI and severe status and rises with RIN; not shown biological, not shown technical",
+  "10C O-C7, O-C11; 10D D3",
+  "C10-4", "Sub_1 (CA1_1) yield accompanies the matching subfield NeuN+ profile area", "stands as computed",
+  "registered result; not re-examined in Stages 10A-10D", "-",
+  "C10-5", "AT8 x EC IT selective yield modifies MEC NeuN+ density", "stands as computed",
+  "qualified: carried by one donor-wide NeuN-low donor and the severely affected subgroup; not EC IT-specific; not graded modification",
+  "10A O10 and verification",
+  "C10-6", "MEC MG4 accompanies MEC NeuN+ density additively", "stands as computed",
+  "MEC result not re-examined (the preservation caveat on NeuN+ density applies); HIP MG4 reinterpreted as a response to both tau and pTDP-43, with gliosis and atrophy, whose memory association is absorbed by co-pathology",
+  "10C O-C2, O-C6, O-C8",
+  "C10-7", "DFC and MEC yield accompanies NeuN+ profile area through the severely affected donors", "stands as computed",
+  "reinterpreted: the severely affected donors are a low-RIN, low-pH, demented tissue-state subgroup; a subgroup contrast, not continuous variation",
+  "10C O-C13",
+  "C10-8", "L2/3 IT relative proteasome, synaptic and transport programmes rise while yield falls", "stands as computed",
+  "representation-dependent: relative increases can follow falls in other transcripts; transport deviations disagree between representations; a set-level deviation can belong to a gene subset (respiratory chain)",
+  "10C O-C10; 10D D1")
+registry_status %>% show_table(caption = "Registered hypotheses C10-1 to C10-8 after Stages 10A-10D. The registry itself (results/frozen/nb10_hypothesis_registry_20261205.txt) is unchanged; no registered computation was altered.")
+fx_rec <- fx_
+```
+
+The F statistic in Figure C4B was checked against the notebook 10 F-A.24 export (section 3.1). The registered
+test uses all `r fq("registered (all rows)")$n_obs` rows of `r fq("registered (all rows)")$n_donors` donors:
+F `r sprintf("%.2f", fq("registered (all rows)")$F)` on (`r fq("registered (all rows)")$df1`,
+`r fq("registered (all rows)")$df2`) df. The transformation comparisons use only the
+`r fq("registered model, rows with an interneuron transformation")$n_obs` rows of donors with an interneuron
+transformation, where the same model gives
+F `r sprintf("%.2f", fq("registered model, rows with an interneuron transformation")$F)`. The two differ in
+analysis population, not in model.
+
+# 7. Notebook 11 handoff
+
+Notebook 11 receives a stable set of measurements and context in
+`data/derivatives/sea-ad/cellular_specialization/handoff_nb11/`. These are scientific context, not a mandatory
+testing registry. MERFISH, NeuN histology, nuclear RNA-seq and MRI have different observation processes. They
+inform each other but are not interchangeable.
+
+```{r}
+#| label: handoff
+mtg_comp <- imap_dfr(list(`L2/3 IT` = "L2/3 IT", `interneurons (Sst, Pvalb)` = "interneurons (Sst, Pvalb)"), function(s, lab) {
+  f <- RF$MTG %>% mutate(set = if_else(population == "L2/3 IT", "L2/3 IT", "interneurons (Sst, Pvalb)")) %>% filter(set == s)
+  ctr <- mean(tapply(f$r, f$key, mean)); f <- f %>% mutate(rc = r - ctr)
+  cf_components(f, if (s == "L2/3 IT") 3 else 4) %>% mutate(region = "MTG")
+})
+pheno <- dec %>% distinct(donor_id, ph, z2) %>% pivot_wider(names_from = ph, values_from = z2, names_prefix = "M2 phenotype: ")
+HO <- list()
+HO$donors <- tibble(donor_id = ids) %>% left_join(D %>% transmute(donor_id, global_ptau_ps_z = zgp, age, male, severe = as.logical(severe), pmi, brain_ph, rin), by = "donor_id") %>%
+  mutate(late_stage = late_stage, neun_donor_wide = neun_factor, nucleus_density_donor_wide = FAC[, "nucleus density"], neuronal_fraction_donor_wide = FAC[, "neuronal fraction"],
+         neuron_glia_balance = NGB, shared_mri_volume = FEAT[, "shared MRI volume"], hippocampal_volume = FEAT[, "hippocampal volume"],
+         hip_at8_log = TAUH, hip_ptdp43_log = TDPH, hip_mg4 = MG[, "HIP"], mec_mg4 = MG[, "MEC"]) %>%
+  left_join(pheno, by = "donor_id") %>%
+  left_join(mtg_comp %>% select(donor_id, set, lvl, kap, kap_se) %>% pivot_wider(names_from = set, values_from = c(lvl, kap, kap_se), names_glue = "mtg_{set}_{.value}"), by = "donor_id")
+HO$profile_components <- RC %>% transmute(donor_id, region, n_supertypes = n, level = lvl, compression_kappa = kap, kappa_se = kap_se, reference_range_sd = rc_sd, multiome_share = multiome, planned_neun_share = planned_neun)
+HO$population_yields <- st %>% group_by(donor_id, brain_region, population) %>% summarise(n_nuclei = sum(n_nuclei), total_umi = sum(total_umi), mt_umi = sum(mt_umi), .groups = "drop") %>%
+  mutate(log2_umi_per_nucleus = log2(total_umi / n_nuclei + 1), adequate = n_nuclei >= CS_MIN_NUCLEI)
+HO$supertype_profiles <- imap_dfr(RF, ~ .x %>% transmute(donor_id, region = .y, population, supertype, n_nuclei, log2_umi_per_nucleus = yield, depth_adjusted = y, reference = r, centred_reference = rc)) %>%
+  left_join(RC %>% select(donor_id, region, lvl, kap), by = c("donor_id", "region")) %>%
+  mutate(departure = depth_adjusted - reference - (lvl + kap * centred_reference)) %>% select(-lvl, -kap)
+HO$mtg_composition <- map_dfr(c("L2/3 IT", "Sst", "Pvalb"), function(p) { M <- cc_composition(st, p, "MTG", ids); as_tibble(M, rownames = "donor_id") %>% pivot_longer(-donor_id, names_to = "supertype", values_to = "clr") %>% mutate(population = p) }) %>% filter(!is.na(clr))
+HO$hippocampal_discordance <- hsf %>% filter(subfield %in% c("CA1", "Sub", "EC", "DG", "CA2", "CA3", "CA4")) %>% transmute(donor_id, subfield, at8_area_pct = at8, ptdp43_area_pct = tdp, neun_density = neun, nucleus_density = nuclei, neun_nucleus_ratio = neun / nuclei)
+HO$hippocampal_joint_model <- hr
+HO$reference_definitions <- CC_REFS %>% left_join(roles %>% transmute(model = str_extract(reference, "^\\S+"), role, `question it answers`), by = "model")
+HO$measurement_constructs <- constructs
+HO$observation_processes <- tribble(~modality, ~observes, ~`does not observe`, ~`notebook 10 caution`,
+  "snRNA-seq pseudobulk (Multiregion 2026)", "captured nuclear transcripts per nucleus, by supertype, per library", "cytoplasmic RNA, cell number, morphology", "yield level is specimen-specific; compression is a donor-level property; MT-encoded UMIs rise with pathology at fixed yield",
+  "QNP NeuN / haematoxylin histology", "NeuN-immunoreactive profiles and all nuclei in 2-D sections", "cell identity beyond NeuN; 3-D counts", "NeuN+ density tracks PMI, pH and RIN; nuclei and NeuN+ diverge in the hippocampus",
+  "MERFISH MTG (notebook 11)", "transcripts of a gene panel in situ, cell segmentation, position", "whole-transcriptome yield; supertype labels are mapped", "do not transfer snRNA-seq yield or compression to MERFISH counts without a model of both observation processes",
+  "MRI volumetrics", "regional volume (one hemisphere, cm³)", "cell number or state", "shared volume relates to common cognition under every reference")
+HO$hypotheses_context <- tribble(~id, ~hypothesis, ~status, ~`what would identify it`,
+  "H11-1", "MTG profile compression reflects a donor- or specimen-level property of neuronal transcript capture or output", "supported descriptively; cause unresolved", "in situ transcript counts per cell against the same donors' snRNA-seq compression; nuclear integrity measures",
+  "H11-2", "the general yield level is specimen-specific and shared by neuronal populations of a dissection", "supported (held-out transfer)", "MERFISH per-cell transcript totals by population in the same donors",
+  "H11-3", "hippocampal nucleus density rises with AT8 and pTDP-43; the NeuN+ response is undetermined", "nucleus rise supported; NeuN+ / nucleus discordance not supported (imprecise NeuN+ slopes)", "cell-type-resolved nucleus counts in the same sections; a precise NeuN+ or second neuronal-marker density",
+  "H11-4", "L2/3 IT chaperone-folding transcripts rise at fixed yield with pathology", "candidate; agonal and ischaemic confounding possible", "spatial chaperone transcript distribution by layer and cell type; agonal-state measures",
+  "H11-5", "MT-encoded transcripts per nucleus rise with pathology at fixed nuclear yield", "observed; source unresolved", "per-nucleus MT fractions, ambient estimates, mtDNA or mitochondrial protein in the same tissue",
+  "H11-6", "MTG L2/3 IT, Sst and Pvalb composition does not track cognition at fixed progression", "negative (bounded test)", "spatial densities by layer, if a positive association is ever proposed")
+handoff_readme <- c("# Notebook 10 -> Notebook 11 handoff (written by 10d_seaad_cellular_final.qmd)", "",
+  "Scientific context for the spatial investigation, not a mandatory testing registry. Each modality has its own observation process;",
+  "the measurements are complementary, not interchangeable (observation_processes.csv).", "",
+  "| file | content |", "|---|---|",
+  "| donors.csv | donor-level pathology (Global pTau PS z), preservation, severe status, donor-wide NeuN+/nucleus/neuronal-fraction factors, neuron-glia balance, MRI, hippocampal AT8/pTDP-43, MG4, M2 phenotypes, MTG level and compression for L2/3 IT and for Sst+Pvalb |",
+  "| profile_components.csv | donor x region level, compression (kappa, SE) of all neuronal supertypes of the region |",
+  "| supertype_profiles.csv | donor x region x supertype absolute yield, depth-adjusted yield, leave-donor-out reference, centred reference and population-specific departure |",
+  "| population_yields.csv | donor x region x population absolute yield (neuronal and glial), nuclei, MT UMIs |",
+  "| mtg_composition.csv | MTG supertype composition (CLR within subclass) for L2/3 IT, Sst, Pvalb |",
+  "| hippocampal_discordance.csv, hippocampal_joint_model.csv | subfield NeuN+ and nucleus densities, their ratio, AT8 and pTDP-43; the joint model of section 5.3 |",
+  "| reference_definitions.csv | notebook 06 pathology references and their roles |",
+  "| measurement_constructs.csv, observation_processes.csv | what each measurement observes and does not |",
+  "| hypotheses_context.csv | unresolved hypotheses with the observations that would identify them |", "",
+  "Units: yields are log2(UMI per nucleus + 1); densities as in the QNP 2026 release (per µm²); areas in percent; kappa < 0 compresses.",
+  "Integrity: MD5SUMS.txt (paths relative to the project root).")
+```
+
+```{r}
+#| label: handoff-contents
+tibble(file = paste0(names(HO), ".csv"), rows = map_int(HO, nrow), columns = map_int(HO, ncol)) %>% show_table(caption = "Notebook 11 handoff contents (written in the export step).")
+```
+
+# 8. Principal conclusion
+
+Notebook 10 separates three things:
+
+- **Biological organization.** Neuronal populations in a dissection share a specimen-specific yield level and a
+  donor-level profile compression. A population's composition shifts with progression.
+- **Biological observability.** What the molecular and histological summaries can observe:
+  - NeuN+ density mixes preservation with neuronal number;
+  - yield and compression are partly properties of the specimen;
+  - MT-encoded transcripts rise with pathology at fixed nuclear yield;
+  - programme deviations can be products of the representation.
+- **Functional consequences.** At fixed progression, none of these cellular summaries explains the cognitive
+  phenotypes or their contrasts beyond chance.
+
+Notebook 10 has advanced the first two. It has also shown that the third cannot be explained from the currently
+available molecular summaries. That limits these summaries; it is not evidence that cellular organization is
+irrelevant to function.
+
+# 9. Exports and register
+
+```{r}
+#| label: exports
+DCLAIMS %>% count(section, kind, holds) %>% show_table(caption = sprintf("Stage 10D checked statements: %d (%s).", nrow(DCLAIMS), paste(names(table(DCLAIMS$kind)), table(DCLAIMS$kind), sep = " ", collapse = ", ")))
+halting <- DCLAIMS %>% filter(kind != "hypothesis")
+if (!all(halting$holds)) print(halting %>% filter(!holds))
+stopifnot("every Stage 10D assertion, reproduction and description holds" = all(halting$holds),
+          "the registered notebook 10 snapshot is unchanged after this run" = all(snap_check()$unchanged))
+wcsv <- function(x, f, dir = FP$out_dir) readr::write_csv(x %>% mutate(across(where(is.list), ~ map_chr(.x, ~ paste(format(.x), collapse = ";")))), file.path(dir, f))
+wcsv(bind_rows(manifest %>% mutate(stage = "10C"), manifest_d %>% mutate(stage = "10D")), "d_input_manifest.csv")
+wcsv(snaps, "frozen_snapshot_verification.csv"); wcsv(chk, "extraction_checks.csv")
+wcsv(mt_content, "rca_programme_content.csv"); wcsv(rca, "rca_representations.csv"); wcsv(genes_d, "focal_gene_slopes.csv"); wcsv(gsum, "focal_gene_summary.csv"); wcsv(chap, "chaperone_representations.csv")
+wcsv(ordering, "transfer_ordering.csv"); wcsv(fx_rec, "mtg_heterogeneity_reconciliation.csv")
+readr::write_csv(tres, file.path(FP$out_dir, "transfer_heldout_errors.csv.gz")); wcsv(tsum, "transfer_summary.csv"); wcsv(pairs_t, "transfer_paired.csv"); wcsv(calib, "transfer_calibration.csv")
+wcsv(reg_tab, "hierarchy_regions.csv"); wcsv(as_tibble(cmk, rownames = "region"), "hierarchy_region_correlations.csv"); wcsv(cross, "hierarchy_cross_region.csv")
+wcsv(hcov, "hierarchy_covariates.csv"); wcsv(LC, "hierarchy_library_components.csv"); wcsv(lib_tab, "hierarchy_libraries.csv"); wcsv(plib, "hierarchy_library_pairs.csv")
+wcsv(dec3, "reference_decomposition_three_term.csv"); wcsv(roles, "reference_roles.csv"); wcsv(constructs, "measurement_constructs.csv"); wcsv(hr, "hippocampal_ratio_joint.csv")
+wcsv(register, "stated_findings_earlier_stages_by_kind.csv"); wcsv(posthoc, "posthoc_statement_changes.csv"); wcsv(corrections, "corrections.csv"); wcsv(revised, "revised_claims.csv"); wcsv(registry_status, "cellular_hypothesis_status_final.csv")
+readr::write_csv(DCLAIMS, file.path(FP$tab_dir, "nb10d_stated_findings.csv"))
+for (nm in names(HO)) wcsv(HO[[nm]], paste0(nm, ".csv"), FP$handoff_dir)
+writeLines(handoff_readme, file.path(FP$handoff_dir, "README.md"))
+hf <- list.files(FP$handoff_dir, full.names = TRUE); hf <- hf[basename(hf) != "MD5SUMS.txt"]
+writeLines(paste0(unname(tools::md5sum(hf)), "  ", str_remove(hf, paste0("^", PROJECT_ROOT, "/"))), file.path(FP$handoff_dir, "MD5SUMS.txt"))
+jsonlite::write_json(list(notebook = "10d_seaad_cellular_final", stage = "10D (bounded final investigation; post hoc, exploratory)",
+                          created = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), seed = CF_SEED, git_head = system("git rev-parse HEAD", intern = TRUE),
+                          inputs = setNames(as.list(manifest_d$md5), manifest_d$file), stated_findings = nrow(DCLAIMS),
+                          earlier_statements_rebuilt = list(registered = nrow(REG_CLAIMS), review_10ab = nrow(REVIEW_CLAIMS), investigation_10c = nrow(CCLAIMS))),
+                     file.path(FP$out_dir, "d_provenance.json"), auto_unbox = TRUE, pretty = TRUE)
+tibble(directory = c(FP$out_dir, FP$fig_dir, FP$tab_dir, FP$handoff_dir), files = map_int(c(FP$out_dir, FP$fig_dir, FP$tab_dir, FP$handoff_dir), ~ length(list.files(.x)))) %>%
+  mutate(directory = str_remove(directory, paste0("^", PROJECT_ROOT, "/"))) %>% show_table(caption = "Written by this document.")
+```

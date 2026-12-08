@@ -1,0 +1,69 @@
+{
+  "source_bucket": "https://sea-ad-single-cell-profiling.s3.us-west-2.amazonaws.com/",
+  "inventory_manifest": "data/derivatives/sea-ad/omics_inventory/s3_object_manifest.csv",
+  "provenance_path": "data/derivatives/sea-ad/omics_inventory/neuronal_pseudobulk_nb07_download_provenance.json",
+  "authorization": {
+    "date": "2026-12-02",
+    "by": "Notebook 07 request (molecular and neuropathological substrates of cognitive resilience)",
+    "rationale": "Bounded neuronal set for within-cell-type neuronal molecular state: entorhinal IT (EC-IT), supragranular IT (L2/3 IT), hippocampal excitatory (Sub-CA1, CA2-4, DG) and the two most abundant vulnerable interneuron subclasses (Sst, Pvalb). Other neuronal subclasses are not fetched; composition for all subclasses comes from the released supertype abundances.",
+    "status": "PENDING - prepared by the Notebook 07 session on 2026-12-02 but NOT executed: the candidate manifest records download_authorized=false for neuronal objects. Run only after the user authorizes: PYTHONPATH=src/seaad python -m cli.omics_download --selection <this file>"
+  },
+  "items": [
+    {
+      "release": "Multiregion 2026 (2026-06-22)",
+      "object_family": "subclass pseudobulk",
+      "lineage": "L23-IT",
+      "s3_key": "Multiregion_2026/pseudobulk_objects/SEAAD_L23-IT_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad",
+      "size_bytes": 337157346,
+      "local_path": "data/raw/sea-ad/multiregion_2026/pseudobulk_objects/SEAAD_L23-IT_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad"
+    },
+    {
+      "release": "Multiregion 2026 (2026-06-22)",
+      "object_family": "subclass pseudobulk",
+      "lineage": "EC-IT",
+      "s3_key": "Multiregion_2026/pseudobulk_objects/SEAAD_EC-IT_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad",
+      "size_bytes": 67558893,
+      "local_path": "data/raw/sea-ad/multiregion_2026/pseudobulk_objects/SEAAD_EC-IT_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad"
+    },
+    {
+      "release": "Multiregion 2026 (2026-06-22)",
+      "object_family": "subclass pseudobulk",
+      "lineage": "Sub-CA1",
+      "s3_key": "Multiregion_2026/pseudobulk_objects/SEAAD_Sub-CA1_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad",
+      "size_bytes": 10394257,
+      "local_path": "data/raw/sea-ad/multiregion_2026/pseudobulk_objects/SEAAD_Sub-CA1_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad"
+    },
+    {
+      "release": "Multiregion 2026 (2026-06-22)",
+      "object_family": "subclass pseudobulk",
+      "lineage": "CA2-4",
+      "s3_key": "Multiregion_2026/pseudobulk_objects/SEAAD_CA2-4_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad",
+      "size_bytes": 9114620,
+      "local_path": "data/raw/sea-ad/multiregion_2026/pseudobulk_objects/SEAAD_CA2-4_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad"
+    },
+    {
+      "release": "Multiregion 2026 (2026-06-22)",
+      "object_family": "subclass pseudobulk",
+      "lineage": "DG",
+      "s3_key": "Multiregion_2026/pseudobulk_objects/SEAAD_DG_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad",
+      "size_bytes": 7245035,
+      "local_path": "data/raw/sea-ad/multiregion_2026/pseudobulk_objects/SEAAD_DG_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad"
+    },
+    {
+      "release": "Multiregion 2026 (2026-06-22)",
+      "object_family": "subclass pseudobulk",
+      "lineage": "Sst",
+      "s3_key": "Multiregion_2026/pseudobulk_objects/SEAAD_Sst_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad",
+      "size_bytes": 338263040,
+      "local_path": "data/raw/sea-ad/multiregion_2026/pseudobulk_objects/SEAAD_Sst_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad"
+    },
+    {
+      "release": "Multiregion 2026 (2026-06-22)",
+      "object_family": "subclass pseudobulk",
+      "lineage": "Pvalb",
+      "s3_key": "Multiregion_2026/pseudobulk_objects/SEAAD_Pvalb_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad",
+      "size_bytes": 356265221,
+      "local_path": "data/raw/sea-ad/multiregion_2026/pseudobulk_objects/SEAAD_Pvalb_HIP_MEC_LEC_ITG_MTG_FI_STG_DFC_AnG_V1C_RNAseq_final-nuclei_pseudobulked.2026-06-22.h5ad"
+    }
+  ]
+}

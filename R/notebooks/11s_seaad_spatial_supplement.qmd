@@ -1,0 +1,973 @@
+---
+title: "SEA-AD spatial tissue organization — supplement: native-data accounting, sampled geometry, within-type gradients and integrity checks"
+subtitle: "Notebook 11s (final bounded continuation of NB11 / 11b; not frozen)"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+jupyter: seaad-spatial
+execute:
+  echo: false
+  warning: false
+  cache: false
+---
+
+::: {.callout-note}
+**Status.** Final bounded continuation for scientific and freeze/commit review; not frozen, not
+committed. It supplements `11_seaad_spatial_exploration.qmd` (first look, amended) and
+`11b_seaad_spatial_molecular.qmd` (extension), and adds figures `figS1`–`figS6` in
+`results/analysis/figures/11_spatial/`. The synthesis and evidence register stay in 11b §9.
+:::
+
+::: {.callout-tip}
+## Main results
+
+* **Inclusion rule.** The released inclusion rule is **≥ 30 biological transcripts**; blanks are
+  not counted. Zero-transcript objects are invisible in the release.
+* **Objects vs molecules.** At that rule, 30–57 % of segmented objects are retained, but they hold
+  81–97 % of assigned biological transcripts.
+* **The sparse section.** Relative to H21.33.031 per mm² of column, H21.33.025 decodes 0.21× the
+  biological transcripts, and represents 0.16× after assignment and inclusion. On the log-ratio scale
+  the decoding stage accounts for about 86 % of the represented difference. Segmented objects are
+  already fewer (0.56×), and transcript-based inclusion **amplifies** that observed difference
+  (0.30× retained). Inclusion is demonstrably depth-dependent; population-dependent exclusion is
+  inferred, not established.
+* **H21.33.013.** Its superficial anomaly is present **before** assignment. Decoding falls (0.30×
+  upper vs deep) while segmented-object density is ordinary. It runs along the section's long axis,
+  so a laminar and a positional cause cannot be told apart.
+* **Tissue support.** The 55-µm DAPI overview cannot define tissue defensibly; it is shown
+  qualitatively. NB11's cell-derived support depends on detection.
+* **Transcripts per pial length.** About ¼ of its variance is sampled two-dimensional geometry
+  (anatomical and sectioning variation), ⅓ transcripts per cell. A positive cells × yield covariance
+  is consistent with shared observability; it does not prove a technical mechanism.
+* **Within-type gradients.** DCLK1 and GRIN2A depth gradients persist within four of five L2/3 IT
+  supertypes, DCLK1 also as a share of the cell total. L2/3 IT_6 is the exception. The supertype
+  labels may depend on these genes.
+* **Integrity.** The duplicate copies are resolved exactly. The final count is 1,652,992 cells; the
+  54 fewer than the earlier 1,653,046 are copies the first, tolerance-based test missed (§3.1). The
+  bounded-support smoothing is unbiased in a synthetic check.
+:::
+
+```{python}
+#| label: setup
+import json, sys, hashlib, warnings
+from pathlib import Path
+import numpy as np, pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.colors import LogNorm
+from scipy import ndimage
+from scipy.spatial import cKDTree
+from scipy.stats import spearmanr
+from IPython.display import Markdown, display
+
+warnings.filterwarnings("ignore")
+ROOT = Path.cwd()
+while not (ROOT / ".git").exists():
+    if ROOT.parent == ROOT:
+        raise SystemExit("project root (.git) not found above the working directory")
+    ROOT = ROOT.parent
+sys.path.insert(0, str(ROOT / "src/seaad"))
+from spatial import analysis as an, figures as fg, linkage as lk, manifest, measures as ms, molecular as mo, mtg_merfish as mm, native as nv
+
+D = ROOT / "data/derivatives/sea-ad/spatial_exploration"
+M, P = D / "molecular", D / "native_pilot"
+FIG = ROOT / "results/analysis/figures/11_spatial"
+SNAP = ROOT / "results/frozen/nb11_first_look_20261207"
+plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 200, "font.size": 8, "axes.titlesize": 9,
+                     "axes.spines.top": False, "axes.spines.right": False})
+pd.set_option("display.width", 200)
+pd.set_option("display.max_colwidth", None)
+
+def save(fig, name, dpi=150):
+    import io
+    from IPython.display import Image
+    fig.savefig(FIG / f"{name}.png", bbox_inches="tight")
+    buf = io.BytesIO(); fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight"); plt.close(fig)
+    display(Image(data=buf.getvalue()))
+
+def md(text):
+    display(Markdown(text))
+
+qc = pd.read_csv(D / "section_qc.csv")
+lc = pd.read_csv(D / "layer_counts.csv.gz")
+geo = {g["section"]: g for g in json.loads((D / "section_geometry.json").read_text())}
+flags = an.section_flags(qc, lc)
+usable = set(flags.loc[flags["usable_tissue"], "section"])
+cells = pd.read_parquet(D / "cells_annotated.parquet")
+pix = pd.read_parquet(D / "strip_support_pixels.parquet", columns=["section", "x", "y", "u", "v", "depth_anchored"])
+SEG = pd.read_parquet(P / "segmented_cells.parquet")
+TB = pd.read_parquet(P / "transcript_bins.parquet")
+GB = pd.read_parquet(P / "transcript_gene_bins.parquet")
+SS = pd.read_csv(P / "section_summary.csv", dtype={"specimen_barcode": str})
+TF = json.loads((P / "image_transform.json").read_text())
+PIL = {"H21.33.031.CX24.MTG.02.007.1.01.02": "H21.33.031 (dense)", "H21.33.025.CX26.MTG.02.007.4.01.04": "H21.33.025 (sparse)",
+       "H21.33.013.Cx24.MTG.02.007.1.06": "H21.33.013 (superficial anomaly)"}
+COL = dict(zip(PIL, ["#1b9e77", "#d95f02", "#7570b3"]))
+BIN = 50.0
+TB["n_bio"] = TB["n_all"] - TB["n_blank"]
+SEG["n_bio"] = SEG["n_tx"] - SEG["n_blank"]
+
+def depth_at(section, xy, tol=20.0):
+    """Layer-anchored depth of arbitrary points from the nearest column support pixel (NaN off the column)."""
+    p = pix[pix["section"] == section]
+    d, i = cKDTree(p[["x", "y"]].to_numpy()).query(xy)
+    out = p["depth_anchored"].to_numpy()[i].astype(float)
+    out[d > tol] = np.nan
+    return out
+```
+
+# 1. Native data: from decoded transcripts to represented cells
+
+## 1.1 Acquisition
+
+```{python}
+#| label: acquisition
+rows = []
+for s, lab in PIL.items():
+    r = SS.set_index("section").loc[s]
+    man = json.loads((nv.local_dir(r["donor"], r["specimen_barcode"]) / "acquisition_manifest.json").read_text())
+    tx = [e for e in man["entries"] if e.get("kind", "").startswith("whole object")][0]
+    rows.append({"section": s, "barcode": r["specimen_barcode"], "h5ad section ↔ barcode": "verified (Specimen Barcode)",
+                 "transcript table (GB)": tx["bytes"] / 1e9, "bytes received = listed": tx["bytes_received"] == tx["bytes"],
+                 "sha256 (original)": tx["sha256_original"][:16] + "…",
+                 "image bytes read (MB, windows only)": sum(e.get("bytes_received", 0) for e in man["entries"] if "tif" in e.get("key", "")) / 1e6})
+display(pd.DataFrame(rows).set_index("section").round(2))
+```
+
+H21.33.013's transcript table (0.19 GB) was acquired on 2026-12-08 under the agreed 2 GB cap, after
+its barcode (1116997297) was matched to the h5ad section. No H21.33.013 image bytes were read, and no
+full microscopy channel was downloaded for any section; the two original pilot sections have only
+byte-range windows.
+
+**What fed segmentation.** The provider segmented with Cellpose: a cyto2 model on normalized DAPI and
+PolyT, combined with a nuclei-only model on DAPI, on a single z-plane (Gabitto et al. 2024, Methods,
+"Spatial transcriptomics data collection"). The DAPI and PolyT images are therefore **inputs** to the
+segmented objects. Their agreement with segmented-object counts is not independent validation. The
+methods do not state a cell-level QC threshold; the threshold below is read from the data.
+
+## 1.2 Object and transcript retention across inclusion thresholds
+
+```{python}
+#| label: retention
+RT = 30                                                    # released rule, read from the data: ≥ 30 biological transcripts
+SEG["retained"] = SEG["n_bio"] >= RT
+th = np.unique(np.round(np.logspace(0, 3, 60)).astype(int))
+RET, chk = [], []
+for s in PIL:
+    g = SEG[SEG["section"] == s]
+    n = g["n_tx"].to_numpy(); b = g["n_bio"].to_numpy(); kept = g["kept"].to_numpy()
+    for t in th:
+        RET.append({"section": s, "threshold": t, "objects retained": np.mean(b >= t),
+                    "assigned biological transcripts retained": b[b >= t].sum() / b.sum()})
+    margin = (n >= RT) & (b < RT)
+    chk.append({"section": s, "segmented objects (≥ 1 transcript)": len(g), "objects with 0 transcripts in table": int((n == 0).sum()),
+                "in h5ad (matched)": int(kept.sum()), "in h5ad with biological < 30": int((kept & (b < RT)).sum()),
+                "≥ 30 biological: share in h5ad": kept[b >= RT].mean(),
+                "≥ 30 all spots but < 30 biological (blank margin)": int(margin.sum()), "blank margin: share in h5ad": kept[margin].mean() if margin.any() else np.nan,
+                "≥ 30 all spots: share in h5ad": kept[n >= RT].mean(),
+                "objects retained at 30 biological": np.mean(b >= RT), "assigned biological transcripts retained at 30": b[b >= RT].sum() / b.sum()})
+RET = pd.DataFrame(RET); CHK = pd.DataFrame(chk).set_index("section")
+assert (CHK["in h5ad with biological < 30"] == 0).all()
+display(CHK.T.round(3))
+```
+
+* **The released rule counts biological transcripts only.** No object in the h5ad has fewer than 30
+  biological transcripts. Objects that reach 30 only by counting blank barcodes (the "blank margin"
+  row) are never in the h5ad. Among objects with ≥ 30 biological transcripts, 98.7–99.2 % are
+  matched to an h5ad cell. The remaining ~1 % are position/count matching failures of this pilot,
+  not a second filter. The h5ad's own `n_spots` includes blanks, which is why its minimum (30)
+  looked like an all-spot rule in 11b. The methods do not state the rule; it is inferred here.
+* **Zero-transcript objects are not in the denominator, and cannot be.** Segmented objects exist in
+  the release only through the `cell_id` of their transcripts; no masks are published. An object
+  with no decoded transcript is invisible, so every retention fraction here is relative to objects
+  with at least one transcript.
+* **Objects and molecules are retained very differently.** At 30 biological transcripts, 31–57 % of
+  objects are kept, but they hold 81–97 % of the assigned biological transcripts (table and
+  Figure S1a–b). Inclusion mostly removes small or weakly detected objects. Cellular
+  representation (which objects count as cells) is therefore much more threshold-sensitive than
+  molecular representation (which transcripts end up in cells).
+
+```{python}
+#| label: retention-depth
+RD = []
+for s in PIL:
+    g = SEG[SEG["section"] == s].copy()
+    g["depth"] = depth_at(s, g[["x", "y"]].to_numpy())
+    g = g[g["depth"].between(0, 1.2)]
+    g["db"] = np.floor(g["depth"] / 0.1) * 0.1
+    r = g.groupby("db").agg(objects=("n_tx", "size"), retained=("retained", "mean"),
+                            bio_retained=("n_bio", "sum"))
+    r["bio_retained"] = g[g["retained"]].groupby("db")["n_bio"].sum() / g.groupby("db")["n_bio"].sum()
+    RD.append(r.assign(section=s).reset_index())
+RD = pd.concat(RD)
+```
+
+## 1.3 Tissue support: four different things
+
+```{python}
+#| label: supports
+def overview(s):
+    """DAPI overview (every 512th native pixel, ~55 µm) with its µm origin; pixel value 0 = never imaged."""
+    z = np.load(P / "windows" / f"{s[:10]}_DAPI_overview.npz"); T_ = TF[s]
+    um_px = int(z["step"]) / T_["scale_px_per_um"]
+    origin = np.array([(int(z["x0_px"]) - T_["tx_px"]) / T_["scale_px_per_um"], (int(z["y0_px"]) - T_["ty_px"]) / T_["scale_px_per_um"]])
+    return z["pixels"], origin, um_px
+def in_grid(m, origin, um_px, xy):
+    j = np.floor((xy[:, 0] - origin[0]) / um_px).astype(int); i = np.floor((xy[:, 1] - origin[1]) / um_px).astype(int)
+    ok = (i >= 0) & (j >= 0) & (i < m.shape[0]) & (j < m.shape[1])
+    out = np.zeros(len(xy), bool); out[ok] = m[i[ok], j[ok]]
+    return out
+SUP, OVR = [], {}
+for s in PIL:
+    h = cells[cells["section"] == s]
+    cm = mm.tissue_mask(h[["x", "y"]].to_numpy())                        # NB11 support: from retained cell centres
+    tb = TB[TB["section"] == s]; cxy = tb[["x_um", "y_um"]].to_numpy()
+    in_cell = cm.contains(cxy)
+    ring = np.asarray(geo[s]["selection_ring"])
+    row = {"section": s,
+           "imaged footprint (mm²)": np.nan,
+           "50-µm bins with any decoded transcript (mm²)": len(tb) * BIN ** 2 / 1e6,
+           "cell-derived mask, NB11 (mm²)": cm.mask.sum() * cm.pixel ** 2 / 1e6,
+           "transcript bins outside the cell-derived mask (mm²)": np.sum(~in_cell) * BIN ** 2 / 1e6,
+           "decoded biological transcripts outside the cell-derived mask (share)": tb.loc[~in_cell, "n_bio"].sum() / tb["n_bio"].sum(),
+           "column polygon (mm²)": 0.5 * abs(np.dot(ring[:, 0], np.roll(ring[:, 1], 1)) - np.dot(ring[:, 1], np.roll(ring[:, 0], 1))) / 1e6}
+    if s in TF:
+        img, org, um_px = overview(s); OVR[s] = (img, org, um_px)
+        imaged = img > 0
+        row["imaged footprint (mm²)"] = imaged.sum() * um_px ** 2 / 1e6
+        row["decoded transcripts outside imaged footprint (share)"] = tb.loc[~in_grid(imaged, org, um_px, cxy), "n_all"].sum() / tb["n_all"].sum()
+    SUP.append(row)
+SUP = pd.DataFrame(SUP).set_index("section")
+display(SUP.T.round(3).fillna("— (no images read)"))
+```
+
+Four notions are kept apart:
+
+1. **Anatomical tissue support** (where tissue physically is). It is **not quantified here.**
+   The only image covering whole sections is the DAPI overview, which takes one native pixel every
+   ~55 µm. An intensity threshold on it (Otsu on log DAPI within imaged pixels) separated dense
+   grey matter from dimmer tissue rather than tissue from glass. It left 23 % (H21.33.031) and
+   46 % (H21.33.025) of decoded transcripts outside "tissue". With one point sample per 55 µm and no
+   released exposure or background information, no threshold can be defended. The overview is shown
+   qualitatively (Figure S2e), on one fixed raw display range.
+2. **Acquisition footprint** (where the instrument imaged). This is the non-zero part of the
+   overview, a property of the run rather than of the tissue. All decoded transcripts fall inside
+   it (table).
+3. **Usable assay support** (the provider column polygon plus NB11's QC flags). This is a sampling
+   decision independent of our detection rules, and §1.4 accounts on it.
+4. **Areas without retained cells, and missing observation.** Transcript-bearing bins outside the
+   cell-derived mask are places where molecules were decoded but no retained cell supports the
+   tissue. They hold only 2–6 % of decoded biological transcripts (H21.33.025 the most), although
+   they cover 5–37 mm². Most of that area is sparse speckle beyond the tissue edge (Figure S3a shows
+   it for H21.33.013), so it is not a measure of cell-free tissue. Within the imaged
+   footprint, bins with no transcript at all mix glass, tears and unproductive tissue. Without a
+   tissue mask they cannot be told apart, so **missing observation is not separable from absent
+   tissue** with the released assets.
+
+**Consequence for NB11.** NB11's tissue-centred densities divide by the cell-derived mask, so their
+denominator **depends on detection**. In a sparsely detected section, the mask shrinks with the
+cells. Cells per mm² of that mask therefore understates how sparse the section is relative to its
+physical tissue. The column polygon does not have this dependence, and §1.4 uses it.
+
+## 1.4 Accounting through the observable stages
+
+```{python}
+#| label: accounting
+ACC = []
+for s in PIL:
+    tb = TB[TB["section"] == s]; g = SEG[SEG["section"] == s]
+    cxy, gxy = tb[["x_um", "y_um"]].to_numpy(), g[["x", "y"]].to_numpy()
+    ring = np.asarray(geo[s]["selection_ring"])
+    for name, (bt, go) in {"column polygon": (mm.inside(ring, cxy), mm.inside(ring, gxy))}.items():
+        area = SUP.loc[s, "column polygon (mm²)"]
+        dec = tb.loc[bt, "n_bio"].sum(); blank = tb.loc[bt, "n_blank"].sum()
+        gg = g[go]
+        asg = gg["n_bio"].sum(); ret = gg.loc[gg["retained"], "n_bio"].sum()
+        ACC.append({"section": s, "support": name, "area (mm²)": area,
+                    "decoded biological / mm²": dec / area, "decoded blank / mm²": blank / area,
+                    "fraction assigned to objects": asg / dec, "fraction of assigned in retained objects": ret / asg,
+                    "represented biological / mm²": ret / area,
+                    "segmented objects / mm²": len(gg) / area, "retained objects / mm²": gg["retained"].sum() / area,
+                    "blank share, assigned": gg["n_blank"].sum() / gg["n_tx"].sum(),
+                    "blank share, retained": gg.loc[gg["retained"], "n_blank"].sum() / gg.loc[gg["retained"], "n_tx"].sum()})
+ACC = pd.DataFrame(ACC)
+display(ACC.set_index(["support", "section"]).T.round(3))
+a_ = ACC[ACC["support"] == "column polygon"].set_index("section")
+s31, s25, s13 = list(PIL)
+stages = ["decoded biological / mm²", "fraction assigned to objects", "fraction of assigned in retained objects", "represented biological / mm²"]
+RAT = pd.DataFrame({f"{PIL[s][:10]} / H21.33.031": a_.loc[s, stages] / a_.loc[s31, stages] for s in (s25, s13)})
+md("**Ratios to H21.33.031 at each stage (column polygon support):**")
+display(RAT.round(3))
+LOGSH = np.log(RAT.loc["decoded biological / mm²"]) / np.log(RAT.loc["represented biological / mm²"])
+md("**Log-ratio share at decoding** (ln decoded ratio / ln represented ratio; the stages multiply, so their logs add): "
+   + "; ".join(f"{k.split(' /')[0]} {v:.0%}" for k, v in LOGSH.items()) + ".")
+```
+
+```{python}
+#| label: figS1
+#| fig-cap: "Figure S1. From segmented objects to represented cells, three native sections. (a) Share of segmented objects (with ≥ 1 transcript) retained at each transcript threshold; (b) share of assigned biological transcripts retained; the released threshold (30 biological transcripts; blanks not counted) is dashed. (c) Share of objects retained (≥ 30 biological), by layer-anchored depth in the provider column. (d) Staged accounting on the column polygon: decoded biological transcripts per mm², times the fraction assigned to objects, times the fraction of assigned that sits in retained objects, gives represented transcripts per mm² (log scale; blanks per mm² as open markers)."
+fig, ax = plt.subplots(1, 4, figsize=(20, 4.6))
+for s in PIL:
+    r = RET[RET["section"] == s]
+    ax[0].plot(r["threshold"], r["objects retained"], c=COL[s], label=PIL[s])
+    ax[1].plot(r["threshold"], r["assigned biological transcripts retained"], c=COL[s])
+    d_ = RD[RD["section"] == s]
+    ax[2].plot(d_["db"] + 0.05, d_["retained"], c=COL[s], marker="o", ms=3)
+for a in ax[:2]:
+    a.set_xscale("log"); a.axvline(30, c="0.4", ls="--", lw=0.8); a.set_ylim(0, 1.02); a.set_xlabel("biological transcripts per object (≥ threshold)")
+ax[0].set_ylabel("share retained"); ax[0].set_title("(a) objects"); ax[1].set_title("(b) assigned biological transcripts"); ax[0].legend(frameon=False)
+ax[2].set_xlabel("layer-anchored depth (column)"); ax[2].set_ylabel("objects retained (≥ 30 biological)"); ax[2].set_ylim(0, 1); ax[2].set_title("(c) retention by depth")
+x = np.arange(4)
+for k, s in enumerate(PIL):
+    v = a_.loc[s]
+    vals = [v["decoded biological / mm²"], v["decoded biological / mm²"] * v["fraction assigned to objects"], v["represented biological / mm²"]]
+    ax[3].plot([0, 1, 2], vals, c=COL[s], marker="o")
+    ax[3].scatter([0], [v["decoded blank / mm²"]], facecolor="none", edgecolor=COL[s])
+ax[3].set_yscale("log"); ax[3].set_xticks([0, 1, 2], ["decoded", "assigned", "in retained\nobjects"]); ax[3].set_ylabel("biological transcripts / mm² (column polygon)")
+ax[3].set_title("(d) staged accounting")
+fig.tight_layout()
+save(fig, "figS1_native_retention_accounting")
+```
+
+**Where the H21.33.025 deficit arises.** On the column polygon, H21.33.025 decodes 0.21× as many
+biological transcripts per mm² as H21.33.031. Assignment (0.875×) and inclusion (0.88×) compound
+this to 0.16× represented transcripts per mm². The stages multiply, so their logarithms add. On that
+**log-ratio scale**, the decoding ratio is about 86 % of the represented log ratio
+(ln 0.21 / ln 0.16), and assignment plus inclusion contribute the remaining ~14 %. H21.33.013 splits
+the same way: 0.49× decoded, 0.44× represented, ≈ 87 %. This is a decomposition of observed ratios
+between two sections, not of an absolute RNA quantity.
+
+Objects tell a different story:
+
+* Segmented-object density is already lower: 0.56× H21.33.031's (879 vs 1,582 per mm²).
+* Retained-object density is 0.30× (311 vs 1,030 per mm²).
+
+Transcript-based inclusion therefore **amplifies an existing difference** in observed
+segmented-object representation; it does not create it.
+
+Blank barcodes also decode less per mm² in H21.33.025 (889 vs 2,939; 0.30×). Their share of
+assigned transcripts stays 1.1–1.5 %, so blanks scale with decoding rather than forming a fixed
+background.
+
+These are counts of what the assay read and kept. Whether the H21.33.025 tissue held less RNA, or
+the run read less of it, **cannot be separated** with the released assets. No true RNA abundance is
+inferred.
+
+**Retention is depth-dependent (Figure S1c). This is demonstrated.** In H21.33.031, 55–80 % of
+objects are retained at every depth. In H21.33.025 and H21.33.013, only 15–40 % are retained above
+depth 0.45, rising to ~50–70 % in deep cortex.
+
+**Population-dependent exclusion is inferred, not demonstrated.** Different populations occupy
+different depths, so depth-dependent inclusion would be expected to change the retained-cell
+composition of a weakly detected section. But the excluded objects carry no identity in the release,
+and none was assigned here. Which populations are under-represented, and by how much, has not been
+established.
+
+## 1.5 Images over matched physical windows (H21.33.031 vs H21.33.025)
+
+```{python}
+#| label: figS2
+#| fig-cap: "Figure S2. Matched 1-mm windows inside the two provider columns (same physical size; DAPI and PolyT every 4th pixel, 0.43 µm). All image panels use one fixed logarithmic display range of raw counts (300–30,000) for both channels and both sections, not per-image stretching. Raw intensities are not calibrated across runs (exposure and gain are not in the release), so brightness differences between rows are not interpreted. Columns 3–4: decoded transcripts (biological, assigned black, unassigned orange) and segmented objects (retained ≥ 30 biological, blue; dropped, red). Column 5 (e): the whole-section DAPI overview (one native pixel every ~55 µm; never-imaged pixels blank) on the same fixed display range, with the NB11 cell-derived mask (blue), the provider column (cyan) and the 1-mm window (yellow); qualitative only."
+WT = pd.read_parquet(P / "window_transcripts.parquet")
+fig, axs = plt.subplots(2, 5, figsize=(25, 11))
+IMG = []
+for r, s in enumerate([s31, s25]):
+    donor = s[:10]; T_ = TF[s]; sc_, tx_, ty_ = T_["scale_px_per_um"], T_["tx_px"], T_["ty_px"]
+    for j, ch in enumerate(["DAPI", "PolyT"]):
+        z = np.load(P / "windows" / f"{donor}_{ch}_column_1mm.npz"); img = z["pixels"]; b_ = z["um_bounds"]
+        axs[r, j].imshow(np.clip(img, 1, None), cmap="gray", norm=LogNorm(300, 30000), extent=[b_[0], b_[2], b_[3], b_[1]])
+        axs[r, j].set_title(f"{PIL[s]}: {ch} (raw, log 300–30,000)")
+        IMG.append({"section": s, "channel": ch, "raw p50": np.percentile(img, 50), "raw p99": np.percentile(img, 99)})
+    w = WT[(WT["section"] == s) & (WT["window"] == "column_1mm") & ~WT["blank"]]
+    axs[r, 2].scatter(w.loc[~w["assigned"], "global_x"], w.loc[~w["assigned"], "global_y"], s=0.05, c="orange", rasterized=True)
+    axs[r, 2].scatter(w.loc[w["assigned"], "global_x"], w.loc[w["assigned"], "global_y"], s=0.05, c="k", rasterized=True)
+    axs[r, 2].set_title(f"decoded biological: {len(w) / 1.0:,.0f} / mm² ({(~w['assigned']).mean():.0%} unassigned)")
+    g = SEG[(SEG["section"] == s) & SEG["x"].between(b_[0], b_[2]) & SEG["y"].between(b_[1], b_[3])]
+    ret_ = g["retained"]
+    axs[r, 3].scatter(g.loc[~ret_, "x"], g.loc[~ret_, "y"], s=2, c="r", label=f"dropped {int((~ret_).sum()):,}")
+    axs[r, 3].scatter(g.loc[ret_, "x"], g.loc[ret_, "y"], s=2, c="tab:blue", label=f"retained {int(ret_.sum()):,}")
+    axs[r, 3].legend(frameon=False, markerscale=4, loc="upper right"); axs[r, 3].set_title("segmented objects (centroids)")
+    for a in axs[r, :4]:
+        a.set_xlim(b_[0], b_[2]); a.set_ylim(b_[3], b_[1]); a.set_aspect("equal"); a.set_xticks([]); a.set_yticks([])
+    img, org, um_px = OVR[s]
+    ext = [org[0], org[0] + img.shape[1] * um_px, org[1] + img.shape[0] * um_px, org[1]]
+    axs[r, 4].imshow(np.ma.masked_equal(img, 0), cmap="gray", norm=LogNorm(300, 30000), extent=ext)
+    cm = mm.tissue_mask(cells.loc[cells["section"] == s, ["x", "y"]].to_numpy())
+    cx_ = cm.origin[0] + np.arange(cm.mask.shape[1]) * cm.pixel; cy_ = cm.origin[1] + np.arange(cm.mask.shape[0]) * cm.pixel
+    axs[r, 4].contour(cx_, cy_, cm.mask.astype(float), levels=[0.5], colors="tab:blue", linewidths=0.8)
+    fg.ring_line(axs[r, 4], geo[s]["selection_ring"], color="c", lw=1)
+    axs[r, 4].add_patch(plt.Rectangle((b_[0], b_[1]), b_[2] - b_[0], b_[3] - b_[1], fill=False, ec="y", lw=1))
+    axs[r, 4].set_aspect("equal"); axs[r, 4].set_xticks([]); axs[r, 4].set_yticks([])
+    axs[r, 4].set_title("(e) DAPI overview, ~55 µm point samples (same range)")
+fig.tight_layout()
+save(fig, "figS2_matched_windows")
+display(pd.DataFrame(IMG).set_index(["section", "channel"]).round(0))
+```
+
+**What is and is not quantified.**
+
+* **Quantified.** The counts of decoded transcripts and segmented objects per window come from the
+  transcript tables and are comparable: 301,624 vs 92,258 decoded biological transcripts per mm²
+  (0.31×) in these two windows.
+* **Shown only.** The images use one fixed logarithmic display range; their raw percentiles are
+  listed only as metadata. The two runs' acquisition settings (exposure, gain, background) are not
+  released, so no intensity ratio is interpreted. The crude DAPI nucleus count in 11b depends on an
+  intensity threshold and is not repeated.
+
+**Qualitatively**, both 1-mm windows show a dense field of DAPI-bright nuclei. The H21.33.025 window
+does not look like tissue with a correspondingly sparse nuclear field. This agrees with the
+accounting: there, many objects that exist in the images fail the transcript threshold. Because
+DAPI and PolyT fed segmentation, the agreement between nuclear appearance and segmented-object
+counts is **not independent validation**.
+
+## 1.6 H21.33.013: is the superficial anomaly present before assignment and inclusion?
+
+```{python}
+#| label: h013
+dc = pd.read_csv(D / "depth_counts.csv.gz")
+dg = pd.read_parquet(M / "depth_gene_sums.parquet"); dg["depth_bin"] = pd.to_numeric(dg["depth_bin"], errors="coerce")
+NEU = ["RBFOX3", "SATB2", "CUX2"]
+PR = []
+for s in PIL:
+    tb = TB[TB["section"] == s].copy(); tb["depth"] = depth_at(s, tb[["x_um", "y_um"]].to_numpy(), tol=35)
+    tb = tb[tb["depth"].between(0, 1.05)]; tb["db"] = np.floor(tb["depth"] / 0.05) * 0.05
+    gb = GB[(GB["section"] == s) & GB["gene"].isin(NEU)].merge(tb[["ix", "iy", "db"]], on=["ix", "iy"])
+    seg = SEG[SEG["section"] == s].copy(); seg["depth"] = depth_at(s, seg[["x", "y"]].to_numpy())
+    seg = seg[seg["depth"].between(0, 1.05)]; seg["db"] = np.floor(seg["depth"] / 0.05) * 0.05
+    a_bins = tb.groupby("db").size() * BIN ** 2 / 1e6
+    rep = dg[(dg["section"] == s)].groupby("depth_bin")[NEU].sum().sum(1)
+    rep_area = dc[dc["section"] == s].drop_duplicates("depth_bin").set_index("depth_bin")["area_mm2"]
+    out = pd.DataFrame({"decoded bio / mm²": tb.groupby("db")["n_bio"].sum() / a_bins,
+                        "unassigned share": tb.groupby("db")["n_unassigned"].sum() / tb.groupby("db")["n_all"].sum(),
+                        "decoded neuronal ref / mm²": gb.groupby("db")["n"].sum() / a_bins,
+                        "segmented objects / mm²": seg.groupby("db").size() / a_bins,
+                        "retained objects / mm²": seg[seg["retained"]].groupby("db").size() / a_bins})
+    out["represented neuronal ref / mm²"] = (rep / rep_area).reindex(np.round(out.index, 2)).to_numpy()
+    PR.append(out.assign(section=s).reset_index())
+PR = pd.concat(PR)
+prof_of = lambda s: PR[PR["section"] == s].drop(columns="section").set_index("db")
+g13 = prof_of(s13)
+sup_, deep_ = g13.loc[0.1:0.4], g13.loc[0.55:0.9]
+H13 = pd.DataFrame({"upper (0.10–0.40)": sup_.mean(), "deep (0.55–0.90)": deep_.mean()})
+H13["upper / deep"] = H13.iloc[:, 0] / H13.iloc[:, 1]
+for s in (s31, s25):
+    g_ = prof_of(s)
+    H13[f"upper / deep, {PIL[s][:10]}"] = g_.loc[0.1:0.4].mean() / g_.loc[0.55:0.9].mean()
+display(H13.drop(columns=[]).round(3))
+TBs = TB[TB["section"] == s13].copy()
+TBs["x_mm"] = np.floor((TBs["x_um"] - cells.loc[cells["section"] == s13, "x"].min()) / 1000).astype(int)
+cmask = mm.tissue_mask(cells.loc[cells["section"] == s13, ["x", "y"]].to_numpy())
+TBs = TBs[cmask.contains(TBs[["x_um", "y_um"]].to_numpy())]
+strip = TBs.groupby("x_mm").agg(bins=("n_all", "size"), decoded=("n_bio", "sum"), unassigned=("n_unassigned", "sum"), blank=("n_blank", "sum"))
+strip["decoded bio / mm²"] = strip["decoded"] / (strip["bins"] * BIN ** 2 / 1e6)
+strip["blank / mm²"] = strip["blank"] / (strip["bins"] * BIN ** 2 / 1e6)
+strip["unassigned share"] = strip["unassigned"] / (strip["decoded"] + strip["blank"])
+md("**H21.33.013, whole section in 1-mm strips along its long axis** (support: retained-cell mask, so detection-dependent; strips 6–7 hold the column's superficial end):")
+display(strip[["bins", "decoded bio / mm²", "blank / mm²", "unassigned share"]].round(3))
+```
+
+```{python}
+#| label: figS3
+#| fig-cap: "Figure S3. H21.33.013 before and after assignment. (a) Decoded transcripts per mm² over the whole section (50-µm bins), provider column outlined; (b) unassigned share. (c) Along the column, by layer-anchored depth: decoded biological transcripts, segmented objects and retained objects per mm², each relative to its own deep-cortex mean (0.55–0.90), for H21.33.013 (solid) and the two other native sections (thin). (d) The neuronal reference genes (RBFOX3, SATB2, CUX2): decoded (all, assigned or not) vs represented in retained cells, per mm², H21.33.013."
+fig, ax = plt.subplots(1, 4, figsize=(22, 5), gridspec_kw={"width_ratios": [1.3, 1.3, 1, 1]})
+b = TB[TB["section"] == s13]
+A = np.full((b["iy"].max() - b["iy"].min() + 1, b["ix"].max() - b["ix"].min() + 1), np.nan); U = A.copy()
+A[b["iy"] - b["iy"].min(), b["ix"] - b["ix"].min()] = b["n_all"] / (BIN ** 2 / 1e6)
+U[b["iy"] - b["iy"].min(), b["ix"] - b["ix"].min()] = np.where(b["n_all"] >= 20, b["n_unassigned"] / b["n_all"], np.nan)
+ext = [b["ix"].min() * BIN, (b["ix"].max() + 1) * BIN, (b["iy"].max() + 1) * BIN, b["iy"].min() * BIN]
+im = ax[0].imshow(A, extent=ext, norm=LogNorm(1e4, 3e6), cmap="magma"); fig.colorbar(im, ax=ax[0], shrink=0.6, label="transcripts / mm²")
+im = ax[1].imshow(U, extent=ext, vmin=0, vmax=1, cmap="coolwarm"); fig.colorbar(im, ax=ax[1], shrink=0.6, label="unassigned share")
+for a, t in zip(ax[:2], ["(a) decoded transcripts / mm²", "(b) unassigned share"]):
+    fg.ring_line(a, geo[s13]["selection_ring"], color="k", lw=0.8); a.set_title(t); a.set_xticks([]); a.set_yticks([])
+for s in PIL:
+    g_ = prof_of(s)
+    for col, ls in [("decoded bio / mm²", "-"), ("segmented objects / mm²", "--"), ("retained objects / mm²", ":")]:
+        ax[2].plot(g_.index, g_[col] / g_.loc[0.55:0.9, col].mean(), c=COL[s], ls=ls, lw=2 if s == s13 else 0.8,
+                   label=col if s == s13 else None)
+ax[2].set_yscale("log"); ax[2].axhline(1, c="0.5", lw=0.5); ax[2].legend(frameon=False, fontsize=7); ax[2].set_xlabel("layer-anchored depth")
+ax[2].set_ylabel("relative to own deep cortex"); ax[2].set_title("(c) along the column")
+ax[3].plot(g13.index, g13["decoded neuronal ref / mm²"], c="k", label="decoded (assigned or not)")
+ax[3].plot(g13.index, g13["represented neuronal ref / mm²"], c="k", ls="--", label="in retained cells")
+ax[3].set_yscale("log"); ax[3].legend(frameon=False); ax[3].set_xlabel("layer-anchored depth"); ax[3].set_ylabel("RBFOX3 + SATB2 + CUX2 / mm²")
+ax[3].set_title("(d) neuronal reference genes, H21.33.013")
+fig.tight_layout()
+save(fig, "figS3_h013_native")
+```
+
+**Answer: yes, the H21.33.013 anomaly is present before assignment and inclusion.** In the upper
+column (depth 0.10–0.40), relative to its own deep cortex (0.55–0.90):
+
+| | H21.33.013 | H21.33.031 | H21.33.025 |
+|---|---|---|---|
+| decoded biological transcripts (upper / deep) | 0.30 | 0.77 | 0.58 |
+| decoded neuronal reference genes (RBFOX3 + SATB2 + CUX2) | 0.24 | 1.12 | 0.59 |
+| segmented objects | 0.82 | 0.83 | 0.86 |
+| retained objects | 0.44 | 0.87 | 0.70 |
+
+The share of transcripts left unassigned is the same in both halves of the column (ratio 0.94). The
+sequence is therefore:
+
+1. **Decoding.** Fewer biological molecules are read per area in the superficial cortex.
+2. **Segmentation.** It finds an ordinary object density there.
+3. **Inclusion.** Those objects hold fewer transcripts and fail the threshold more often.
+
+Over the whole section, decoded biological density falls monotonically along the long axis, from
+~190,000 to ~56,000 per mm². Blank density stays ~1,400–2,300 per mm² apart from the edge strips, so
+the biological-to-blank ratio falls with it.
+
+**What cannot be separated.** The section's long axis coincides with the column's depth axis. With
+one section, a laminar effect cannot be told apart from a positional effect (run, coverslip edge,
+tissue handling). The superficial deficit is **therefore not interpreted biologically**, and the
+existing NB11 treatment (usable, but its upper-layer values qualified) stands.
+
+The neuronal reference genes fall slightly more than all biological transcripts (0.24 vs 0.30).
+This is a small difference within one section and is not interpreted.
+
+## 1.7 H21.33.040: one sparse and two ordinary slices of one block (existing assets only)
+
+```{python}
+#| label: h040
+S40 = sorted(qc.loc[qc["donor"] == "H21.33.040", "section"])
+rows = []
+for s in S40:
+    h = cells[cells["section"] == s]
+    inc = mm.inside(np.asarray(geo[s]["selection_ring"]), h[["x", "y"]].to_numpy())
+    cm = mm.tissue_mask(h[["x", "y"]].to_numpy())
+    rows.append({"section": s, "flagged": s not in usable, "cells": len(h), "cell-derived mask (mm²)": cm.mask.sum() * cm.pixel ** 2 / 1e6,
+                 "cells / mm² (whole section)": len(h) / (cm.mask.sum() * cm.pixel ** 2 / 1e6),
+                 "median spots / cell (whole)": h["n_spots"].median(),
+                 "median spots / cell, inside column": h.loc[inc, "n_spots"].median(),
+                 "median spots / cell, outside column": h.loc[~inc, "n_spots"].median(),
+                 "column cortex cells / mm²": qc.set_index("section").loc[s, "n_selected"] / qc.set_index("section").loc[s, "strip_support_mm2"]})
+display(pd.DataFrame(rows).set_index("section").T.round(2))
+fig, axs = plt.subplots(1, 3, figsize=(18, 6))
+span = max(np.ptp(cells.loc[cells["section"] == s, c]) for s in S40 for c in ("x", "y")) + 200
+for a, s in zip(axs, S40):
+    h = cells[cells["section"] == s]; o = np.argsort(h["n_spots"].to_numpy())
+    sc = a.scatter(h["x"].to_numpy()[o], h["y"].to_numpy()[o], c=h["n_spots"].to_numpy()[o], s=0.3, cmap="magma", norm=LogNorm(20, 1000), rasterized=True)
+    fg.ring_line(a, geo[s]["selection_ring"], color="c", lw=1)
+    a.set_xlim(h["x"].min() - 100, h["x"].min() - 100 + span); a.set_ylim(h["y"].min() - 100 + span, h["y"].min() - 100)
+    a.set_aspect("equal"); a.set_xticks([]); a.set_yticks([]); a.set_title(s.replace(".MTG.02.007", "") + ("  [flagged]" if s not in usable else ""))
+fig.colorbar(sc, ax=axs, shrink=0.6, label="spots per cell (shared log scale)")
+save(fig, "figS4_h040_within_block")
+```
+
+**H21.33.040: a slice-level difference in observed cellular and molecular representation within one
+block.** The three slices come from one tissue block, so donor biology is shared. The flagged slice
+3.03.01 differs from its two neighbours:
+
+| | 3.03.01 (flagged) | 3.03.03 | 3.03.04 |
+|---|---|---|---|
+| column cortex cells per mm² | 293 | 699 | 713 |
+| median spots per cell, inside the column | 93 | 123 | 132 |
+| median spots per cell, outside the column | 73 | 91 | 92 |
+| whole-section cells per mm² of cell-derived mask | 635 | 735 | 879 |
+
+The deficit extends outside the column, so it is not a column-placement artefact. The whole-section
+contrast is milder than the column contrast because the cell-derived mask shrinks with the cells
+(§1.3). The column of 3.03.01 also shows cell-free patches inside cortex (Figure S4).
+
+The same superficial-high spots-per-cell pattern appears in all three slices: lamination is
+conserved, and its local realization (density, yield) varies between slices.
+
+The pattern is **consistent with differential detection** between slices. It does not demonstrate a
+detection defect: local tissue differences between adjacent slices are not excluded. Without native
+transcripts for this donor, the stage at which the difference arises (decoding vs inclusion) cannot
+be located. No data were fetched for it, as the request specified, and the flag stands.
+
+# 2. Sampled geometry and within-type gradients
+
+## 2.1 Transcripts per pial length
+
+For the provider column, with *P* the length of the pia curve over the column's lateral extent and
+*A* the observed column cortex area (L1–L6 support):
+
+$$\frac{\text{transcripts}}{P} = \frac{A}{P}\times\frac{\text{cells}}{A}\times\frac{\text{transcripts}}{\text{cell}}.$$
+
+*A/P* is a sampled two-dimensional extent (mm²/mm = mm). In an oblique cut it is longer than the
+cortex is thick, so it is not cortical thickness. Cells/A is observed areal density, not neuronal
+abundance.
+
+```{python}
+#| label: pial
+def pial_length(s, v):
+    G = geo[s]; vv = np.linspace(v.min(), v.max(), 400)
+    u = ms.eval_curve(np.array(G["curves"]["pia"]), vv, G["v0"])
+    return np.sum(np.hypot(np.diff(vv), np.diff(u))) / 1000.0
+PL = []
+for s in sorted(s_ for s_ in qc.loc[qc["has_strip"], "section"] if geo[s_]["curves"] is not None):
+    p = pix[(pix["section"] == s)]
+    h = cells[(cells["section"] == s) & cells["selected"] & cells["in_strip"].fillna(False).astype(bool)]
+    for comp, lo, hi in [("cortex L1–L6", 0.0, 1.0), ("L2/3 band", 0.12, 0.40)]:
+        pp = p[p["depth_anchored"].between(lo, hi)]; hh = h[h["depth_anchored"].between(lo, hi)]
+        if len(pp) < 50:
+            continue
+        Pmm = pial_length(s, p.loc[p["depth_anchored"].between(0, 1), "v"].to_numpy())
+        A = len(pp) * ms.PIXEL_UM ** 2 / 1e6
+        PL.append({"section": s, "compartment": comp, "usable": s in usable, "pial length (mm)": Pmm, "area (mm²)": A,
+                   "A / P (mm)": A / Pmm, "cells / mm²": len(hh) / A, "spots / cell": hh["n_spots"].mean(),
+                   "spots / pial mm": hh["n_spots"].sum() / Pmm})
+PL = pd.DataFrame(PL)
+for c in ["A / P (mm)", "cells / mm²", "spots / cell", "spots / pial mm"]:
+    PL["log " + c] = np.log10(PL[c])
+assert np.allclose(PL["log spots / pial mm"], PL["log A / P (mm)"] + PL["log cells / mm²"] + PL["log spots / cell"])
+def signed_decomp(d):
+    F = ["log A / P (mm)", "log cells / mm²", "log spots / cell"]; C = d[F].cov(); vt = d["log spots / pial mm"].var()
+    out = {f"var {f[4:]}": C.loc[f, f] / vt for f in F}
+    for i in range(3):
+        for j in range(i + 1, 3):
+            out[f"2cov {F[i][4:]} × {F[j][4:]}"] = 2 * C.iloc[i, j] / vt
+    return pd.Series(out)
+DEC = pd.DataFrame({comp: signed_decomp(PL[(PL["compartment"] == comp) & PL["usable"]]) for comp in PL["compartment"].unique()})
+display(DEC.round(2))
+ILL = ["H21.33.031.CX24.MTG.02.007.1.01.01", "H20.33.035.Cx26.MTG.02.007.1.01.04", "H21.33.019.Cx30.MTG.02.007.5.0",
+       "H21.33.013.Cx24.MTG.02.007.1.06", "H21.33.040.Cx22.MTG.02.007.3.03.01", "H21.33.040.Cx22.MTG.02.007.3.03.04",
+       "H21.33.025.CX26.MTG.02.007.4.01.04"]
+md("**Illustrative sections (absolute values; cortex L1–L6):**")
+display(PL[(PL["compartment"] == "cortex L1–L6") & PL["section"].isin(ILL)].set_index("section")[
+    ["usable", "pial length (mm)", "A / P (mm)", "cells / mm²", "spots / cell", "spots / pial mm"]].round(2))
+```
+
+```{python}
+#| label: figS5
+#| fig-cap: "Figure S5. Transcripts per sampled pial length. (a) Each section's three log factors (sampled area per pial length, cells per area, transcripts per cell) as deviations from the median of tissue-usable sections, stacked so that they sum to the section's deviation in transcripts per pial mm (black dot); flagged sections marked * in the labels; sections sorted by transcripts per pial mm. (b) Signed decomposition of the across-section variance of log transcripts per pial mm (usable sections): variance terms and twice the covariances, for whole cortex and the L2/3 band."
+d = PL[PL["compartment"] == "cortex L1–L6"].sort_values("spots / pial mm").reset_index(drop=True)
+ref = d[d["usable"]][["log A / P (mm)", "log cells / mm²", "log spots / cell", "log spots / pial mm"]].median()
+fig, ax = plt.subplots(1, 2, figsize=(20, 6), gridspec_kw={"width_ratios": [2.4, 1]})
+cols_ = {"log A / P (mm)": "#7570b3", "log cells / mm²": "#1b9e77", "log spots / cell": "#d95f02"}
+x = np.arange(len(d))
+pos, neg = np.zeros(len(d)), np.zeros(len(d))
+for c, colr in cols_.items():
+    v = (d[c] - ref[c]).to_numpy()
+    bottom = np.where(v >= 0, pos, neg)
+    ax[0].bar(x, v, bottom=bottom, color=colr, label=c[4:], hatch=None, edgecolor=np.where(d["usable"], colr, "k"), linewidth=0.3)
+    pos += np.where(v >= 0, v, 0); neg += np.where(v < 0, v, 0)
+ax[0].scatter(x, d["log spots / pial mm"] - ref["log spots / pial mm"], c="k", s=10, zorder=3, label="total")
+ax[0].set_xticks(x, [s.replace(".MTG.02.007", "")[:22] + ("*" if not u else "") for s, u in zip(d["section"], d["usable"])], rotation=90, fontsize=5)
+ax[0].axhline(0, c="0.4", lw=0.5); ax[0].set_ylabel("log10 deviation from usable-section median"); ax[0].legend(frameon=False, ncol=4)
+ax[0].set_title("(a) per section (* = flagged)")
+DEC.plot.barh(ax=ax[1], color=["#7570b3", "#1b9e77"]); ax[1].axvline(0, c="k", lw=0.5); ax[1].set_xlabel("share of variance of log spots / pial mm")
+ax[1].set_title("(b) signed decomposition (usable sections)")
+fig.tight_layout()
+save(fig, "figS5_pial_decomposition")
+```
+
+**Reading the decomposition.** Across tissue-usable sections, the variance of log transcripts per
+pial mm divides as follows:
+
+| term | whole cortex | L2/3 band |
+|---|---|---|
+| sampled geometry (*A/P*) | 0.25 | 0.26 |
+| cells per area | 0.13 | 0.12 |
+| transcripts per cell | 0.35 | 0.27 |
+| 2 cov(cells per area, transcripts per cell) | +0.24 | +0.18 |
+| 2 cov involving *A/P* | −0.04 to +0.13 | |
+
+Three conclusions follow:
+
+* **Geometry.** About a quarter of the variation comes from *A/P*, the sampled two-dimensional area
+  per unit of pia. It may reflect anatomical variation (cortical extent, gyral position) as well as
+  sectioning variation (cut obliqueness, column placement), and the two cannot be separated here.
+  It is not cortical thickness, and it is nearly independent of the molecular terms.
+* **Yield.** The largest single term is transcripts per cell.
+* **Shared observability.** Cells per area and transcripts per cell co-vary positively. This is
+  **consistent with shared observability**: in a section where fewer transcripts are read, fewer
+  objects pass inclusion and those that pass hold fewer transcripts. It is not proof of a technical
+  mechanism, because tissue condition or biology acting on both terms would produce the same
+  covariance.
+
+The two flagged examples lie at the extreme:
+
+| | cells per mm² | spots per cell | *A/P* (mm) |
+|---|---|---|---|
+| H21.33.025 4.01.04 | 376 | 110 | 2.94 |
+| H21.33.040 3.03.01 | 292 | 151 | 3.59 |
+
+Their *A/P* is ordinary. Transcripts per pial length is therefore **not** a tissue-amount measure
+that could be compared between donors as it stands. It combines sampled geometry, observed density
+and yield, and the decomposition says how much each contributes. Absolute values are kept in the
+table above.
+
+## 2.2 Do broad depth gradients survive within L2/3 IT supertypes?
+
+```{python}
+#| label: gradients
+cc = pd.read_parquet(M / "column_cell_counts.parquet", columns=["row", "DCLK1", "GRIN2A"])
+l = cells[cells["selected"] & cells["section"].isin(usable) & (cells["subclass"] == "L2/3 IT")][
+    ["row", "section", "supertype", "depth_anchored", "u", "v", "n_spots"]].merge(cc, on="row")
+def um_pia(g):
+    G = geo[g.name]
+    return pd.Series(g["u"].to_numpy() - ms.eval_curve(np.array(G["curves"]["pia"]), g["v"].to_numpy(), G["v0"]), index=g.index)
+l["um_from_pia"] = l.groupby("section", group_keys=False).apply(um_pia)
+l["supertype"] = l["supertype"].astype(str)
+STS = ["L2/3 IT_1", "L2/3 IT_6", "L2/3 IT_2", "L2/3 IT_10", "L2/3 IT_13"]
+LO, HI = 0.15, 0.45
+w = l[l["depth_anchored"].between(LO, HI)]
+GR = []
+for gene in ["DCLK1", "GRIN2A", "n_spots"]:
+    for st in ["all L2/3 IT"] + STS:
+        x = w if st == "all L2/3 IT" else w[w["supertype"] == st]
+        for s, g in x.groupby("section"):
+            if len(g) < 30:
+                continue
+            r_abs = spearmanr(g["depth_anchored"], g[gene])[0]
+            r_um = spearmanr(g["um_from_pia"], g[gene])[0]
+            r_rel = spearmanr(g["depth_anchored"], g[gene] / g["n_spots"])[0] if gene != "n_spots" else np.nan
+            GR.append({"gene": gene, "group": st, "section": s, "cells": len(g), "ρ depth (anchored)": r_abs, "ρ depth (µm)": r_um, "ρ depth, share of cell total": r_rel})
+GR = pd.DataFrame(GR)
+SUMG = GR.groupby(["gene", "group"]).agg(sections=("section", "size"), **{
+    "median ρ anchored": ("ρ depth (anchored)", "median"), "positive (anchored)": ("ρ depth (anchored)", lambda v: np.mean(v > 0)),
+    "median ρ µm": ("ρ depth (µm)", "median"), "median ρ share": ("ρ depth, share of cell total", "median"),
+    "positive (share)": ("ρ depth, share of cell total", lambda v: np.mean(v > 0) if v.notna().any() else np.nan)})
+display(SUMG.round(2).fillna("—"))
+```
+
+```{python}
+#| label: figS6
+#| fig-cap: "Figure S6. DCLK1 and GRIN2A along depth, inside L2/3 IT supertypes, over the shared depth range 0.15–0.45. (a, b) Spots per cell relative to the mean of the same section and group, averaged in 0.05 depth bins over tissue-usable sections (bins with ≥ 50 cells), per supertype and for all L2/3 IT cells (black); normalizing within section removes between-section yield differences that would otherwise mix with depth. (c) Per-section Spearman ρ between depth and spots per cell (filled) and between depth and the gene's share of the cell's total (open), median and IQR over sections with ≥ 30 cells of the group."
+fig, ax = plt.subplots(1, 3, figsize=(19, 5))
+pal_ = dict(zip(STS, plt.cm.viridis(np.linspace(0, 0.9, len(STS)))))
+w = w.assign(db=np.floor(w["depth_anchored"] / 0.05) * 0.05)
+for k, gene in enumerate(["DCLK1", "GRIN2A"]):
+    for st, x in [(st, w[w["supertype"] == st]) for st in STS] + [("all L2/3 IT", w)]:
+        rel = x[gene] / x.groupby("section")[gene].transform("mean")          # relative to the same section and group
+        q = rel.groupby(x["db"]).agg(["mean", "size"]); q = q[q["size"] >= 50]
+        ax[k].plot(q.index + 0.025, q["mean"], c="k" if st == "all L2/3 IT" else pal_[st], lw=2 if st == "all L2/3 IT" else 1.2,
+                   marker="o", ms=3, label=st if st == "all L2/3 IT" else st.replace("L2/3 ", ""))
+    ax[k].axhline(1, c="0.6", lw=0.5)
+    ax[k].set_xlabel("layer-anchored depth"); ax[k].set_ylabel(f"{gene} spots per cell / section mean (same group)"); ax[k].set_title(f"({'ab'[k]}) {gene}")
+ax[0].legend(frameon=False, fontsize=7)
+lab_, ys = [], 0
+for gene in ["DCLK1", "GRIN2A"]:
+    for st in ["all L2/3 IT"] + STS:
+        g = GR[(GR["gene"] == gene) & (GR["group"] == st)]
+        if g.empty:
+            continue
+        for col_, fill in [("ρ depth (anchored)", True), ("ρ depth, share of cell total", False)]:
+            q_ = g[col_].quantile([0.25, 0.5, 0.75]).to_numpy()
+            ax[2].plot(q_[[0, 2]], [ys, ys], c="k" if fill else "0.5", lw=1)
+            ax[2].scatter(q_[1], ys, facecolor="k" if fill else "none", edgecolor="k" if fill else "0.5", s=20)
+            ys += 0.35
+        lab_.append((ys - 0.5, f"{gene} {st.replace('L2/3 ', '')} ({len(g)})")); ys += 0.4
+ax[2].set_yticks([y for y, _ in lab_], [t for _, t in lab_], fontsize=7); ax[2].axvline(0, c="0.5", lw=0.5)
+ax[2].set_xlabel("per-section Spearman ρ with depth"); ax[2].set_title("(c) within-section, within-group")
+fig.tight_layout()
+save(fig, "figS6_within_supertype_gradients")
+```
+
+**Annotation circularity.** Three dependencies bear on this test:
+
+* **Supertype labels.** These come from the provider's label transfer, which uses the whole panel of
+  140 biological genes, DCLK1 and GRIN2A included. Within-supertype gradients may therefore depend
+  on the annotation. Its effect could go in either direction, and it is not resolved here.
+* **Anchored depth.** It uses boundaries fit to provider layer labels. The µm-from-pia column shows
+  whether that anchoring matters.
+* **The per-cell total.** Spots per cell itself rises with depth in L2/3 (the `n_spots` rows). The
+  share-of-total column asks whether the gene rises faster than the cell's total, which is a
+  composition statement, not an amount statement.
+
+**Answer: yes, for four of five supertypes.** Within L2/3 IT_1, IT_2, IT_10 and IT_13, DCLK1 rises
+with depth in most sections (median per-section ρ 0.16–0.26; positive in 86–97 % of sections).
+GRIN2A does the same (ρ 0.08–0.25; positive in 76–100 %). The gradients hold in µm from the pia, so
+they do not come from layer-anchored depth.
+
+* **Beyond the cell total.** DCLK1 also rises as a **share** of the cell's total (median ρ 0.11–0.18,
+  positive in 71–96 %). So DCLK1 is a composition gradient within the cell types, not only a yield
+  gradient. GRIN2A's share gradient is weaker (0.04–0.12).
+* **Two components.** Pooled over all L2/3 IT cells, DCLK1's depth trend (ρ 0.14) is weaker than its
+  share trend (0.21), while total spots per cell barely trend (0.04). The broad gradient in 11b is
+  consistent with part within-type change and part supertype replacement along depth (the three
+  tiers, 11b §5).
+* **The exception is L2/3 IT_6.** Its DCLK1, GRIN2A and total spots all fall slightly with depth
+  (ρ −0.07 to −0.11, positive in only 30–39 % of sections), and its share gradients are flat (0.01).
+  A within-type decline in yield with depth is noted here, not interpreted.
+* **Annotation dependence.** The labels use these genes, so the within-supertype results are
+  conditional on the provider's annotation (see above).
+
+# 3. Integrity
+
+## 3.1 Duplicate-record provenance and rebuild verification
+
+```{python}
+#| label: duplicates
+import h5py
+raw = mm.read_cells()
+with h5py.File(mm.MTG_H5AD, "r") as f:
+    raw["cell_id"] = mm._read_obs_column(f, "Cell ID")
+dup = raw[raw.duplicated(["section", "x", "y"], keep=False)].copy()
+dup["key"] = dup.groupby(["section", "x", "y"], observed=True).ngroup()
+a_, b_ = dup[~dup["transformed_copy"]].set_index("key"), dup[dup["transformed_copy"]].set_index("key")
+J = a_.join(b_, how="inner", lsuffix="_kept", rsuffix="_copy")
+near_int = lambda v: np.isclose(v, np.round(v))
+missed = int((near_int(J["n_spots_copy"].to_numpy()) & near_int(J["n_genes_copy"].to_numpy())).sum())
+PRIOR = 1_653_046                                        # count reported by the 11b render before the exact test
+assert PRIOR - len(cells) == missed, (PRIOR, len(cells), missed)
+AUD = pd.Series({
+    "rows listed in the release": len(raw), "rows sharing (section, x, y)": len(dup),
+    "groups (all of size 2)": dup["key"].nunique(), "pairs resolved (one integer twin, one non-integer)": len(J),
+    "same provider Cell ID": (J["cell_id_kept"] == J["cell_id_copy"]).mean(),
+    "same class": (J["class_full_kept"].astype(str) == J["class_full_copy"].astype(str)).mean(),
+    "same subclass": (J["subclass_kept"].astype(str) == J["subclass_copy"].astype(str)).mean(),
+    "same supertype": (J["supertype_kept"].astype(str) == J["supertype_copy"].astype(str)).mean(),
+    "kept twin selected (column)": J["selected_kept"].mean(), "copy selected (column)": J["selected_copy"].mean(),
+    "copy has volume / depth": J["volume_copy"].notna().mean(),
+    "copy / kept spots, median": (J["n_spots_copy"] / J["n_spots_kept"]).median(),
+    "copy / kept spots, IQR": f"{(J['n_spots_copy'] / J['n_spots_kept']).quantile(0.25):.2f}–{(J['n_spots_copy'] / J['n_spots_kept']).quantile(0.75):.2f}",
+    "same non-zero pattern (spot count > 0 ⇔)": "verified 2026-12-08 on column cells (11b §0)",
+    "copies a tolerance test (np.isclose) reads as integer": missed,
+    "cells reported before the exact test (earlier 11b render)": PRIOR,
+    "cells after the exact test (final build)": len(cells),
+    "difference": PRIOR - len(cells),
+})
+display(AUD.to_frame("value"))
+per = raw.groupby("section", observed=True).agg(listed=("row", "size"), copies=("transformed_copy", "sum"))
+built = cells.groupby("section", observed=True).size().rename("in build")
+V = per.join(built); V["listed − copies"] = V["listed"] - V["copies"]
+assert (V["listed − copies"] == V["in build"]).all()
+assert not cells.duplicated(["section", "x", "y"]).any()
+assert (qc.set_index("section")["n_transformed_copies_dropped"].reindex(V.index).fillna(0) == V["copies"]).all()
+md(f"**Rebuild verified:** for every section, rows listed − transformed copies = cells in the build "
+   f"({len(cells):,} in total); no two built cells share a position; `section_qc.n_transformed_copies_dropped` "
+   f"matches.\n\n**Reconciling the two cell counts.** An earlier 11b render reported {PRIOR:,} cells; the final build "
+   f"has {len(cells):,}. The difference of {PRIOR - len(cells)} cells is exactly the number of copy rows whose "
+   f"rescaled spot and gene totals both lie within `np.isclose` tolerance of an integer (e.g. 36.000231). The first, "
+   f"tolerance-based rule therefore read them as integer originals and kept them alongside their twins. The exact "
+   f"test (`v != round(v)`) resolves all {len(J):,} pairs. The build was rerun with it on 2026-12-08: "
+   f"`spatial_mtg_build`, `spatial_mtg_molecular`, `spatial_mtg_native_pilot --tables-only`, and the atlas pages "
+   f"of the 7 sections. The {PRIOR - len(cells)} removed rows (0.003 %) changed no reported number at the precision "
+   f"shown. Audit: `nb11s_duplicate_copy_audit.csv`.")
+display(V[V["copies"] > 0])
+pd.DataFrame(AUD.astype(str)).to_csv(D / "nb11s_duplicate_copy_audit.csv")
+```
+
+## 3.2 Bounded-support smoothing: a synthetic check
+
+```{python}
+#| label: synthetic
+rng = np.random.default_rng(3)
+PXs = 20.0
+shape = (100, 200)                                     # 2 × 4 mm grid
+yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
+support = (xx >= 25) & (xx < 175) & (yy >= 25) & (yy < 75)            # 3 × 1 mm column
+support &= ~(((xx - 100) ** 2 + (yy - 50) ** 2) < 10 ** 2)             # a 200-µm-radius hole (a vessel or tear)
+def poisson_points(lam_mm2, mask):
+    n = rng.poisson(lam_mm2 * mask.sum() * PXs ** 2 / 1e6)
+    idx = rng.choice(np.flatnonzero(mask.ravel()), n)
+    return np.c_[(idx % shape[1] + rng.random(n)) * PXs, (idx // shape[1] + rng.random(n)) * PXs]
+on = poisson_points(500.0, support)
+lam = len(on) / (support.sum() * PXs ** 2 / 1e6)                       # realized density of this draw (reference)
+off = poisson_points(2000.0, ~support & ((xx < 25) | (xx >= 175)))          # dense tissue beside the column's lateral edges
+dist_edge = ndimage.distance_transform_edt(support) * PXs
+rows = []
+for sig in (50, 150):
+    for name, pts in [("only on-support points", on), ("plus off-support points (the trap)", np.r_[on, off])]:
+        F = mo.smoothed_field(mo.binned(pts - PXs / 2, np.ones(len(pts)), (0, 0), shape, PXs), support, sig, PXs)
+        ok = np.isfinite(F)
+        rows.append({"σ (µm)": sig, "points": name, "interior (> 3σ from edge) mean / realized": np.nanmean(F[ok & (dist_edge > 3 * sig)]) / lam,
+                     "edge (< σ) mean / realized": np.nanmean(F[ok & (dist_edge < sig)]) / lam,
+                     "pixels kept": ok.sum() / support.sum()})
+SYN = pd.DataFrame(rows)
+display(SYN.round(3))
+assert abs(SYN.iloc[0]["edge (< σ) mean / realized"] - 1) < 0.1 and abs(SYN.iloc[2]["edge (< σ) mean / realized"] - 1) < 0.1
+```
+
+The test field is homogeneous Poisson (500 cells/mm²) on a 3 × 1 mm support with a 200-µm hole.
+Values are relative to the **realized** density of the draw, not to λ, so the draw's own sampling
+noise does not show up as bias.
+
+* **On-support points only.** The field is recovered without edge bias: edge means are 1.00–1.01 of
+  the realized density, interior means 0.98–0.99, at σ = 50 and 150 µm.
+* **Off-support points added to the numerator.** This mimics dense tissue beside the column, as in
+  the first scratch version of 11b §4. Edges are inflated by 50–57 %.
+
+11b uses the first form. Its field correlations (≈ 0.1–0.15 after depth conditioning) are therefore
+not edge-driven, and the earlier 0.4–0.6 values were.
+
+## 3.3 Snapshots and superseded first-look findings
+
+```{python}
+#| label: snapshots
+ver = manifest.verify_frozen()
+assert ver["failures"].sum() == 0
+snap = pd.read_csv(SNAP / "MD5SUMS.txt", sep=r"\s+", names=["md5", "path"], engine="python")
+def md5(p):
+    h = hashlib.md5()
+    with open(p, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+snap_ok = all(md5(SNAP / "live" / p) == m for p, m in zip(snap["path"], snap["md5"]))
+assert snap_ok
+md(f"Upstream: {int(ver['files'].sum())} files in {len(ver)} snapshots (NB06–10), 0 failures. First-look snapshot: "
+   f"{len(snap)} files, every copy matches its checksum; it is read-only and unchanged.")
+SUPD = pd.DataFrame([
+    ("integrity", "number changed", "cell count 1,653,046 (tolerance test) → 1,652,992 (exact test): 54 copy rows near-integer, §3.1"),
+    ("F11-01", "superseded (terms)", "'180 genes' → 140 biological genes and 40 blank barcodes"),
+    ("F11-02", "superseded (assets)", "transcript coordinates now acquired for three sections and byte-range image windows for two; no segmentation masks are published"),
+    ("F11-09", "number changed", "median spots vs QNP NeuN ρ ≈ 0.5 → 0.57; Exc density vs NeuN unchanged (≈ 0.6)"),
+    ("F11-13", "number changed", "broad components vs median spots +0.67/+0.69 → +0.70 (Exc)/+0.72 (Sst); range +0.56 to +0.72"),
+    ("F11-16", "number changed", "depleted share 2–76 % → 2–70 %; lowest donor H21.33.031 (duplicate artefact) → H20.33.035; ratio vs PS −0.36 → −0.39"),
+    ("F11-17", "corrected", "'off-diagonal z > 3: 9 % → 0 %' rounded 2/420 to zero; endothelial–VLMC stays enriched (z 12.9)"),
+    ("F11-05", "qualified", "volume exists only for column cells; it is a segmentation property"),
+    ("F11-12", "qualified", "'no decline' = no supported decline in observed areal density, not unchanged abundance"),
+    ("F11-19", "qualified", "between-block contrasts are two-donor case observations"),
+    ("other", "unchanged", "F11-03, 04, 06, 07, 08, 10, 11, 14, 15, 18"),
+], columns=["finding", "status", "what changed"])
+SUPD.to_csv(D / "nb11_superseded_findings.csv", index=False)
+display(SUPD)
+```
+
+The first-look snapshot (`results/frozen/nb11_first_look_20261207`) is preserved as read-only. The
+live first-look notebook carries the corrected numbers, and the table lists every first-look finding
+that changed. NB06–10 notebooks and their frozen snapshots are untouched.
+
+## 3.4 Reproduction
+
+```{python}
+#| label: reproduce
+display(pd.DataFrame([
+    ("1", "PYTHONPATH=src/seaad python -m cli.spatial_mtg_build", "cells_annotated, section_qc, layer/depth counts, geometry (seaad-spatial env; refuses if upstream snapshots fail)"),
+    ("2", "PYTHONPATH=src/seaad python -m cli.spatial_mtg_atlas [--sections …]", "section atlas pages"),
+    ("3", "PYTHONPATH=src/seaad python -m cli.spatial_mtg_molecular", "molecular/ (panel audit, per-cell totals, gene sums)"),
+    ("4", "PYTHONPATH=src/seaad python -m cli.spatial_mtg_native_pilot [--skip-fetch] [--tables-only]", "native_pilot/ (fetches ≤ 1.1 GB transcript tables when absent; image windows by byte range unless --tables-only)"),
+    ("5", "cd R/notebooks; QUARTO_PYTHON=~/miniconda3/envs/seaad-spatial/bin/python ~/.local/bin/quarto render 11_seaad_spatial_exploration.qmd", "first look (~10 min)"),
+    ("6", "… quarto render 11b_seaad_spatial_molecular.qmd", "extension (~2.5 min)"),
+    ("7", "… quarto render 11s_seaad_spatial_supplement.qmd", "this supplement"),
+    ("8", "mv R/notebooks/11*.html results/analysis/notebooks/", "rendered reports"),
+], columns=["step", "command (from the project root unless stated)", "produces"]).set_index("step"))
+```
+
+# 4. Implications for future work (documented, not implemented)
+
+These are recorded for the review; none is started here.
+
+1. **Represented density is not tissue density.** Cross-donor analyses of MERFISH cell density
+   should use a detection-independent denominator. The provider column polygon is one; a tissue
+   mask from full-resolution DAPI would be another. They should also report decoded transcripts per
+   area beside cells per area. The cell-derived mask understates sparseness in weakly detected
+   sections.
+2. **The inclusion threshold may act as a population filter.** In weakly detected sections, ≥ 30
+   biological transcripts removes upper-layer objects preferentially (demonstrated). That this
+   shifts composition is inferred, since excluded objects have no identities. Composition comparisons
+   between donors should either be restricted to well-detected sections or test sensitivity to the
+   threshold.
+   Biological-transcript retention (81–97 %) is far less threshold-sensitive than object retention
+   (30–57 %), so molecular summaries over a region are more robust than cell counts.
+3. **Locating a deficit needs native data.** For the flagged slices (H21.33.040 3.03.01 and others),
+   only native transcript tables can tell decoding from inclusion deficits. Each table is 0.2–1 GB;
+   fetching more is a separate decision.
+4. **A tissue mask needs full-resolution images.** The 55-µm DAPI overview cannot separate tissue
+   from glass. That needs full-resolution DAPI tiles, whose size is far above this cycle's limits,
+   or the provider's segmentation masks if they are ever released.
+5. **Geometry before cross-donor amount comparisons.** Transcripts per pial length mixes sampled
+   geometry (anatomical and sectioning) with observability. An amount measure for resilience would need a cortical coordinate system
+   and a per-section detection correction, which is new infrastructure.
+6. **Within-type gradients are candidates for targeted follow-up.** DCLK1's share gradient within L2/3
+   IT supertypes, and the IT_6 exception, could be checked in snRNA-seq with depth-resolved supertype
+   proportions. They were not screened genome-wide here.

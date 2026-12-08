@@ -1,0 +1,922 @@
+---
+title: "SEA-AD cognitive resilience phenotypes"
+subtitle: "Notebook 06 — main report: expected cognition given terminal pathology, deviations from it, and which donors are resilient"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(readxl)
+  library(knitr)
+  library(cowplot)
+  library(scales)
+})
+find_root <- function(p = getwd()) {
+  while (!dir.exists(file.path(p, ".git"))) {
+    if (identical(dirname(p), p)) stop("project root not found")
+    p <- dirname(p)
+  }
+  p
+}
+PROJECT_ROOT <- find_root()
+for (f in c("seaad_explore.R", "seaad_resilience.R", "seaad_resilience_temporal.R", "seaad_resilience_plots.R")) {
+  source(file.path(PROJECT_ROOT, "R", f))
+}
+theme_set(theme_fig())
+OUT_DIR <- file.path(PROJECT_ROOT, "data", "derivatives", "sea-ad", "resilience")
+FIG_DIR <- file.path(PROJECT_ROOT, "results", "analysis", "figures", "06_resilience")
+dir.create(FIG_DIR, recursive = TRUE, showWarnings = FALSE)
+
+# The supplement (06s) fits every model and writes this bundle; the report refuses a stale bundle.
+B <- readRDS(file.path(OUT_DIR, "nb06_report_bundle.rds"))
+stopifnot(
+  "bundle was built from the current inputs" = identical(unname(tools::md5sum(names(B$key$inputs))), unname(B$key$inputs)),
+  "bundle was built with the current estimator code" =
+    identical(unname(tools::md5sum(file.path(PROJECT_ROOT, "R", "seaad_resilience.R"))), unname(B$key$helper)) &&
+    identical(unname(tools::md5sum(file.path(PROJECT_ROOT, "R", "seaad_resilience_temporal.R"))), unname(B$key$helper_temporal))
+)
+invisible(list2env(B[setdiff(names(B), "key")], envir = environment()))
+PM <- constants$primary
+options(knitr.kable.NA = "")
+show_table <- function(x, caption = NULL, digits = 2) kable(x, caption = caption, digits = digits, format.args = list(big.mark = ""))
+pc <- function(phen) pheno_core %>% filter(phenotype == phen)
+tier_ids <- function(prefix) reg_act$donor_id[startsWith(reg_act$followup_tier, prefix)]
+cc <- function(m, o, col = "cv_r2") cps_cmp[[col]][cps_cmp$model == m & cps_cmp$outcome == o]
+# Stated empirical findings of this report are registered, not asserted (see the supplement, Section 14).
+claims_main <- tibble(claim = character(), holds = logical())
+claim <- function(...) {
+  x <- list(...)
+  for (nm in names(x)) claims_main <<- bind_rows(claims_main, tibble(claim = nm, holds = isTRUE(x[[nm]])))
+  invisible(all(vapply(x, isTRUE, logical(1))))
+}
+```
+
+::: {.callout-note appearance="simple"}
+**In brief.**
+
+- **What was built.** For each of the 69 ACT donors, cognition is compared with the cognition
+  expected for donors who died with the same *terminal* tau progression (Global pTau PS), age, sex
+  and education. Resilience is cognition better than that expectation.
+- **How deviations are scored.** Globally (last CASI, and a common component of the domain
+  levels) and per domain (memory, executive, language), 3 years before death. Every score is
+  oriented so that higher means more cognition preserved than expected.
+- **Which donors stand out.** `r length(tier_ids("A+"))` donors are robustly better than expected
+  despite substantial pathology and `r length(tier_ids("A-"))` robustly worse. A further
+  `r length(tier_ids("C"))` are resilient in one domain only.
+- **Global or domain-specific?** Both: a shared component carries about
+  `r percent(sel_summary$first_eigen_share[1], 1)` of the cross-domain structure; memory and
+  language travel together, apart from executive function.
+- **How robust?** Rankings barely change under any of these alternatives:
+  - **other references:** overall Global PS, separate tau and amyloid terms, co-pathology, tau
+    distribution;
+  - **the original Kavli natural-spline reference;**
+  - **regional Local PS;**
+  - **independently rather than jointly estimated domain deviations;**
+  - **a three-domain common level, or the evaluation time.**
+
+  The donors who are sensitive to the reference or to the CASI scale are named in Section 4.
+
+**Companion documents** (render order 06s → 06 → 06g):
+
+- the **supplementary record** `06s_seaad_resilience_supplement.qmd`: every model, diagnostic and
+  sensitivity analysis, and all exports;
+- the **donor gallery** `06g_seaad_resilience_donor_gallery.qmd`: one record per priority donor
+  for biological follow-up.
+:::
+
+## 1. What cognitive performance is expected given measured pathology?
+
+### The progression scores
+
+Cognition is conditioned on released **pseudoprogression scores**: modelled positions of each
+donor's *terminal* brain along a cross-sectional pathological ordering. They are not direct
+burdens, elapsed disease time, accumulation rates or ages of onset.
+
+| Report term (provider column) | What it is | Role here |
+|---|---|---|
+| **Original MTG CPS** (`Continuous Pseudo-progression Score`) | Gabitto et al. (2024): middle temporal gyrus quantitative neuropathology. Its model used pathological *and cellular* (neuronal, microglial, astrocytic) measurements, so it is not a proteinopathy-only variable | historical comparator |
+| **Global PS** (`CPS_Global`) | Travaglini et al. (2026): overall pathological progression from a hierarchical model jointly fitted to Aβ and pTau across ten regions | required companion reference (`C_glob_quad`) |
+| **Global pTau PS** (`CPS_Global_pTau`) | tau-specific progression from the same model | **primary reference (M2)** |
+| **Global Aβ PS** (`CPS_Global_ABeta`) | amyloid-specific progression | comparison; separate-terms reference; M3 |
+| **Local PS / pTau PS / Aβ PS** (`CPS_Local*`) | the same per region | notebook 05; never beside a global score |
+| **AT8-, 6E10-positive area** | direct quantitative measurements (QNP workbook) | notebook 05 |
+
+All multiregional scores come from `Global_and_Local_CPS.20260105.csv`, the file the authors'
+Figure 2 analysis uses. The portal's newer workbook (May 2026) is not used; its equivalence to the
+January release has not been established (supplement §2.1, with sources).
+
+**How the released scores relate.** In every one of the `r cps_nrow` released rows, overall Global
+PS equals the mean of Global pTau PS and Global Aβ PS (likewise for the local scores). This is an
+empirical property of the release; how it arises within the hierarchical model has not been
+established. Writing $G = (T + A)/2$:
+
+$$b_1 G + b_2 G^2 \;=\; \tfrac{b_1}{2}(T + A) + \tfrac{b_2}{4}\left(T^2 + 2TA + A^2\right).$$
+
+- **A linear overall-PS reference** forces equal tau and amyloid coefficients.
+- **A quadratic one** also ties the $T^2$, $A^2$ and $TA$ terms in the ratio 1 : 1 : 2.
+- **Consequence.** Overall-PS regression is not the unrestricted regression on separate tau and
+  amyloid terms, and the three scores never enter one model as independent predictors.
+
+In these 69 donors, Global pTau and Global Aβ PS correlate ρ =
+`r sprintf("%.2f", cps_cor["Global pTau PS", "Global Aβ PS"])`. Global PS correlates
+`r sprintf("%.2f", cps_cor["Global PS", "Global pTau PS"])` with pTau and
+`r sprintf("%.2f", cps_cor["Global PS", "Global Aβ PS"])` with Aβ PS.
+
+### The reference determines what "resilience" means
+
+| Reference | Pathology terms (each with age, sex, education) | Resilience is cognition relative to donors with the same … |
+|---|---|---|
+| **M2 (primary)** | Global pTau PS + Global pTau PS² | terminal tau progression |
+| **`C_glob_quad` (companion)** | Global PS + Global PS² | overall AD pathological progression |
+| **`C_both_quad`** | Global pTau PS, PS², Global Aβ PS, PS² | tau and amyloid progression, unconstrained |
+| **M3** | M2 + Global Aβ PS + LATE-NC 2–3, severe arteriolosclerosis, limbic/neocortical LBD | neuropathology including co-pathology |
+| **M4** | M2 + hippocampal tau pattern + limbic–cortical contrast | tau progression *and* anatomical tau pattern |
+| **MTG CPS** | original MTG CPS + its square | historical comparator |
+
+Predictive performance shows how much cognitive variance a reference explains in these donors. It
+does not establish which conditioning variable is biologically correct. M2 is kept as primary for
+continuity with the completed analyses and for its held-out performance on terminal CASI; overall
+Global PS is the companion that conditions on broader AD progression.
+
+```{r}
+#| label: fig1-build
+
+FAM <- c(C_mtg = "MTG CPS", C_glob = "Global PS", C_ptau = "Global pTau PS", C_abeta = "Global Aβ PS", C_both = "pTau + Aβ PS (separate)")
+SCOL <- c(C_mtg = "cps_mtg", C_glob = "cg", C_ptau = "gp", C_abeta = "ga")
+obs <- imap_dfr(SCOL, ~ tibble(family = .y, x = act[[.x]], casi = act$casi)) %>%
+  mutate(fam = factor(FAM[family], levels = FAM[names(SCOL)]))
+cur <- cps_curves %>% mutate(fam = factor(FAM[family], levels = FAM[names(SCOL)]))
+r2lab <- cps_cmp %>% filter(outcome == "global_casi_terminal", grepl("quad$", model), !grepl("both", model)) %>%
+  transmute(fam = factor(FAM[sub("_quad$", "", model)], levels = FAM[names(SCOL)]), lab = sprintf("held-out R² %.2f", cv_r2))
+# where does a fitted quadratic rise at the low end of its score? (a property of the polynomial, reported in the text)
+low_rise <- cur %>% filter(form == "quad") %>% group_by(family, fam) %>% arrange(x, .by_group = TRUE) %>%
+  summarise(rise = max(casi) - first(casi), x_peak = x[which.max(casi)], x_min = min(x), x_max = max(x), .groups = "drop") %>%
+  filter(rise > 0.05, x_peak < x_min + 0.5 * (x_max - x_min))
+f1a <- ggplot(cur, aes(x, casi)) +
+  geom_point(data = obs, colour = MUTED, size = 0.8, alpha = 0.8) +
+  geom_line(aes(linetype = form), colour = INK, linewidth = 0.55) +
+  geom_text(data = r2lab, aes(x = -Inf, y = -Inf, label = lab), hjust = -0.08, vjust = -0.6, size = 2.2, colour = INK2,
+            family = FIG_FONT, inherit.aes = FALSE) +
+  scale_linetype_manual(values = c(lin = "22", quad = "solid"), labels = c(lin = "linear", quad = "quadratic"), name = NULL) +
+  facet_wrap(~ fam, nrow = 1, scales = "free_x") + scale_x_continuous(breaks = c(0, 0.25, 0.5, 0.75, 1), labels = c("0", ".25", ".5", ".75", "1")) +
+  labs(title = "Cohort-expected terminal CASI along each score",
+       subtitle = "curves: age, sex, education and CASI-to-death interval fixed at cohort means; points: observed (unadjusted) last CASI",
+       x = "Score of the terminal brain", y = "Last CASI") + theme(legend.position = "top", panel.spacing = unit(4, "mm"))
+OUTL <- c(global_casi_terminal = "Terminal CASI", mem_visits_marginal = "Memory trajectory", exf_visits_marginal = "Executive trajectory",
+          lan_visits_marginal = "Language trajectory")
+f1b_d <- cps_cmp %>% filter(grepl("quad$", model)) %>%
+  mutate(fam = factor(FAM[sub("_quad$", "", model)], levels = rev(FAM)), outcome = factor(OUTL[outcome], levels = OUTL))
+f1b <- ggplot(f1b_d, aes(cv_r2, fam)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_errorbarh(aes(xmin = cv_min, xmax = cv_max), height = 0, colour = INK2, linewidth = 0.6) +
+  geom_point(aes(fill = fam == "Global pTau PS"), shape = 21, size = 2.1, stroke = 0.25, colour = OUTLINE) +
+  geom_text(aes(x = cv_max, label = sprintf("%.3f–%.3f", cv_min, cv_max)), hjust = -0.2, size = 1.8, colour = INK2, family = FIG_FONT) +
+  scale_fill_manual(values = c(`TRUE` = DIV_POS, `FALSE` = "#d9d7d0"), guide = "none") +
+  scale_x_continuous(limits = range(c(0, f1b_d$cv_min, f1b_d$cv_max)) + c(-0.01, 0.2), breaks = seq(-0.2, 0.4, 0.1)) +
+  facet_wrap(~ outcome, nrow = 1) + theme(panel.spacing = unit(4, "mm")) +
+  labs(title = "Held-out prediction of cognition (quadratic references; one common horizontal scale)",
+       subtitle = sprintf("point = mean of %d repeats of 10-fold CV (identical folds, 69 donors); whiskers and numbers = min–max over the %d repeats\n(fold assignment only), not a confidence interval; trajectory R² = donor-weighted visit-level prediction from the cohort-expected trajectory", constants$cv_repeats, constants$cv_repeats),
+       x = "Cross-validated R²", y = NULL)
+fig1 <- compose(f1a, f1b, ncol = 1, rel_heights = c(1.1, 0.95), align = "none")
+fig1_path <- save_figure(fig1, "fig1_pathology_expected_cognition", 160)
+fig1_cap <- "**Figure 1. Pathology and expected cognition.** **A** The cohort-expected last CASI as a function of each released score (linear dashed, quadratic solid). The curves fix age, sex, education and the CASI-to-death interval at their cohort means; the grey points are the donors' observed, *unadjusted* last CASI. A donor's vertical distance from a curve is therefore not its covariate-adjusted resilience. Each curve is a population expectation conditional on the *terminal* score, not a donor's trajectory. **B** Held-out R² of the quadratic reference built on each score, for terminal CASI and for the memory, executive and language trajectories (same 69 donors, same folds), on one horizontal scale; whiskers and printed ranges show the spread over repeats of the fold assignment (narrow), not uncertainty about the population value."
+```
+
+```{r}
+#| label: fig1
+#| fig-cap: !expr fig1_cap
+#| out-width: "100%"
+knitr::include_graphics(fig1_path)
+```
+
+```{r}
+#| label: fig1-numbers
+
+stab_q <- cps_stab %>% filter(grepl("quad$", model), model != "C_ptau_quad")
+rho_rng <- function(m) { v <- stab_q$spearman[stab_q$model == m]; sprintf("%.2f–%.2f", min(v, na.rm = TRUE), max(v, na.rm = TRUE)) }
+claim("Global pTau PS (quadratic) gives the best held-out terminal CASI R²" =
+        cps_cmp %>% filter(outcome == "global_casi_terminal") %>% slice_max(cv_r2, n = 1) %>% pull(model) == "C_ptau_quad",
+      "an amyloid-containing reference predicts the executive trajectory better than Global pTau PS" =
+        max(cc("C_abeta_lin", "exf_visits_marginal"), cc("C_both_quad", "exf_visits_marginal")) > cc("C_ptau_quad", "exf_visits_marginal"))
+```
+
+**What Figure 1 shows.**
+
+- **Terminal CASI separates the scores.** Held-out R² (mean of `r constants$cv_repeats` repeats):
+  - Global pTau PS: `r sprintf("%.2f", cc("C_ptau_quad", "global_casi_terminal"))`;
+  - separate pTau and Aβ PS terms: `r sprintf("%.2f", cc("C_both_quad", "global_casi_terminal"))`;
+  - overall Global PS: `r sprintf("%.2f", cc("C_glob_quad", "global_casi_terminal"))`;
+  - original MTG CPS: `r sprintf("%.2f", cc("C_mtg_quad", "global_casi_terminal"))`;
+  - Global Aβ PS: `r sprintf("%.2f", cc("C_abeta_quad", "global_casi_terminal"))`.
+
+  These are the empirical results for this release; they are not targets a future data release
+  must reproduce.
+- **The shape.** Expected CASI is flat at low tau and falls steeply at high tau, the concavity
+  notebook 05 found. `r if (nrow(low_rise)) sprintf("The rise of the %s quadratic fits at low scores (up to %.1f CASI points) is a property of fitting a parabola to a curve that is flat at the low end; it is not evidence that early pathology improves cognition.", paste(low_rise$fam, collapse = " and "), max(low_rise$rise)) else "No quadratic curve rises at low scores."`
+- **The domain trajectories do not establish a universal best reference.** Memory and language are
+  predicted about equally by several scores. Executive function is predicted better by
+  amyloid-containing references than by Global pTau PS
+  (`r sprintf("%.2f", cc("C_abeta_lin", "exf_visits_marginal"))` for linear Aβ PS,
+  `r sprintf("%.2f", cc("C_both_quad", "exf_visits_marginal"))` for separate terms, vs
+  `r sprintf("%.2f", cc("C_ptau_quad", "exf_visits_marginal"))`).
+- **Rankings barely depend on the reference.** Against M2, the principal phenotypes rank donors at
+  Spearman ρ `r rho_rng("C_glob_quad")` under overall Global PS and `r rho_rng("C_both_quad")`
+  under separate terms; the original MTG CPS (`r rho_rng("C_mtg_quad")`) and Global Aβ PS
+  (`r rho_rng("C_abeta_quad")`) re-rank most (full matrix: supplement §4.1).
+- **One combination is undefined.** Under the Global Aβ PS reference the between-donor
+  *visuospatial* level variance is estimated at its boundary (SD
+  `r format(cps_vsp_level_sd[["C_abeta_quad"]], digits = 2)` against
+  `r sprintf("%.2f", cps_vsp_level_sd[["C_ptau_quad"]])` under M2). The four-domain common
+  component scales each domain by that SD, so it is undefined there; the three-domain companion
+  (Section 3) is defined.
+- **Decision.** The primary reference stays **M2: Global pTau PS (quadratic) + age, sex,
+  education**, yielding *tau-conditioned* resilience. **`C_glob_quad`** is carried beside it as
+  resilience conditional on overall AD progression.
+
+## 2. How is cognitive resilience defined?
+
+### Terminal CASI
+
+Terminal-CASI resilience is the residual of the last CASI score from an ordinary least-squares
+reference (pathology terms + age, sex, education + CASI-to-death interval), divided by the
+residual SD. No CASI measurement error is released, so it has no per-donor posterior.
+
+### The longitudinal trajectory model
+
+**Time.** $t = (\text{age at visit} - \text{age at death}) + 3$, i.e. years relative to death plus
+3, so $t = 0$ is **3 years before death** and $t = -2$ is 5 years before death.
+
+For donor $i$ and cognitive domain $d$ (memory, executive, language; visuospatial in the
+supplement), with $X_i$ the donor's age at death, sex, education and terminal Global pTau PS with
+its square:
+
+$$C_{id}(t) \;=\; a_d(X_i) + s_d(X_i)\,t + \gamma_d\,t^2 \;+\; b_{0id} + b_{1id}\,t \;+\; \varepsilon_{id}(t).$$
+
+| Quantity | Formula | Meaning |
+|---|---|---|
+| **Cohort-expected trajectory** | $E_{id}(t) = a_d(X_i) + s_d(X_i)\,t + \gamma_d t^2$ | the cohort-expected cognitive trajectory conditional on terminal pathology (dashed curves) |
+| **Fitted individual trajectory** | $\hat C_{id}(t) = E_{id}(t) + \hat b_{0id} + \hat b_{1id}\,t$ | the model's estimate of the donor's underlying course (coloured curves) |
+| **Raw resilience deviation** | $R_{id}(t) = \hat C_{id}(t) - E_{id}(t) = \hat b_{0id} + \hat b_{1id}\,t$ | how far the donor sits from expectation at time $t$ |
+| **Level resilience** | $\hat b_{0id}$, reported as $z = \hat b_{0id}/\sqrt{G_{00,d}}$ | deviation 3 years before death, in between-donor SDs |
+| **Rate resilience** | $\hat b_{1id}$, reported as $z = \hat b_{1id}/\sqrt{G_{11,d}}$ | difference from the expected slope (per year) |
+
+Here $a_d(X_i) = \beta_{0d} + \boldsymbol\beta_{Ld}^\top X_i$ is the expected level and
+$s_d(X_i) = \beta_{td} + \boldsymbol\beta_{Sd}^\top X_i$ the expected slope at $t = 0$, both linear in
+the centred covariates.
+
+- **How the population part is estimated.** The fixed effects ($\boldsymbol\beta$, $\gamma_d$), the
+  between-donor covariance $G_d$ of $(b_0, b_1)$ and the residual variance $\sigma_d^2$ are
+  estimated by REML from all `r nrow(va %>% filter(key == "mem"))` memory visits (and as many
+  executive and language visits) of the 69 ACT donors.
+- **How a donor's deviation is estimated.** With the population part fixed, $(\hat b_0, \hat b_1)$
+  is the posterior mean given *that donor's own visits*, with partial pooling toward zero: strong
+  when the donor has few or noisy visits, weak when the visits are many and consistent,
+
+  $$\hat{\mathbf b}_i = \big(Z_i^\top Z_i + \sigma^2 G^{-1}\big)^{-1} Z_i^\top \big(\mathbf y_i - X_i\hat{\boldsymbol\beta}\big),
+  \qquad Z_i = [\mathbf 1,\ \mathbf t_i].$$
+
+  For a held-out donor in cross-validation the same formula is applied with the population part
+  fitted on the training donors only.
+- **Two different quadratics.** $\text{PS}^2$ (inside $a_d$ and $s_d$) is a curve *across donors*:
+  expected cognition falls faster at high terminal tau. $\gamma_d t^2$ is a curve *in time*, one
+  population acceleration of decline toward death shared by every donor in a domain.
+- **What the model does not estimate.** Donors have their own level and slope but share the
+  curvature $\gamma_d$; there is no donor-specific acceleration and no individual cognitive change
+  point.
+- **Terminal pathology is a constant.** PS is measured once, at autopsy, and is held constant over
+  the donor's entire modelled cognitive history. The model does not use, or estimate, pathology
+  accumulation.
+
+**What the expected trajectory is, and is not.** It is the **cohort-expected cognitive trajectory
+conditional on terminal pathology**: the average course of donors who died with that donor's
+terminal tau progression, age, sex and education. The model is retrospective. The expected
+trajectory is not a healthy-control trajectory, not a causal counterfactual for the donor, not
+cognition responding to measured longitudinal pathology, and not a prospective prediction from
+information available during life. The fitted individual trajectory is a model estimate, not
+another set of observations: visits scatter around it with residual SD $\sigma_d$. The curves shown
+here are full-cohort fits; leaving a donor out of its own reference ranks donors almost identically
+(r ≥ `r sprintf("%.2f", min(in_vs_cf$r))`) and stretches deviations by about 10% (supplement §8.1).
+
+### A worked example: H21.33.035, memory
+
+```{r}
+#| label: worked-example
+
+WX <- "H21.33.035"
+f <- fit_m2; b <- f$lmm_mem$beta
+x <- act %>% filter(donor_id == WX)
+TERM_LAB <- c(age = "age at death", male = "male", education = "education (y)", gp = "Global pTau PS", gp2 = "Global pTau PS²")
+we <- tibble(term = f$terms, label = TERM_LAB[f$terms], value = map_dbl(f$terms, ~ x[[.x]]),
+             cohort_mean = unname(f$center[f$terms])) %>%
+  mutate(centred = value - cohort_mean,
+         level_coef = unname(b[term]), level_part = level_coef * centred,
+         slope_coef = unname(b[paste0(term, ":t")]), slope_part = slope_coef * centred)
+exp_level <- b[["(Intercept)"]] + sum(we$level_part); exp_slope <- b[["t"]] + sum(we$slope_part); gam <- b[["t2"]]
+pw <- post_prim %>% filter(donor_id == WX, key == "mem")
+G00 <- f$lmm_mem$G[1, 1]; G11 <- f$lmm_mem$G[2, 2]
+mem_vis <- va %>% filter(donor_id == WX, key == "mem") %>% mutate(ybd = -tau)
+casi_row <- pc("global_casi_terminal") %>% filter(donor_id == WX)
+# Reconstruction by hand: E(t) = a + s t + gamma t^2 and Chat(t) = E(t) + b0 + b1 t, checked against the model's own design matrix.
+E_hand <- function(t) exp_level + exp_slope * t + gam * t^2
+des <- rs_visit_design(mem_vis %>% bind_cols(x %>% select(all_of(f$terms)) %>% slice(rep(1, nrow(mem_vis)))), f$terms, f$center, f$time_quadratic)
+t_sens <- constants$tau_ref - constants$tau_sens
+stopifnot(
+  "worked example reproduces the exported memory level phenotype" =
+    abs(pw$b0 / sqrt(G00) - pc("mem_level_lmm")$z[pc("mem_level_lmm")$donor_id == WX]) < 1e-10,
+  "worked example reproduces the expected level used by the phenotype" =
+    abs(exp_level - pc("mem_level_lmm")$expected[pc("mem_level_lmm")$donor_id == WX]) < 1e-10,
+  "hand-built E(t) equals the model's fixed part at every visit" = max(abs(E_hand(des$t) - drop(des$X %*% b))) < 1e-10,
+  "hand-built R(t) at 5 y equals the temporal read-out" =
+    abs((pw$b0 + pw$b1 * t_sens) / sqrt(G00) - tref$z_fixed[tref$donor_id == WX & tref$key == "mem" & tref$tau_ybd == constants$tau_sens]) < 1e-10
+)
+we %>% transmute(Term = label, `Donor value` = value, `Cohort mean` = cohort_mean,
+                 `Level coef.` = level_coef, `→ level` = level_part, `Slope coef. (/y)` = slope_coef, `→ slope` = slope_part) %>%
+  bind_rows(tibble(Term = "intercept / population time terms", `Level coef.` = b[["(Intercept)"]], `→ level` = b[["(Intercept)"]],
+                   `Slope coef. (/y)` = b[["t"]], `→ slope` = b[["t"]])) %>%
+  show_table(digits = 3, caption = sprintf("Memory (MEM_E) expectation for %s. Covariates are centred at the cohort mean; contributions add to the expected level a(X) = %.3f and the expected slope s(X) = %+.3f/y at t = 0. The population curvature γ = %.4f/y² applies to every donor.", WX, exp_level, exp_slope, gam))
+tt <- c(-7, t_sens, 0, 2)
+tibble(`Years before death` = constants$tau_ref - tt, t = tt, `E(t)` = E_hand(tt), `R(t) = b0 + b1 t` = pw$b0 + pw$b1 * tt,
+       `Fitted Ĉ(t)` = E_hand(tt) + pw$b0 + pw$b1 * tt, `z = R(t)/√G00` = (pw$b0 + pw$b1 * tt) / sqrt(G00)) %>%
+  show_table(digits = 3, caption = sprintf("Reconstruction of the two curves for %s, memory, from the coefficients above and b0 = %+.3f, b1 = %+.4f/y (verified against the model's design matrix). The value at t = 0 is the level phenotype; at t = %d, the 5-year sensitivity.", WX, pw$b0, pw$b1, t_sens))
+```
+
+- **Expected course.** The cohort-expected memory score for this donor 3 years before death is
+  **`r sprintf("%.2f", exp_level)`**, changing by `r sprintf("%+.3f", exp_slope)` per year at that
+  point. The donor's terminal Global pTau PS (`r sprintf("%.2f", x$gp)`) enters both through the
+  PS and PS² terms, and $\gamma$ steepens the expected decline toward death for everyone.
+- **Fitted course.** The donor's `r nrow(mem_vis)` memory visits (from `r max(mem_vis$ybd)` to
+  `r min(mem_vis$ybd)` years before death) put the fitted level at the reference at
+  `r sprintf("%.2f", exp_level + pw$b0)`.
+- **Level deviation.** $\hat b_0 =$ `r sprintf("%+.3f", pw$b0)`, i.e.
+  **`r sprintf("%+.2f", pw$b0 / sqrt(G00))` between-donor SDs** (posterior SD
+  `r sprintf("%.3f", sqrt(pw$pev00))`). The visits resolve `r percent(1 - pw$pev00 / G00, 1)` of the
+  between-donor variance; the remainder is shrinkage toward zero.
+- **Rate deviation.** $\hat b_1 =$ `r sprintf("%+.4f", pw$b1)` per year
+  (`r sprintf("%+.2f", pw$b1 / sqrt(G11))` SD): memory declined more slowly than expected, so
+  $R(t)$ grows toward death.
+- **Terminal CASI agrees.** Last CASI was `r x$casi` against an expected
+  `r sprintf("%.0f", casi_row$expected)` (z `r sprintf("%+.1f", casi_row$z)`).
+
+### Global and selective phenotypes
+
+- **Common level.** The memory, executive, language and visuospatial level deviations are combined
+  in a multivariate empirical-Bayes model; the common level is the posterior mean of the four
+  domain z-scores. A **three-domain companion** (memory, executive, language) is exported as
+  `common3_level_mv` (Section 3).
+- **Domain contrasts.** A domain's z minus the donor's common level: preservation *relative to the
+  donor's own other domains*, not absolute preservation.
+
+```{r}
+#| label: fig2-build
+
+ex_ids <- c("H21.33.035", "H21.33.039", "H21.33.027")
+ex_grp <- setNames(c("better than expected", "worse than expected", "selective"), ex_ids)
+claim("H21.33.035 and H21.33.039 are matched pair P3" = any(pairs$r == "H21.33.035" & pairs$v == "H21.33.039" & pairs$pair == "P3"),
+      "H21.33.027 is an A− donor with persistent selective memory vulnerability" =
+        "H21.33.027" %in% tier_ids("A-") &&
+        identical(tpat$pattern[tpat$donor_id == "H21.33.027" & tpat$key == "mem"], "persistent negative") &&
+        identical(tpat$pattern[tpat$donor_id == "H21.33.027" & tpat$key == "exf"], "persistent positive"))
+# Verify every annotation against the raw released files (not only the derived registry).
+paths <- seaad_paths(PROJECT_ROOT); omics <- seaad_omics_paths(PROJECT_ROOT)
+raw_dm <- read_excel(paths$donor_metadata, guess_max = 1e5) %>% filter(`Donor ID` %in% ex_ids)
+raw_ps <- read_csv(omics$cps_by_region, show_col_types = FALSE, name_repair = "unique_quiet") %>%
+  filter(`Donor ID` %in% ex_ids) %>% distinct(`Donor ID`, CPS_Global, CPS_Global_pTau, CPS_Global_ABeta)
+ann <- reg_act %>% filter(donor_id %in% ex_ids) %>% left_join(clin %>% select(donor_id, onset_tau, dx_tau, dementia_timing), by = "donor_id")
+chk <- ann %>% inner_join(raw_dm, by = c("donor_id" = "Donor ID")) %>% inner_join(raw_ps, by = c("donor_id" = "Donor ID"), suffix = c("", ".raw"))
+same_or_both_na <- function(a, b) all((is.na(a) & is.na(b)) | (!is.na(a) & !is.na(b) & a == b))
+stopifnot(
+  "annotation donors found in the raw files" = nrow(chk) == length(ex_ids),
+  "age at death, last CASI, staging and co-pathology match the donor metadata" =
+    all(chk$age == chk$`Age at Death`) && all(chk$casi == chk$`Last CASI Score`) && all(chk$braak == chk$Braak) &&
+    all(as.character(chk$adnc) == chk$`Overall AD neuropathological Change`) && all(chk$late == chk$LATE) &&
+    all(chk$arteriolo == chk$Arteriolosclerosis) && all(chk$lbd == chk$`Highest Lewy Body Disease`),
+  "dementia status and clinical ages match the donor metadata" =
+    all(chk$cog_status == chk$`Cognitive Status`) &&
+    same_or_both_na(chk$age + chk$dx_tau, chk$`Age of Dementia diagnosis`) &&
+    same_or_both_na(chk$age + chk$onset_tau, chk$`Age of onset cognitive symptoms`),
+  "progression scores match the released PS file" =
+    max(abs(c(chk$CPS_Global - chk$CPS_Global.raw, chk$CPS_Global_pTau - chk$CPS_Global_pTau.raw,
+              chk$CPS_Global_ABeta - chk$CPS_Global_ABeta.raw))) < 1e-12
+)
+ctx <- list(fit = fit_m2, post = post_prim, donors = act, visits = va, clin = clin, reg = reg_act)
+fig2 <- rs_traj_plot(ex_ids, ex_grp, ctx, "Observed, cohort-expected and fitted cognition for three informative donors",
+                     domains = c("mem", "exf", "lan"), layout = "top", strip_size = 0.78)
+fig2_path <- save_figure(fig2, "fig2_understanding_resilience", 165)
+p3 <- act %>% filter(donor_id %in% ex_ids[1:2])
+fig2_cap <- sprintf("**Figure 2. Understanding cognitive resilience.** One row per donor; the two lines above each row summarise the donor (verified against the released donor metadata and progression-score file). H21.33.035 and H21.33.039 form pathology-matched pair P3: their Global pTau PS (%.2f vs %.2f) and Global Aβ PS (%.2f vs %.2f) fall within the matching calipers. That makes them comparable on two progression scores, not biologically identical: they differ in age, co-pathology, regional tau distribution and unmeasured factors. H21.33.027 shows selective preservation. **Points:** observed harmonized visits. **Dashed grey:** the cohort-expected cognitive trajectory conditional on terminal pathology, E(t); terminal PS is held constant along it. **Coloured curve:** the fitted individual trajectory E(t) + b0 + b1·t, solid over the donor's visit span and dotted where extrapolated beyond the last visit. **Band:** %s. **Grey bar:** the 3-year reference, where the vertical gap between coloured and dashed curves is the level resilience. **Vertical lines:** reported symptom onset (dotted), dementia diagnosis (solid orange), last CASI (dashed); whole-year ages give about ±1 year of horizontal resolution.",
+                    p3$gp[p3$donor_id == "H21.33.035"], p3$gp[p3$donor_id == "H21.33.039"],
+                    p3$ga[p3$donor_id == "H21.33.035"], p3$ga[p3$donor_id == "H21.33.039"], RS_TRAJ_BAND_TXT)
+```
+
+```{r}
+#| label: fig2
+#| fig-cap: !expr fig2_cap
+#| out-width: "100%"
+knitr::include_graphics(fig2_path)
+```
+
+**What Figure 2 shows.**
+
+- **Pair P3: comparable terminal tau and amyloid progression, different courses.**
+  - **H21.33.035:** memory and executive function run above expectation over two decades. The
+    donor died at `r ann$age[ann$donor_id == "H21.33.035"]` without documented dementia.
+  - **H21.33.039:** memory falls below expectation in the last decade. Dementia was diagnosed
+    `r -ann$dx_tau[ann$donor_id == "H21.33.039"]` years before death.
+- **P3 is matched globally and hippocampally, not entorhinally** (supplement §12.2). The two
+  donors have near-identical Global pTau PS and HIP Local pTau PS. H21.33.039's MEC Local pTau PS
+  is `r sprintf("%+.1f", final$pair_dev$lpd_MEC[2])` SD above the value expected at its global
+  level, and its AT8 burden in the MEC block and transentorhinal cortex is about twice that of
+  H21.33.035. Their memory contrast survives a medial temporal regional reference, but part of it
+  may still be regional.
+- **H21.33.027: selective.** Memory runs below expectation throughout, while executive function and
+  language stay *above* it: a selective memory vulnerability (equivalently, relative preservation
+  of other systems) at high amyloid and moderate-to-high tau progression.
+
+## 3. Which donors and cognitive domains exhibit resilience?
+
+```{r}
+#| label: fig3-build
+
+COLS <- c(global_casi_terminal = "Terminal CASI", common_level_mv = "Common level", mem_level_lmm = "Memory level",
+          exf_level_lmm = "Executive level", lan_level_lmm = "Language level")
+TIER_LAB <- c(`A+` = "A+ resilient,\nsubstantial path.", `A-` = "A− vulnerable,\nsubstantial path.", B = "B tau-distribution\ndependent",
+              C = "C domain-specific", D = "D selective only", `—` = "other")
+rows <- reg_act %>% transmute(donor_id, tier = str_extract(followup_tier, "^(A\\+|A-|B|C|D|—)"),
+                              tierlab = factor(TIER_LAB[tier], levels = TIER_LAB), casi_z = global_casi_terminal__z) %>%
+  arrange(tierlab, desc(casi_z))
+stopifnot("every donor has a tier label" = !anyNA(rows$tierlab))
+dlev <- rev(rows$donor_id)
+hm <- pheno_core %>% filter(phenotype %in% names(COLS)) %>% inner_join(rows, by = "donor_id") %>%
+  mutate(col = factor(COLS[phenotype], levels = COLS), donor = factor(donor_id, levels = dlev),
+         conf = category %in% c("resilient", "vulnerable"))
+strip_theme <- theme(axis.text.y = element_blank(), strip.text = element_blank(), axis.text.x = element_text(angle = 40, hjust = 1),
+                     legend.position = "bottom", legend.direction = "vertical", legend.title.position = "top",
+                     legend.title = element_text(margin = margin(b = 4)), legend.text = element_text(size = rel(0.8)),
+                     panel.spacing = unit(1.2, "mm"), plot.margin = margin(8, 2, 6, 2))
+f3 <- ggplot(hm, aes(col, donor, fill = pmax(pmin(z, 2), -2))) + geom_tile(colour = "white", linewidth = 0.2) +
+  geom_point(data = hm %>% filter(conf), shape = 16, size = 0.6, colour = "white") +
+  facet_grid(tierlab ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, midpoint = 0, limits = c(-2, 2),
+                       name = "resilience z (clipped at ±2)\nhigher = more preserved\nthan expected") +
+  labs(x = NULL, y = NULL) + heat_theme +
+  theme(axis.text.y = element_text(size = rel(0.55)), axis.text.x = element_text(angle = 40, hjust = 1),
+        strip.text.y.left = element_text(angle = 0, hjust = 1, size = rel(0.75)), strip.placement = "outside",
+        legend.position = "bottom", legend.title.position = "top", legend.key.width = unit(7, "mm"), legend.key.height = unit(2.4, "mm"),
+        legend.title = element_text(margin = margin(b = 5)), panel.spacing = unit(1.2, "mm"), plot.margin = margin(8, 2, 6, 8))
+ann3 <- reg_act %>% transmute(donor_id, donor = factor(donor_id, levels = dlev), tierlab = rows$tierlab[match(donor_id, rows$donor_id)],
+                              CPS_Global, CPS_Global_pTau, CPS_Global_ABeta, adnc,
+                              `LATE-NC 2–3` = late %in% c("LATE Stage 2", "LATE Stage 3"), `Severe arterio.` = arteriolo == "Severe",
+                              `Limbic/neocort. LBD` = lbd %in% c("Limbic (Transitional)", "Neocortical (Diffuse)")) %>%
+  left_join(clin %>% select(donor_id, dementia_timing), by = "donor_id")
+stopifnot("every heatmap donor has its annotations" = !anyNA(ann3$CPS_Global) && !anyNA(ann3$adnc) && !anyNA(ann3$dementia_timing))
+ps_long <- ann3 %>% select(donor, tierlab, `Global PS` = CPS_Global, `Global pTau PS` = CPS_Global_pTau, `Global Aβ PS` = CPS_Global_ABeta) %>%
+  pivot_longer(-c(donor, tierlab)) %>% mutate(name = factor(name, levels = c("Global PS", "Global pTau PS", "Global Aβ PS")))
+a1 <- ggplot(ps_long, aes(name, donor, fill = value)) + geom_tile(colour = "white", linewidth = 0.2) +
+  facet_grid(tierlab ~ ., scales = "free_y", space = "free_y") + labs(x = NULL, y = NULL) + heat_theme + strip_theme +
+  scale_fill_gradient(low = "#eef3fa", high = "#0d366b", limits = c(0, 1), name = "Progression\nscore (0–1)") +
+  guides(fill = guide_colourbar(barheight = unit(14, "mm"), barwidth = unit(3, "mm")))
+a2 <- ggplot(ann3, aes("ADNC", donor, fill = adnc)) + geom_tile(colour = "white", linewidth = 0.2) +
+  facet_grid(tierlab ~ ., scales = "free_y", space = "free_y") + labs(x = NULL, y = NULL) + heat_theme + strip_theme + adnc_fill()
+cp_long <- ann3 %>% select(donor, tierlab, `LATE-NC 2–3`, `Severe arterio.`, `Limbic/neocort. LBD`) %>%
+  pivot_longer(-c(donor, tierlab)) %>% mutate(name = factor(name, levels = c("LATE-NC 2–3", "Severe arterio.", "Limbic/neocort. LBD")),
+                                              value = factor(if_else(value, "present", "absent"), levels = c("present", "absent")))
+a3 <- ggplot(cp_long, aes(name, donor, fill = value)) + geom_tile(colour = "white", linewidth = 0.2) +
+  facet_grid(tierlab ~ ., scales = "free_y", space = "free_y") + labs(x = NULL, y = NULL) + heat_theme + strip_theme +
+  scale_fill_manual(values = c(present = "#3a3a37", absent = "#f1f0ec"), name = "Co-pathology\n(M3 terms)")
+a4 <- ggplot(ann3, aes("Dementia", donor, fill = dementia_timing)) + geom_tile(colour = "white", linewidth = 0.2) +
+  facet_grid(tierlab ~ ., scales = "free_y", space = "free_y") + labs(x = NULL, y = NULL) + heat_theme + strip_theme +
+  scale_fill_manual(values = PAL_DEM, name = "Documented\ndementia", drop = FALSE,
+                    labels = c(`no dementia documented` = "none", `dementia, diagnosis age recorded` = "yes, age known",
+                               `dementia, diagnosis age missing` = "yes, age missing"))
+fig3 <- plot_grid(f3, a1, a2, a3, a4, nrow = 1, rel_widths = c(1, 0.36, 0.22, 0.34, 0.27), align = "h", axis = "tb")
+fig3_path <- save_figure(fig3, "fig3_resilience_landscape", 225)
+fig3_cap <- "**Figure 3. Cognitive resilience landscape (primary reference M2, 69 ACT donors).** Rows are donors grouped by follow-up tier and ordered by terminal-CASI resilience. Columns are the five principal level phenotypes: terminal CASI, the four-domain common level, and the memory, executive and language levels 3 years before death. **White dot:** the donor's uncertainty-based classification for that phenotype is resilient or vulnerable, i.e. |z| ≥ 0.5 *and* a bootstrap probability ≥ 0.90 that the true deviation has that sign; it does not include the stability requirement used for the tiers. **Annotation strips (right):** terminal overall Global PS, Global pTau PS and Global Aβ PS (one 0–1 scale); ADNC; the three M3 co-pathology indicators, each binary as encoded in the models (LATE-NC stage 2 or 3 vs stage 1 or not identified; severe vs mild or moderate arteriolosclerosis; limbic or neocortical vs any other or no Lewy body disease); documented dementia status, with a missing diagnosis age kept separate from no documented dementia. Rates, contrasts and visuospatial phenotypes are in the supplement (Figure S4)."
+```
+
+```{r}
+#| label: fig3
+#| fig-cap: !expr fig3_cap
+#| out-width: "100%"
+knitr::include_graphics(fig3_path)
+```
+
+**How donors are classified.** The rules were fixed before any result; continuous z scores remain
+the quantities for inference and for downstream learning.
+
+- **Uncertainty-based classification:** resilient (vulnerable) when z ≥ +0.5 (≤ −0.5) *and* the
+  probability that the true deviation is positive (negative) is ≥ 0.90.
+- **Stable:** the same point-estimate category under ≥ 2/3 of nine alternative references and out
+  of sample.
+- **Substantial pathology:** ADNC Intermediate/High *and* Braak ≥ IV.
+
+**Follow-up tiers** combine these. They select donors for targeted biological investigation and
+are not established biological subtypes:
+
+| Tier | Definition |
+|---|---|
+| **A+ / A−** | stable terminal-CASI resilience / vulnerability, agreed by the four-domain common level, with substantial pathology, not explained by tau *distribution* (M4) |
+| **B** | as A, but the M4 tau-distribution reference changes the category |
+| **C** | stable resilience in one domain without global resilience, with substantial pathology |
+
+```{r}
+#| label: priority-table
+
+reg_act %>% filter(str_detect(followup_tier, "^(A\\+|A-|C)")) %>%
+  transmute(Tier = str_extract(followup_tier, "^(A\\+|A-|C)"), Donor = donor_id, Braak = str_remove(braak, "Braak "), ADNC = adnc,
+            `Global PS` = CPS_Global, `Global pTau PS` = CPS_Global_pTau, `Global Aβ PS` = CPS_Global_ABeta, `Last CASI` = casi,
+            `z: CASI / common / mem / exf / lan` = sprintf("%+.1f / %+.1f / %+.1f / %+.1f / %+.1f", global_casi_terminal__z,
+                                                          common_level_mv__z, mem_level_lmm__z, exf_level_lmm__z, lan_level_lmm__z),
+            Dementia = recode(as.character(clin$dementia_timing[match(donor_id, clin$donor_id)]),
+                              `no dementia documented` = "none", `dementia, diagnosis age recorded` = "yes",
+                              `dementia, diagnosis age missing` = "yes (age missing)"),
+            `LATE 2–3` = if_else(late %in% c("LATE Stage 2", "LATE Stage 3"), "yes", "")) %>%
+  arrange(Tier, desc(`Last CASI`)) %>%
+  show_table(caption = "Priority donors. Full records, alternative references, trajectories and modality availability: donor gallery (06g).")
+sb <- function(a, b2, comp = "level") sig_boot %>% filter(component == comp, (a == !!a & b == !!b2) | (a == !!b2 & b == !!a))
+```
+
+**What this establishes.**
+
+- **Resilience is partly global and partly domain-specific.**
+  - **A shared component** accounts for `r percent(sel_summary$first_eigen_share[1], 1)`
+    (95% CI `r percent(sel_summary$lo[1], 1)`–`r percent(sel_summary$hi[1], 1)`) of the
+    cross-domain structure of the pathology-adjusted levels.
+  - **Memory and language** move together
+    (r = `r with(sb("mem", "lan"), sprintf("%.2f [%.2f, %.2f]", r, lo, hi))`).
+  - **Executive function** is only moderately coupled to memory
+    (r = `r with(sb("mem", "exf"), sprintf("%.2f", r))`), so CASI-based resilience misses
+    executive preservation.
+- **Terminal CASI and the longitudinal common level** agree only moderately (ρ =
+  `r sprintf("%.2f", glob_cor["Terminal CASI", "Common level"])`). One test at a variable interval
+  is not a trajectory pooled over domains, so the A tiers require both.
+- **Level and rate are not independent evidence.** A level 3 years before death is largely the
+  accumulated rate (model-implied level–rate correlation
+  `r sprintf("%.2f", lvl_rate[["Model level–rate r (true deviations)"]][lvl_rate$Domain == "Memory"])`
+  for memory). Rates are in the supplement.
+- **Selective resilience is relative.** A domain preserved relative to the donor's own other
+  domains is not necessarily preserved in absolute terms (supplement §7, Figure S5).
+
+### Sensitivity: a three-domain common level
+
+```{r}
+#| label: common3
+
+c3v <- function(q, col = 3) c3_cmp[[col]][c3_cmp$Quantity == q]
+c3_cmp %>% filter(Quantity %in% c("Pearson r (4- vs 3-domain z)", "Spearman ρ", "Median |rank change| (of 69)", "Max |rank change|",
+                                   "Same point-estimate category", "Same uncertainty-based classification",
+                                   "Share above independence (0 = independent, 1 = one factor)", "Median posterior SD of z")) %>%
+  show_table(caption = "Four-domain common level against the three-domain companion (memory, executive, language), M2. Full comparison: supplement §9.5.")
+```
+
+Visuospatial cognition has the coarsest scale and a rate that is not separable from its level, so
+the common level was rebuilt from memory, executive function and language alone, with the same
+multivariate construction (`common3_level_mv`).
+
+- **The two versions agree closely** (r `r c3v("Pearson r (4- vs 3-domain z)")`; median rank change
+  `r c3v("Median |rank change| (of 69)")` of 69 donors; `r c3v("Same uncertainty-based classification")`
+  keep their uncertainty-based classification).
+- **Priority donors.** `r if (nrow(a_flip)) sprintf("The A± tiers require a common level of the same sign as terminal CASI. Under the three-domain companion %s lose that concordance (four- vs three-domain common z %s). Both have mixed domain profiles and a common level near zero whose interval spans zero widely, so the concordance rested on visuospatial cognition; their terminal-CASI classification is unaffected and their tiers stand under the primary definition, but the common-level part is fragile.", paste(a_flip$donor_id, collapse = " and "), paste(sprintf("%+.2f vs %+.2f", a_flip$z4, a_flip$z3), collapse = "; ")) else "Every A± donor keeps the concordant common-level sign its tier requires."`
+  Across all `r nrow(c3_prio)` priority and matched-pair donors, `r nrow(c3_changed)` change their common-level classification, all with |z| below `r sprintf("%.1f", ceiling(10 * max(pmax(abs(c3_changed$z3), abs(c3_changed$z4)))) / 10)` on both versions, i.e. moves across the ±0.5 threshold.
+- **Structure and uncertainty.** Removing the least correlated domain makes the remaining structure
+  more common (normalized first-component share `r c3v("Share above independence (0 = independent, 1 = one factor)")`
+  against `r c3v("Share above independence (0 = independent, 1 = one factor)", 2)` for four domains),
+  at almost no cost in precision.
+- **Role (final hierarchy, Section 6).** The three-domain level is the derived common summary,
+  and the four-domain level is kept as its sensitivity. Both are summaries of the independently
+  modelled domain levels, are exported under their own identifiers and are built fold by fold.
+
+## 4. How robust are these findings?
+
+```{r}
+#| label: fig4-build
+
+prio_ids <- c(tier_ids("A+"), tier_ids("A-"))
+SUP_LEV <- c("terminal CASI (single test)", "memory level: within the visit span", "memory level: extrapolated ≤ 1 y",
+             "memory level: extrapolated > 1 y")
+mem_sup <- tref %>% filter(key == "mem", tau_ybd == constants$tau_ref) %>% select(donor_id, support, extrap_years_t = extrap_years)
+fa <- pheno_core %>% filter(donor_id %in% prio_ids, phenotype %in% c("global_casi_terminal", "mem_level_lmm")) %>%
+  left_join(mem_sup, by = "donor_id") %>%
+  mutate(tier = if_else(donor_id %in% tier_ids("A+"), "A+", "A−"),
+         phen = factor(c(global_casi_terminal = "Terminal CASI", mem_level_lmm = "Memory level (3 y before death)")[phenotype],
+                       levels = c("Terminal CASI", "Memory level (3 y before death)")),
+         donor = factor(donor_id, levels = rev(prio_ids)),
+         sup = factor(case_when(phenotype == "global_casi_terminal" ~ SUP_LEV[1], support == "within observed visits" ~ SUP_LEV[2],
+                                extrap_years_t <= 1 ~ SUP_LEV[3], TRUE ~ SUP_LEV[4]), levels = SUP_LEV))
+stopifnot("every priority memory level has an observation-support class" = !anyNA(fa$sup))
+f4a <- ggplot(fa, aes(z, donor)) +
+  annotate("rect", xmin = -0.5, xmax = 0.5, ymin = -Inf, ymax = Inf, fill = GRID) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_errorbarh(aes(xmin = z_lo, xmax = z_hi), height = 0, colour = MISSING, linewidth = 0.5) +
+  geom_point(aes(x = z_loo), shape = 124, size = 2, colour = INK) +
+  geom_point(aes(fill = tier, shape = sup), size = 2, stroke = 0.25, colour = OUTLINE) +
+  scale_fill_manual(values = c(`A+` = DIV_POS, `A−` = DIV_NEG), name = NULL) +
+  scale_shape_manual(values = setNames(c(23, 21, 22, 24), SUP_LEV), name = NULL, drop = FALSE) +
+  guides(fill = guide_legend(override.aes = list(shape = 21), order = 1), shape = guide_legend(nrow = 2, order = 2)) +
+  facet_wrap(~ phen, nrow = 1) +
+  labs(title = "Uncertainty of the priority donors",
+       subtitle = "bar = 90% interval (bootstrap of the reference; memory also the donor's posterior); tick = held-out (LOO) estimate; grey = |z| < 0.5",
+       x = "Resilience z", y = NULL) + theme(legend.position = "top", legend.box = "vertical")
+REFS <- c(M3 = "+ Aβ, co-pathology (M3)", M4 = "+ tau distribution (M4)", C_glob_quad = "Global PS", C_both_quad = "pTau + Aβ PS (separate)",
+          C_abeta_quad = "Global Aβ PS", C_mtg_quad = "MTG CPS")
+fb <- cps_tier %>% filter(model %in% names(REFS)) %>%
+  mutate(ref = factor(REFS[model], levels = REFS), tierlab = factor(tier, levels = c("A+", "A-", "C"), labels = c("A+", "A−", "C")),
+         state = factor(case_when(retained ~ "same z-category", same_sign ~ "same sign, weaker category", TRUE ~ "sign reversed"),
+                        levels = c("same z-category", "same sign, weaker category", "sign reversed")))
+fb <- fb %>% mutate(donor = factor(donor_id, levels = rev(unique(fb$donor_id[order(fb$tierlab, -abs(fb$z_m2))]))))
+f4b <- ggplot(fb, aes(ref, donor, fill = state)) + geom_tile(colour = "white", linewidth = 0.3) +
+  scale_fill_manual(values = c(`same z-category` = "#86b6ef", `same sign, weaker category` = "#f6d3bd", `sign reversed` = DIV_NEG), name = NULL, drop = FALSE) +
+  facet_grid(tierlab ~ ., scales = "free_y", space = "free_y") +
+  labs(title = "Do priority donors retain their defining\nresilience z-category?",
+       subtitle = "point estimate only; A±: terminal CASI; C: strongest resilient domain", x = NULL, y = NULL) +
+  guides(fill = guide_legend(nrow = 3)) +
+  heat_theme + theme(axis.text.x = element_text(angle = 35, hjust = 1), axis.text.y = element_text(size = rel(0.7)),
+                     legend.position = "bottom", strip.text.y = element_text(angle = 0), plot.margin = margin(8, 4, 6, 28))
+fc <- tsens %>% filter(key == "mem") %>% transmute(tau_ybd, `within the visit span` = bracketed, `extrapolated ≤ 1 y` = extrapolated - extrap_gt1,
+                                                    `extrapolated > 1 y` = extrap_gt1, rho = spearman_vs_ref) %>%
+  pivot_longer(-c(tau_ybd, rho), names_to = "support", values_to = "n") %>%
+  mutate(support = factor(support, levels = c("within the visit span", "extrapolated ≤ 1 y", "extrapolated > 1 y")))
+f4c <- ggplot(fc, aes(factor(tau_ybd, levels = c(7, 5, 3, 1)), n, fill = support)) + geom_col(width = 0.65) +
+  geom_text(data = fc %>% distinct(tau_ybd, rho), aes(x = factor(tau_ybd, levels = c(7, 5, 3, 1)), y = 73, label = sprintf("ρ %.3f", rho)),
+            inherit.aes = FALSE, size = 2.1, colour = INK2, family = FIG_FONT) +
+  scale_fill_manual(values = c(`within the visit span` = "#0d366b", `extrapolated ≤ 1 y` = "#86b6ef", `extrapolated > 1 y` = "#eb6834"), name = NULL) +
+  coord_cartesian(ylim = c(0, 75), clip = "off") +
+  labs(title = "Observation support of the memory level",
+       subtitle = "ρ = rank agreement with the 3-year reference\n(largely implied by the model, not a replication)",
+       x = "Evaluation time (years before death)", y = "Donors") + theme(legend.position = "bottom", legend.direction = "vertical")
+fig4 <- compose(f4a, compose(f4b, f4c, labels = c("B", "C"), rel_widths = c(1.15, 0.85), align = "none"), ncol = 1, labels = c("A", ""),
+                rel_heights = c(0.95, 1.15), align = "none")
+fig4_path <- save_figure(fig4, "fig4_robustness", 215)
+fig4_cap <- sprintf("**Figure 4. Robustness of the resilience phenotypes.** **A** Terminal-CASI and memory-level resilience of the A+ and A− donors with 90%% intervals from %d bootstrap refits of the whole reference. The memory interval also includes the donor's posterior uncertainty; the CASI interval has no measurement-error component because none is released, so it is too narrow. Ticks: held-out (leave-one-out) estimates. Shape: whether the memory level 3 years before death lies within the donor's visit span, or is extrapolated beyond the last visit by up to or more than a year. **B** Whether each priority donor's defining *point-estimate* z-category (resilient, as expected, vulnerable) is retained under the alternative references; this does not re-evaluate the uncertainty-based classification or the tier. **C** How many donors have memory visits around each evaluation time, and how well the ranking at that time agrees with the 3-year reference.", constants$B)
+```
+
+```{r}
+#| label: fig4
+#| fig-cap: !expr fig4_cap
+#| out-width: "100%"
+knitr::include_graphics(fig4_path)
+```
+
+```{r}
+#| label: robustness-numbers
+
+ret <- function(model, tier) { r <- cps_tier %>% filter(model == !!model, tier == !!tier); sprintf("%d/%d", sum(r$retained), nrow(r)) }
+dropped_glob <- cps_tier$donor_id[cps_tier$model == "C_glob_quad" & cps_tier$tier == "A+" & !cps_tier$retained]
+dropped_abeta_only <- setdiff(cps_tier$donor_id[cps_tier$model == "C_abeta_quad" & cps_tier$tier == "A+" & !cps_tier$retained], dropped_glob)
+kept_all <- setdiff(tier_ids("A+"), cps_tier$donor_id[cps_tier$tier == "A+" & !cps_tier$retained])
+reversals <- fb %>% filter(!same_sign)
+claim("the only sign reversal is H20.33.039 under the MTG CPS, to |z| < 0.5" =
+        nrow(reversals) == 1 && reversals$donor_id == "H20.33.039" && reversals$model == "C_mtg_quad" && abs(reversals$z) < 0.5,
+      "no priority donor reverses sign under any multiregional reference or M3/M4" = all(fb$same_sign[fb$model != "C_mtg_quad"]),
+      "every A− and Tier C donor keeps its category under M3, M4, Global PS and separate pTau + Aβ PS" =
+        all(cps_tier$retained[cps_tier$tier %in% c("A-", "C") & cps_tier$model %in% c("M3", "M4", "C_glob_quad", "C_both_quad")]),
+      "A+ donors keep their category under M3 and M4" = all(cps_tier$retained[cps_tier$tier == "A+" & cps_tier$model %in% c("M3", "M4")]),
+      "the overall-PS-sensitive A+ donors keep their category under separate pTau + Aβ terms" =
+        length(dropped_glob) > 0 && all(cps_tier$retained[cps_tier$model == "C_both_quad" & cps_tier$donor_id %in% dropped_glob]))
+gs_m2 <- pheno_core %>% filter(phenotype == "global_casi_terminal", donor_id %in% dropped_glob)
+```
+
+**What is robust.**
+
+- **Every A− donor and every Tier C donor keeps its point-estimate category** under added amyloid
+  and co-pathology (M3), added tau distribution (M4), overall Global PS and separate pTau + Aβ
+  PS terms.
+- **No priority donor changes the sign** of its defining deviation under any multiregional
+  reference. `r if (nrow(reversals)) sprintf("The only reversal is under the original MTG CPS: %s (%+.2f → %+.2f, i.e. as expected).", paste(reversals$donor_id, collapse = ", "), reversals$z_m2[1], reversals$z[1]) else "No reversal occurs under any reference."`
+- **The A+ donors are robust to co-pathology and tau distribution** (M3 `r ret("M3", "A+")`,
+  M4 `r ret("M4", "A+")`) and out of sample (Figure 4A, ticks).
+- **The ranking is essentially unchanged** whether resilience is read 1, 3, 5 or 7 years before
+  death, and between the four- and three-domain common levels. The temporal agreement is largely
+  implied by the fitted intercept–slope model and is not independent validation.
+
+**What is reference-sensitive.**
+
+- **Two A+ donors are overall-PS-reference-sensitive candidates.**
+  `r paste(dropped_glob, collapse = " and ")` weaken from resilient to *as expected* on terminal
+  CASI under overall Global PS (M2 z `r paste(sprintf("%+.2f", gs_m2$z), collapse = " and ")`, 90%
+  intervals `r paste(sprintf("[%+.2f, %+.2f]", gs_m2$z_lo, gs_m2$z_hi), collapse = " and ")`), but keep
+  their category under separate tau and amyloid terms.
+  - **This is not evidence** that their preservation is biologically tau-specific, or that they
+    are resilient only relative to tau.
+  - **It may reflect** the constrained representation of pathology in overall PS (equal tau and
+    amyloid coefficients, tied curvature), the functional form, or uncertainty near the category
+    threshold.
+- `r if (length(dropped_abeta_only)) sprintf("%s weakens only under the Global Aβ PS reference.", paste(dropped_abeta_only, collapse = ", ")) else ""`
+  `r paste(kept_all, collapse = ", ")` keep their category under every reference shown.
+- **Global Aβ PS and the original MTG CPS** re-rank donors most. The MTG CPS also partly conditions
+  on cellular measurements.
+
+- **Scale sensitivity (bounded-outcome check).** On the logit scale, the residual spread of last
+  CASI no longer grows with progression. However,
+  `r paste(final$scale_sensitive, collapse = " and ")` fall below +0.5. These A+ donors combine
+  substantial progression with a last CASI a few points below the ceiling. Their A+ status is
+  scale-sensitive, while their ranking and every A− donor are unaffected (supplement §12.1).
+
+**Four things to keep apart.** A donor's *continuous resilience value* is the quantity for
+inference; its *point-estimate category* (|z| ≥ 0.5) is what Figure 4B compares across references;
+its *uncertainty-based classification* adds the bootstrap probability; its *follow-up tier* adds
+stability, concordance and pathology strata. Keeping a point-estimate category under another
+reference does not establish that the whole uncertainty-based tier would be kept.
+
+**What limits confidence.**
+
+- **CASI measurement error is not released**, so terminal-CASI intervals are too narrow.
+- **Several priority donors' memory levels are extrapolated** beyond their last visit
+  (Figure 4A shapes).
+- **Visuospatial resilience is not interpretable** as resilience to AD: the scale is coarse and
+  is not explained by any pathology reference.
+
+### Final validation (supplement Section 12)
+
+```{r}
+#| label: final-validation
+
+final$robust %>% select(Question, Result, `Downstream decision`) %>%
+  show_table(caption = "Consolidated robustness table (full version with comparisons and interpretation: supplement §12.8). Intervals are 95% bootstrap intervals over donors of paired held-out differences.")
+```
+
+- **Functional form.** The Kavli natural spline (3 df) and the quadratic M2 give practically the
+  same phenotypes. The spline removes the quadratic's rise of expected memory at low Global pTau
+  PS, which is a fitting artefact, not a benefit of pathology.
+- **Regional pathology.** Medial temporal, frontal or lateral temporal Local PS adds no held-out
+  information for its own domain, and apparent domain resilience is not explained by it. LEC is
+  not released, and MEC and transentorhinal cortex cannot be separated.
+- **Standalone regional progression scores** (supplement §12.6, Figure S13).
+  - **Terminal CASI.** No region's Local PS, Local pTau PS or Local Aβ PS, used alone, predicts
+    it better than donor-level Global pTau PS
+    (`r sprintf("%.2f", final$reg_sum$r2_mean[final$reg_sum$model == "K_ptau_ns3" & final$reg_sum$outcome == "global_casi_terminal"])`
+    held-out R² on `r length(final$reg_ids)` matched donors; best regional
+    `r with(final$reg_best %>% filter(outcome == "global_casi_terminal"), sprintf("%s %.2f", ref_label, r2_mean))`;
+    original MTG CPS
+    `r sprintf("%.2f", final$reg_sum$r2_mean[final$reg_sum$kind == "mtg_cps" & final$reg_sum$outcome == "global_casi_terminal"])`).
+  - **Domains.** For the domains the regional and global scores are within noise of each other,
+    and the anatomically matched regions are not systematically better.
+  - **What this means.** In these donors the regional relationships largely track overall
+    progression. It is not evidence that regional pathology is irrelevant.
+  - **The donors for whom the reference matters most.**
+    `r paste(with(final$reg_inf %>% filter(dom == "mem", sparing_tau < -0.5, z_local < z_global - 0.5), donor_id), collapse = ", ")`
+    are memory-resilient given global tau. Their MEC tau is lower than their global level implies,
+    and given MEC tau alone much of their memory resilience disappears. *Regional sparing* and
+    *preservation given regional pathology* are different quantities, and neither is a mechanism.
+  - **Original MTG CPS, MTG Local PS and donor-level Global PS are three different scores** and
+    are never interchanged.
+- **The 2-df spline is not algebraically the quadratic,** but the two agree numerically. The
+  spline comparison above changed the expected-slope form as well; holding the slope fixed, the
+  level form alone changes nothing material (supplement §12.7).
+- **Independent estimation.** Every selective finding is already visible in the independently
+  modelled domain deviations. The multivariate model only shrinks them.
+- **CASI and domains.** At matched times the four observed domain scores explain most of last
+  CASI, mainly through memory. The pathology-adjusted phenotypes are complementary, not
+  independent confirmations.
+- **Timing.** Priority findings do not rest on extrapolation. Restricting to donors observed at
+  the 3-year reference would exclude mostly donors with dementia.
+
+## 5. Temporal context (summary)
+
+Details: supplement §10, Figures S10–S12.
+
+- **Observation support is better earlier.** At 5 and 7 years before death
+  `r tsens$bracketed[tsens$key == "mem" & tsens$tau_ybd == 5]` and
+  `r tsens$bracketed[tsens$key == "mem" & tsens$tau_ybd == 7]` of 69 donors have memory visits on
+  both sides, against `r tsens$bracketed[tsens$key == "mem" & tsens$tau_ybd == 3]` at 3 years and
+  `r tsens$bracketed[tsens$key == "mem" & tsens$tau_ybd == 1]` at 1 year. Three years before death
+  remains the reference; the 5-year read-out is exported as an observation-supported sensitivity
+  (`*_level_5y_lmm`).
+- **Assessments at or after diagnosis are sparse.** `r sum(dx_vis$at_or_after == 0)` of
+  `r nrow(dx_vis)` diagnosed donors with a recorded diagnosis age have no harmonized memory visit at
+  or after diagnosis, and none has more than two. Observation may therefore be informatively
+  truncated by the clinical course; the cause is not established.
+- **Dementia status is recorded with three distinct states:** documented absence of dementia,
+  documented dementia with a diagnosis age
+  (`r sum(clin$cohort == "ACT" & !is.na(clin$dx_tau))` ACT donors), and documented dementia with
+  the age missing (`r sum(clin$cohort == "ACT" & clin$cog_status == "Dementia" & is.na(clin$dx_tau))`).
+  They are never merged.
+- **Level is better resolved than rate or timing.** Most donor-domain deviations cannot be shown
+  to persist over the whole observed history, none crosses the expected trajectory with
+  confidence, and individual cognitive change points are not estimable (biennial visits,
+  whole-year ages).
+- **Agreement across evaluation times is partly built in.** Resilience read 1–7 years before death
+  agrees closely with the 3-year value, but the intercept–slope model implies most of that
+  agreement, so it is not independent temporal validation.
+- **Dementia status agrees with resilience.** Among donors with substantial pathology,
+  `r q1[["Share without dementia"]][q1$CASI == "resilient"]` of terminal-CASI-resilient donors had no
+  documented dementia against `r q1[["Share without dementia"]][q1$CASI == "vulnerable"]` of
+  vulnerable donors. Diagnosis and cognition are related outcomes, so this is concordance, not a
+  mechanism.
+- **No individual pathological timing can be inferred.** Every pathology measure is terminal. PS
+  is a position on a cross-sectional ordering, never converted into years or tau and amyloid
+  onset ages.
+
+## 6. Synthesis and handoff to notebook 07
+
+- **What the phenotypes are.** Cognition relative to the cohort expectation given measured terminal
+  pathology and covariates, in between-donor SD units. A positive score is not by itself evidence
+  of biological buffering, resistance to neurodegeneration, cognitive reserve or delayed
+  progression; those are the alternative explanations later notebooks test. Unmeasured
+  pathology, regional distribution, measurement error, reserve and compensation all sit inside
+  the residual.
+- **Reference.** M2 (Global pTau PS, quadratic) is primary: tau-conditioned resilience.
+  `C_glob_quad` (overall Global PS) is the required companion; separate tau and amyloid terms, M3
+  (co-pathology) and M4 (tau pattern) are sensitivities; the original MTG CPS is a historical
+  comparator. The Kavli natural splines (`K_ptau_ns3`, `K_glob_ns3`) are companions whose
+  outcome-specific reference functions notebook 07 can reuse. Regional Local PS is not part of the
+  reference; it is a substrate for notebook 07. Executive resilience in particular should be read with the amyloid-containing
+  references.
+- **Who warrants biological follow-up.** The `r length(tier_ids("A+"))` A+ and
+  `r length(tier_ids("A-"))` A− donors, as pathology-matched contrasts (e.g. pair P3); the
+  `r length(tier_ids("C"))` Tier C donors, which test system-specific mechanisms; and H21.33.027,
+  for selective memory vulnerability. The donor gallery holds each record. Tiers guide targeted
+  investigation; they are not subtypes. `r paste(union(final$scale_sensitive, glob_sensitive), collapse = ", ")`
+  are the A+ donors whose category depends on the reference or the CASI scale.
+
+**The resilience profile.** Each donor's profile is
+$R_i = [R_\text{CASI}, R_\text{mem}, R_\text{exf}, R_\text{lan}, R_\text{vsp}]$. Each component
+is modelled independently and keeps its own pathology-conditioned interpretation. The common
+level and the contrasts are secondary summaries of this profile, and a positive contrast means
+relative preservation, not above-expected performance.
+
+**Phenotype hierarchy for notebook 07** (machine-readable: `resilience_phenotype_spec.json`).
+
+```{r}
+#| label: hierarchy
+
+spec <- rs_phenotype_spec()
+LBL <- c(global_casi_terminal = "terminal CASI", mem_level_lmm = "memory level", common_level_mv = "common level (4 domains)",
+         common3_level_mv = "common level (memory, executive, language)", exf_level_lmm = "executive level", lan_level_lmm = "language level",
+         vsp_level_lmm = "visuospatial level",
+         contrast_mem_level_mv = "memory contrast", contrast_exf_level_mv = "executive contrast", contrast_lan_level_mv = "language contrast",
+         mem_level_5y_lmm = "memory level at 5 y", exf_level_5y_lmm = "executive level at 5 y", lan_level_5y_lmm = "language level at 5 y")
+stopifnot("every carried phenotype is specified" = all(constants$carry %in% spec$phenotype))
+lst <- function(st) { p <- rs_downstream_phenotypes(st); paste(sprintf("%s (`%s`)", LBL[p], p), collapse = "; ") }
+tribble(
+  ~Status, ~Phenotypes,
+  "Foundational", lst("foundational"),
+  "Foundational, with measurement limitations", paste(lst("foundational_limited"), "— coarse, ceiling-limited scale; not explained by any pathology reference"),
+  "Derived", paste(lst("derived"), "— summaries of the profile; contrasts are relative, not absolute, preservation"),
+  "Derived, sensitivity", lst("derived_sensitivity"),
+  "Secondary", paste(lst("secondary"), "— alternative temporal reference"),
+  "Exploratory", "cognitive rates (`*_rate_lmm`, `common_rate_mv`, released slopes); temporal resilience classifications; clinical diagnosis timing",
+  "Descriptive only", "visuospatial rates, 5-year level and contrast; never in the molecular-learning target set"
+) %>% show_table(caption = "Downstream phenotype hierarchy (directionality: higher = more preserved than expected).")
+```
+
+- **How notebook 07 should use them.**
+  - **Joint adjusted outcome models.** Model the cognitive outcome on the pathology reference,
+    covariates and the candidate substrate jointly, rather than only regressing a precomputed
+    residual on the substrate. The raw outcomes (`rs_donor_table()`, `rs_visits()`) and the
+    reference infrastructure are kept for this.
+  - **Fold safety.** Every data-driven step (reference coefficients, trajectory parameters,
+    variance components, pattern features, standardization, the multivariate Σ) is refitted on
+    the training donors with `rs_fit_reference()`; `rs_score()` then estimates each held-out
+    donor's deviation from its own cognitive observations with that population model fixed.
+    This is retrospective outcome estimation, not prospective prediction.
+  - **No reuse across schemes.** The exported fold table serves one 5-fold × 10 scheme only; a
+    nested scheme must refit inside each inner training set.
+  - **No clinical leakage.** Diagnosis, symptom onset, temporal patterns and tier labels in the
+    registry are descriptive; `donor_resilience_registry_columns.csv` marks which columns may
+    enter a model.
+- **What would change the picture most.** Dated antemortem MRI and repeated fluid or PET tau and
+  amyloid in ACT would turn terminal positions into exposure histories, separating delayed
+  pathology, delayed cognitive decline, reserve and tissue preservation.
+
+### Outputs
+
+```{r}
+#| label: outputs
+
+tribble(
+  ~File, ~Contents,
+  "donor_resilience_phenotypes.csv", "every phenotype × reference model × estimate type (in-sample, LOO, ADRC transport); new rows for the companions, existing rows unchanged",
+  "donor_resilience_registry.csv", "one row per donor: tiers, classifications, clinical timing, temporal patterns, modalities; new columns for overall Global PS and the companions",
+  "donor_resilience_registry_columns.csv", "NEW: role of every registry column and whether it may enter a downstream model",
+  "resilience_fold_phenotypes.csv", "fold-specific phenotypes (M2, M3; 5-fold × 10) for this scheme only; now also common3_level_mv and the 5-year levels",
+  "resilience_phenotype_spec.json / .csv", "NEW: machine-readable specification of every phenotype (outcome, reference, covariates, time, scales, direction, uncertainty, eligibility, release, status, fold-safe construction)",
+  "donor_resilience_phenotypes_cps_alternatives.csv", "phenotypes under the ten progression-score references (C_*), incl. C_glob_quad",
+  "donor_clinical_events.csv, donor_temporal_resilience.csv", "clinical event table and the time course of resilience",
+  "resilience_reference_spec.json, resilience_reference_fits_all_ACT.rds", "reference-model specification and fitted references (M2, M3, M4)",
+  "donor_resilience_phenotypes_kavli.csv", "FINAL VALIDATION: phenotypes under the Kavli natural-spline references (K_ptau_ns3, K_glob_ns3) and the logit-CASI sensitivity (global_casi_terminal_logit, M2)",
+  "resilience_regional_reference_curves.csv", "FINAL VALIDATION: reference functions of the standalone regional references (each core region's Local PS, Local pTau PS, Local Aβ PS; global scores; original MTG CPS)",
+  "resilience_reference_curves.csv", "FINAL VALIDATION: outcome-specific reference functions (expected CASI, domain levels and rates along the progression score) for M2, C_glob_quad and the Kavli splines",
+  "nb06_report_bundle.rds", "results bundle written by the supplement, read by this report and the gallery"
+) %>% show_table(caption = "Analysis-ready outputs in data/derivatives/sea-ad/resilience/ (diagnostic tables: results/analysis/tables/06_resilience/).")
+```
+
+```{r}
+#| label: stated-findings
+
+all_claims <- bind_rows(claims %>% mutate(source = "supplement"), claims_main %>% mutate(source = "main report", section = "main"))
+```
+
+*Stated findings check:* `r sum(all_claims$holds)` of `r nrow(all_claims)` empirical statements
+registered by the supplement and this report hold in this render`r if (all(all_claims$holds)) "." else paste0("; **revise the text for:** ", paste(all_claims$claim[!all_claims$holds], collapse = "; "), ".")`
