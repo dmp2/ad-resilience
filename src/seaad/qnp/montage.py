@@ -26,6 +26,12 @@ OUTPUT_ROOT = Path("data/derivatives/sea-ad/qnp/montages")
 STAINS = {"NEUN": "NeuN", "LFB": "H&E-LFB", "AT": "AT8 + pTDP-43",
           "I6": "Iba1 + 6E10", "GFAP": "GFAP", "ASYN": "α-synuclein"}
 ORDER = list(STAINS)
+# These two scans are stored upside down relative to their HALO coordinates.
+# Leave the annotation coordinates unchanged; correct only the displayed image.
+ROTATE_180 = {
+    ("hippocampus-medial-entorhinal-cortex", "H20.33.034-A12-AT"),
+    ("hippocampus-medial-entorhinal-cortex", "H20.33.034-A12-ASYN"),
+}
 
 
 def stain(svs: Path) -> str:
@@ -36,6 +42,8 @@ def overview(svs: Path) -> tuple[np.ndarray, float]:
     """Smallest pyramid level and its scale relative to the baseline pixels."""
     with tifffile.TiffFile(svs) as tif:
         image = tif.series[0].levels[-1].asarray()
+        if (svs.parent.parent.name, svs.stem) in ROTATE_180:
+            image = np.rot90(image, 2)
         return image, image.shape[1] / tif.series[0].shape[1]
 
 

@@ -1,0 +1,5 @@
+{
+  "reference": "AT",
+  "directory": "supervised_full_y-016.0",
+  "reason": "AT, I6 and ASYN support a common anterior medial temporal region. The supervised AT similarity preserves coarse formation and entorhinal correspondence. The nonlinear comparison improves the formation/EC score but has 3.51 mm maximum inverse round-trip discrepancy."
+}

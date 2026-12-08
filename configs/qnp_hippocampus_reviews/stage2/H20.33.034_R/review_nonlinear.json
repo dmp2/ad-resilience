@@ -1,0 +1,6 @@
+{
+  "AT": {
+    "similarity_directory": "supervised_full_y-040.5",
+    "reason": "Posterior AT, GFAP and I6 scan tolerance windows intersect at -40.5 to -41 mm. AT has broad source support and the review preserves the annotated formation while allowing the atlas tail to be partly outside the sampled footprint."
+  }
+}

@@ -150,6 +150,14 @@ def _fit_biological_camera(plot, points, direction, margin=1.12):
                 parallel_scale_mm=plot.camera.parallel_scale, margin_factor=margin)
 
 
+def add_section_outline(plot, points, color, line_width=1.6):
+    """Draw a closed section perimeter with a display-only depth bias."""
+    actor = plot.add_mesh(pv.lines_from_points(np.vstack([points, points[:1]])),
+                          color=color, line_width=line_width, lighting=False)
+    actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
+    actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -12)
+
+
 def render_biological(scene, mesh, out):
     """Three coordinated panels; all exemplar/explosion changes stay in display copies."""
     from PIL import Image, ImageDraw, ImageFont
@@ -171,12 +179,6 @@ def render_biological(scene, mesh, out):
         lo,hi=points.min(0),points.max(0)
         return np.array([[lo[0],lo[1],hi[2]],[hi[0],lo[1],hi[2]],
                          [hi[0],lo[1],lo[2]],[lo[0],lo[1],lo[2]]])
-
-    def outline(plot,points,color):
-        actor=plot.add_mesh(pv.lines_from_points(np.vstack([points,points[:1]])),
-                            color=color,line_width=1.6,lighting=False)
-        actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-        actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0,-12)
 
     def project(plot,point):
         plot.renderer.SetWorldPoint(*point,1); plot.renderer.WorldToDisplay()
@@ -200,7 +202,7 @@ def render_biological(scene, mesh, out):
             if panel=='A':
                 points.append(_draw_biology(plot,layer))
             plane=quad(layer); points.append(plane)
-            outline(plot,plane,modality_colors[layer['modality']])
+            add_section_outline(plot,plane,modality_colors[layer['modality']])
         cameras[panel]=_fit_biological_camera(plot,np.vstack(points),direction,margin=1.14)
         axes=pv.AxesAssemblySymmetric(x_label=('', '') if panel=='C' else ('Right','Left'),
                  y_label=('Rostral','Caudal'),z_label=('Dorsal','Ventral'),label_size=22,
@@ -296,7 +298,7 @@ def render_biological(scene, mesh, out):
     for layer in scene['layers'][:6]:
         offset=(layer['section_id']-3.5)*2-layer['metadata']['z_offset_mm']
         plane=quad(layer)+layer['normal']*offset
-        exploded.append(plane); outline(plot,plane,modality_colors['QNP'])
+        exploded.append(plane); add_section_outline(plot,plane,modality_colors['QNP'])
     cameras['C_exploded']=_fit_biological_camera(plot,np.vstack(exploded),[-1,0,0],margin=1.35)
     plot.show(auto_close=False)
     figure.paste(Image.fromarray(plot.screenshot(return_img=True)).convert('RGB'),(20,2420))

@@ -1,0 +1,6 @@
+{
+  "AT": {
+    "similarity_directory": "supervised_full_y-016.0",
+    "reason": "AT, I6 and ASYN have overlapping HALO localization windows. At -16 mm AT preserves the distinct hippocampal and entorhinal geometry and shows broad native support. Entorhinal cortex is outside the supervised fitting term."
+  }
+}

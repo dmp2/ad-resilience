@@ -5,6 +5,8 @@ three parts: the method (§1), the workflow for running it (§2), and where each
 lives in the code (§3). Results, calibration evidence and regression references are in
 [section_mapping_findings.md](section_mapping_findings.md). Historical reports are in
 [archive/section_mapping/](archive/section_mapping/).
+The [hippocampal A12 workflow](qnp_hippocampus.md) documents the Brodmann mappings,
+replay commands and specimen-specific review decisions.
 
 The method places partial 2-D sections (SEA-AD QNP histology now; spatial-omics sections
 later) in a 3-D labelled atlas (AHRAv2 on MNI ICBM 2009b symmetric, 0.5 mm). It does so in

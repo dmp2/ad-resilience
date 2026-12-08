@@ -132,11 +132,13 @@ def read_slide(path: str | Path, level: int = -1) -> Slide:
     return Slide(path, donor, block, stain, rgb[..., :3], resolved, mpp, tuple(baseline), px_mm, header)
 
 
-def optical_density(rgb: np.ndarray, background_percentile: float = 99.5) -> tuple[np.ndarray, list[float]]:
+def optical_density(rgb: np.ndarray, background_percentile: float = 99.5, *,
+                    background_rgb: list[float] | None = None) -> tuple[np.ndarray, list[float]]:
     """Per-channel optical density ``-log(I / I0)`` with I0 from the bright background."""
 
     rgb = np.asarray(rgb, dtype=np.float64)
-    background = np.percentile(rgb.reshape(-1, 3), background_percentile, axis=0)
+    background = (np.percentile(rgb.reshape(-1, 3), background_percentile, axis=0)
+                  if background_rgb is None else np.asarray(background_rgb, dtype=float))
     od = -np.log(np.clip(rgb / background, 1e-3, 1.0))
     return od, background.tolist()
 

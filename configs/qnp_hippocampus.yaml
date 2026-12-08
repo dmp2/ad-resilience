@@ -1,0 +1,41 @@
+hippocampus_mask:
+  min_object_mm2: 0.025
+  opening_radius_mm: 0.045
+
+slide_review:
+  H20.33.034-A12-GFAP:
+    min_total_od: 0.375
+    mask_review: Pale scanner background joined the two tissue bodies under the default log-OD threshold.
+  H20.33.034-A12-ASYN:
+    annotation_review: The original HALO coordinates use the rotated scan frame documented in qnp.montage.ROTATE_180.
+  H20.33.034-A12-AT:
+    annotation_review: The original HALO coordinates use the rotated scan frame documented in qnp.montage.ROTATE_180.
+  H20.33.034-A12-LFB:
+    watershed_anchors: true
+    anchors:
+      R:
+        level_pixel_rc: [650, 690]
+        reference: H20.33.034-A12-NEUN_R
+        morphology: Elongated upper lobe with oblique shoulder, medial notch and compact hooked hippocampal fold.
+      L:
+        level_pixel_rc: [1350, 1900]
+        reference: H20.33.034-A12-NEUN_L
+        morphology: Broad ovoid body with a superior hook and diagonal cleft through the lower tissue.
+  H20.33.043-A12-LFB:
+    anchors:
+      R:
+        level_pixel_rc: [1250, 2500]
+        reference: H20.33.043-A12-NEUN_R
+        morphology: Tall superior cortical flap, inward torn margin and broad inferior hippocampal curve.
+      L:
+        level_pixel_rc: [1790, 700]
+        reference: H20.33.043-A12-NEUN_L
+        morphology: Short wide body with a deep diagonal fissure, curved superolateral rim and broad basal shelf.
+
+atlas:
+  gyral: data/raw/allen/ahrav2/2025/ahrav2_gyral_annotations_500um.nii.gz
+  brodmann: data/raw/allen/ahrav2/2025/ahrav2_brodmann_annotations_500um.nii.gz
+  terminology: data/raw/allen/ahrav2/2025/ahrav2_homba_terminology_2025.csv
+  hippocampus_codes: [60, 62, 63]
+  entorhinal_codes: [749, 750, 751, 752, 753, 755, 756, 757, 758]
+  context_codes: [48, 52, 53, 55, 105, 111, 220, 231, 233, 234, 235, 763, 1829]

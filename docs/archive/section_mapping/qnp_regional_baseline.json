@@ -1,0 +1,540 @@
+{
+  "purpose": "Saved scientific and software comparison evidence for the regional refactor. These are provisional archival results.",
+  "hippocampus": {
+    "H20.33.034_L": {
+      "stage2_mapping_status": "reference_based",
+      "stage3_mapping_status": "reference_based",
+      "selected_stain": "GFAP",
+      "selected_y_mm": -36.5,
+      "stage2_appearance_similarity_count": 12,
+      "stage3_profiles": {
+        "ASYN": {
+          "independent": {
+            "y_mm": -36.5,
+            "score": 0.05245065689086914,
+            "scale": 1.4891751660406773,
+            "reflected": false
+          },
+          "fixed": {
+            "y_mm": -36.0,
+            "score": 0.05901826545596123,
+            "scale": 1.4343861191263851,
+            "reflected": true
+          },
+          "narrow": {
+            "y_mm": -36.5,
+            "score": 0.052711665630340576,
+            "scale": 1.4956242287035086,
+            "reflected": true
+          }
+        },
+        "AT": {
+          "independent": {
+            "y_mm": -36.5,
+            "score": 0.05012708157300949,
+            "scale": 1.4999999821906664,
+            "reflected": false
+          },
+          "fixed": {
+            "y_mm": -36.0,
+            "score": 0.05735733360052109,
+            "scale": 1.4343861191263851,
+            "reflected": true
+          },
+          "narrow": {
+            "y_mm": -36.5,
+            "score": 0.04969830438494682,
+            "scale": 1.4999999821906664,
+            "reflected": true
+          }
+        },
+        "GFAP": {
+          "independent": {
+            "y_mm": -36.5,
+            "score": 0.03419904038310051,
+            "scale": 1.4999999821906664,
+            "reflected": true
+          },
+          "fixed": {
+            "y_mm": -36.0,
+            "score": 0.03534635901451111,
+            "scale": 1.4343861191263851,
+            "reflected": true
+          },
+          "narrow": {
+            "y_mm": -36.5,
+            "score": 0.03195507451891899,
+            "scale": 1.4999999821906664,
+            "reflected": true
+          }
+        }
+      },
+      "stage3_native_fit_count": 5,
+      "stage3_max_inverse_roundtrip_mm": 3.906072429228732e-06,
+      "stage2_nonlinear_endpoints": [
+        {
+          "stain": "GFAP",
+          "y_mm": -36.5,
+          "inverse_roundtrip_max_mm": 0.0016594140059680632
+        }
+      ]
+    },
+    "H20.33.034_R": {
+      "stage2_mapping_status": "reference_based",
+      "stage3_mapping_status": "retained_stage2",
+      "selected_stain": "AT",
+      "selected_y_mm": -40.5,
+      "stage2_appearance_similarity_count": 12,
+      "stage3_profiles": {
+        "AT": {
+          "independent": {
+            "y_mm": -40.5,
+            "score": 0.0590532086789608,
+            "scale": 1.4003511959545802,
+            "reflected": true
+          },
+          "fixed": {
+            "y_mm": -40.5,
+            "score": 0.059029728174209595,
+            "scale": 1.3979354807957292,
+            "reflected": true
+          },
+          "narrow": {
+            "y_mm": -40.5,
+            "score": 0.05801461637020111,
+            "scale": 1.422324927897786,
+            "reflected": true
+          }
+        },
+        "GFAP": {
+          "independent": {
+            "y_mm": -41.0,
+            "score": 0.06740208715200424,
+            "scale": 1.1449151654165197,
+            "reflected": true
+          },
+          "fixed": {
+            "y_mm": -40.5,
+            "score": 0.07166942954063416,
+            "scale": 1.3979354807957292,
+            "reflected": true
+          },
+          "narrow": {
+            "y_mm": -40.5,
+            "score": 0.06541579216718674,
+            "scale": 1.467832244079015,
+            "reflected": true
+          }
+        },
+        "I6": {
+          "independent": {
+            "y_mm": -41.0,
+            "score": 0.08100732415914536,
+            "scale": 1.150552725052582,
+            "reflected": true
+          },
+          "fixed": {
+            "y_mm": -40.5,
+            "score": 0.07532089203596115,
+            "scale": 1.3979354807957292,
+            "reflected": true
+          },
+          "narrow": {
+            "y_mm": -40.5,
+            "score": 0.07249327003955841,
+            "scale": 1.4542327319703288,
+            "reflected": true
+          }
+        }
+      },
+      "stage3_native_fit_count": 3,
+      "stage3_max_inverse_roundtrip_mm": 2.2037342655077974e-06,
+      "stage2_nonlinear_endpoints": [
+        {
+          "stain": "AT",
+          "y_mm": -40.5,
+          "inverse_roundtrip_max_mm": 2.6023606831229347
+        }
+      ]
+    },
+    "H20.33.043_L": {
+      "stage2_mapping_status": "reference_based",
+      "stage3_mapping_status": "reference_based",
+      "selected_stain": "AT",
+      "selected_y_mm": -15.0,
+      "stage2_appearance_similarity_count": 12,
+      "stage3_profiles": {
+        "ASYN": {
+          "independent": {
+            "y_mm": -17.0,
+            "score": 0.13375598192214966,
+            "scale": 1.410804290767096,
+            "reflected": false
+          },
+          "fixed": {
+            "y_mm": -15.0,
+            "score": 0.13028618693351746,
+            "scale": 1.4999999821906664,
+            "reflected": false
+          },
+          "narrow": {
+            "y_mm": -15.0,
+            "score": 0.1300731599330902,
+            "scale": 1.4999999821906664,
+            "reflected": false
+          }
+        },
+        "AT": {
+          "independent": {
+            "y_mm": -16.0,
+            "score": 0.17600080370903015,
+            "scale": 1.4999999821906664,
+            "reflected": false
+          },
+          "fixed": {
+            "y_mm": -14.0,
+            "score": 0.1705513298511505,
+            "scale": 1.4999999821906664,
+            "reflected": false
+          },
+          "narrow": {
+            "y_mm": -14.0,
+            "score": 0.1705513298511505,
+            "scale": 1.4999999821906664,
+            "reflected": false
+          }
+        },
+        "I6": {
+          "independent": {
+            "y_mm": -15.0,
+            "score": 0.14540325105190277,
+            "scale": 1.4858839276125086,
+            "reflected": false
+          },
+          "fixed": {
+            "y_mm": -15.0,
+            "score": 0.1421121209859848,
+            "scale": 1.4999999821906664,
+            "reflected": false
+          },
+          "narrow": {
+            "y_mm": -15.0,
+            "score": 0.14193467795848846,
+            "scale": 1.4999999821906664,
+            "reflected": false
+          }
+        }
+      },
+      "stage3_native_fit_count": 4,
+      "stage3_max_inverse_roundtrip_mm": 0.0001389887748636968,
+      "stage2_nonlinear_endpoints": [
+        {
+          "stain": "AT",
+          "y_mm": -16.0,
+          "inverse_roundtrip_max_mm": 3.5051658144498035
+        }
+      ]
+    },
+    "H20.33.043_R": {
+      "stage2_mapping_status": "withheld",
+      "stage3_mapping_status": "withheld",
+      "selected_stain": null,
+      "selected_y_mm": null,
+      "stage2_appearance_similarity_count": 12,
+      "stage3_profiles": {
+        "ASYN": {
+          "independent": {
+            "y_mm": -14.5,
+            "score": 0.19811956584453583,
+            "scale": 1.3575944393903803,
+            "reflected": false
+          },
+          "fixed": {
+            "y_mm": -14.5,
+            "score": 0.20247098803520203,
+            "scale": 1.3911845953002426,
+            "reflected": false
+          },
+          "narrow": {
+            "y_mm": -14.5,
+            "score": 0.1993996798992157,
+            "scale": 1.3584483621327048,
+            "reflected": false
+          }
+        },
+        "GFAP": {
+          "independent": {
+            "y_mm": -14.5,
+            "score": 0.1607670783996582,
+            "scale": 1.2935990802265886,
+            "reflected": false
+          },
+          "fixed": {
+            "y_mm": -14.5,
+            "score": 0.1815800964832306,
+            "scale": 1.3911845953002426,
+            "reflected": false
+          },
+          "narrow": {
+            "y_mm": -14.5,
+            "score": 0.16248415410518646,
+            "scale": 1.321625340271417,
+            "reflected": false
+          }
+        },
+        "I6": {
+          "independent": {
+            "y_mm": -12.5,
+            "score": 0.16401761770248413,
+            "scale": 1.2902366506251184,
+            "reflected": false
+          },
+          "fixed": {
+            "y_mm": -14.5,
+            "score": 0.17455238103866577,
+            "scale": 1.3911845953002426,
+            "reflected": false
+          },
+          "narrow": {
+            "y_mm": -14.5,
+            "score": 0.1666247844696045,
+            "scale": 1.3287193312388477,
+            "reflected": false
+          }
+        }
+      },
+      "stage3_native_fit_count": 3,
+      "stage3_max_inverse_roundtrip_mm": 3.848400275758638e-06,
+      "stage2_nonlinear_endpoints": []
+    }
+  },
+  "mtg": {
+    "H20.33.034": {
+      "combined_prior_verdict": "supported by image geometry",
+      "anchors": {
+        "NEUN": {
+          "window_y_mm": [
+            -27.5,
+            -28.0
+          ],
+          "unconstrained_y_mm": -27.5,
+          "admissible_y_mm": -27.5
+        },
+        "LFB": {
+          "window_y_mm": [
+            -27.5,
+            -28.0
+          ],
+          "unconstrained_y_mm": -28.0,
+          "admissible_y_mm": -28.0
+        },
+        "AT": {
+          "window_y_mm": [
+            -27.5,
+            -28.0
+          ],
+          "unconstrained_y_mm": -28.0,
+          "admissible_y_mm": -28.0
+        }
+      }
+    },
+    "H20.33.043": {
+      "combined_prior_verdict": "primarily prior-driven",
+      "anchors": {
+        "NEUN": {
+          "window_y_mm": [
+            -14.0,
+            -16.0
+          ],
+          "unconstrained_y_mm": -15.0,
+          "admissible_y_mm": -24.5
+        },
+        "LFB": {
+          "window_y_mm": [
+            -13.0,
+            -14.0
+          ],
+          "unconstrained_y_mm": -14.0,
+          "admissible_y_mm": -24.5
+        },
+        "I6": {
+          "window_y_mm": [
+            -13.0,
+            -14.0
+          ],
+          "unconstrained_y_mm": -13.5,
+          "admissible_y_mm": -24.5
+        }
+      }
+    }
+  },
+  "artifact_sha256": {
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/ASYN/scan.json": "f9b44c25537842b2652c5b570b55159c5e25b262f20b6a555bc2c295099a1827",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/ASYN/similarity_y-019.5/fit.json": "6f3e4538e1626ea92fd741e5d7a0ae1fede894c72c182e687402683637e2d4f7",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/ASYN/similarity_y-036.5/fit.json": "7f8c0b3c2566dd32b9a3c935863000cc947805c9f0975c1e8c4009d78e0e25f1",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/ASYN/supervised_full_y-036.5/fit.json": "111dd46534d4be7e03bf3df933e455eeaa9cf43445095df15eed388324f21b4b",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/AT/scan.json": "0cb9dd6d5f45c2e722d6c7608e1a68f1cb3481cb296c473a4d4a9d644b210a2a",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/AT/similarity_y-020.5/fit.json": "7f90b056e6a8fefb2b85b0e725c0865e4054b79631e85ea89a218db2577906cc",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/AT/similarity_y-036.5/fit.json": "87cd23d5cd1dadc86b5082671bc41db1a9e5862a1737b8a7471f75e24b2f13bf",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/AT/supervised_full_y-036.5/fit.json": "a0ab59b5c99276b582beca7f352a132360f31b4111c26c638763b464aea9581d",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/AT/supervised_y-036.5/fit.json": "f320e5c4b1b08c154f7eecb81d4d960ba89915e2b83fdd9ff87c96c7e2aa0b59",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/GFAP/nonlinear_y-036.5/fit.json": "28ff49df9d7afc90b9a7d3d2a83d19ee18101493b4c8170b5f1de420ac0dc6d8",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/GFAP/scan.json": "3e3579cdc03502ccf4ae387d43a56183dc9e008b8af2e9130c4171776c5c6c6f",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/GFAP/similarity_y-019.0/fit.json": "e697e222020494b29e08d4deb709aeeabba0911023d2c19e0ea1704ce8a53f46",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/GFAP/similarity_y-036.5/fit.json": "b8b7fb106bf945154386d3d6b7ac4c279dd346a7b0f9729ac3b84967f39c9e05",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/GFAP/supervised_full_y-036.5/fit.json": "c5bbf77677fc9c43a1157117758df06dc28478c3cc4f70964add32bfa36e22c5",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/GFAP/supervised_y-036.5/fit.json": "c3657f813d94f022a42cb6eb41c11f96d7e6952e1745e7ac61af6fa8cbd9db54",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/I6/scan.json": "06b97faebfdaa3b0e2f42f5b3a8323fade3b8e93f9d205bc0df56acc16c9cbca",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/I6/similarity_y-019.5/fit.json": "8fcb3afde0afcce1e1d0da6d37365a035cc7968d19615b258d822b9fe2274ca3",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/I6/similarity_y-028.5/fit.json": "514fae0f7297020c4d26cfd9d2e538e24a89dc0e1ca79acdcd66796879c46ed3",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/I6/supervised_full_y-019.5/fit.json": "665a48776af3bc6be8eefc2a9604b8ae4686fecc34955a88b695e504ce071f94",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/LFB/scan.json": "82f7473f4ec0dd0a9c7c4428413fe4a7f9e6a0d01a15154de7afc57949f40a8d",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/LFB/similarity_y-012.5/fit.json": "38dc9de2cffed244c5b1388e88e220c3a7e55a23692f02aa7a540528841a9439",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/LFB/similarity_y-036.0/fit.json": "570be609c27495ddae151d8185cb9904abbc2177e950d179ab13c3f386517bc7",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/NEUN/scan.json": "40cd1da8ccb193203ff111033141aba7b5941a618a62ebcfcceba6b16df95b2b",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/NEUN/similarity_y-032.5/fit.json": "8211769ab822a0c4949cf90707bd1b6268a8c777b5e6999fac6ce692cac3fcf8",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/NEUN/similarity_y-040.0/fit.json": "4fb7422373d0d07a2d4bfbabbac081255fbfa749a44adba366adae57229909ef",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/NEUN/supervised_full_y-032.5/fit.json": "07813dbe52641e6debd3966616db302ce30dd459b33939ead738a576d2cc807c",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/NEUN/supervised_y-032.5/fit.json": "47ce53b5d81439cc375324e975ea1d0899edefffb0083af27ffa557674f70165",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/consolidation.json": "6e81112903e60cfb51b3ebe6e6296cabc8701215aa9d9f634f8db97cb750f15e",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_L/transform_graph.json": "369ea92cc4dad48040ed14c3b895c81526cafd5d27d42b35b2371ae58a8c3d92",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/ASYN/scan.json": "e03a32f228d57aff06f820b60aa78bf8c57cee9fc4eac4d620ec2f2d8868bcd8",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/ASYN/similarity_y-021.0/fit.json": "dfdc6db0a1ffe9d21ea4cf3b728cd997355f0e86a8e53d8ed6b8404b86e5ffb2",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/ASYN/similarity_y-028.5/fit.json": "e2e730b16f829465fa540eecd1147b6fb815e85a0e901cfc8178d0aa040dd159",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/AT/nonlinear_y-040.5/fit.json": "5a29023e10ff1fe8938fbdcf300ee960e7b3be78a0ac2c307fb595ee76afd11a",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/AT/scan.json": "62f764928464412d736f1c3a35e7f3b5abf9745f5ffd5e52dc1e1edaa0acce4c",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/AT/similarity_y-021.0/fit.json": "930141c65c575a9332d7e670769c1f4e44321d16a3617d44f84f452ce1de9ace",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/AT/similarity_y-040.5/fit.json": "a0976a9edefc5ff9b99564ac8ae9171f6359baedb6ccf7d036f6cfb2c1d123f1",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/AT/supervised_full_y-040.5/fit.json": "62d44e20d9f96f7fa8c67fadcc31575fbc080847fedb9be40d7f68a974418747",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/GFAP/scan.json": "15ac73bb03e75405fbd59866d8056db27fdb31f415c01662148392619458f360",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/GFAP/similarity_y-031.0/fit.json": "a819b7c68495b73aafc819120d8b5a94b4408d911dff48b46d96eadc9377f500",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/GFAP/similarity_y-041.0/fit.json": "70293f6e5d42349ca3735438c132f89fe3ff88da290645a346093832bd2ddab7",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/GFAP/supervised_full_y-041.0/fit.json": "80bee521c2b8a9c43b74689aa5fda5dc4ec97a67a979b824d58f3edd0d2934a0",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/I6/scan.json": "6edf1a571fbd46d5c14c03087cb0f9d9993666f1ef9209b2c4869f0c22d1e382",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/I6/similarity_y-018.5/fit.json": "4a15e36ae98a865896cdbfddd5dafdf047418117ef2683a6737e135edb97740a",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/I6/similarity_y-041.0/fit.json": "97b125bdcca6b1b6cc059b190b5e83d752dff32ac725a0bc6d3f619ee57091f2",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/I6/supervised_full_y-041.0/fit.json": "f58421a6d75922e1bf38883ed970486c32f3d13a98cb718753e9f301951a2069",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/LFB/scan.json": "23403ae7cd2b627aa12cef9f37339c48fe2107c569143f664d89cc53bd03bb4c",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/LFB/similarity_y-021.5/fit.json": "251e958849fb2a11dfa2246a068091049a490997ee8ffcfb705e204021939434",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/LFB/similarity_y-036.5/fit.json": "f6ac72c870282a18349130a1c0249b6a8936de9c3dea3da95f85b40742562dd0",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/NEUN/scan.json": "b1d93480ddb979ad264c7835d07fed64490cd925df90ba1887f91562b71ea4ae",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/NEUN/similarity_y-026.0/fit.json": "728ba089d94e3dfc371a66f0595731c2478f2ba936527a5c5d852ce3178d4593",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/NEUN/similarity_y-033.0/fit.json": "d8f0faa5287663ea7f73a88db6d2178ecf1de2dbc4bdaddf423ff6fd28a34040",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/consolidation.json": "9e7c5e14ffda9c0ec1ebaec80848e5810086408b4a964662ad1de8cc017f3f50",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.034_R/transform_graph.json": "6c2a68352c1c770af6273fbfc2bc71dd53481b2a9a29a21d3b4771134d508b11",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/ASYN/scan.json": "e541713d605f1e9c3cf05c112d5a8d910df75ce48653d2b5a60a357390b84e28",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/ASYN/similarity_y-010.5/fit.json": "6c09338fa5ec3a79e43631c067c37f90e99b598cd0b7b80961f94b764548131b",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/ASYN/similarity_y-017.0/fit.json": "79125bb97de2a62b9e7245d4cb7f05f49919a236280c28e069052cae4ebd6dfa",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/ASYN/supervised_full_y-017.0/fit.json": "5d81a634d2240714a128312f1739bcf613a52e3a3663c38a032094d4ecea4aa5",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/AT/nonlinear_y-016.0/fit.json": "bd333695d9c4c632003e9b8f4f4f0e89aa0e40a854bfb62d934361671980b91b",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/AT/scan.json": "041f0367306b798b58c84861d01c39afb63f63e60e48c14ac3e6336044def57c",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/AT/similarity_y-008.0/fit.json": "5365b72a674b52d646c5dc250b58bcab587790052729a1a544b99931469d1460",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/AT/similarity_y-016.0/fit.json": "a4938812989622e0138fce48672e12121384fbdf5498d201f7ce096d92794718",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/AT/supervised_full_y-016.0/fit.json": "cfe853a929417b49881048b5939253fcf9e4762d124c0ce5a9e254332b3e9c63",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/GFAP/scan.json": "00e11199ace9b442044fe315cebab7d30713f5979b35fa49a94b78ceb460f9fd",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/GFAP/similarity_y-013.0/fit.json": "983dd046a420548c7d8411aedcb3cbef83c16d2602b9a81957285557b16b9315",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/GFAP/similarity_y-019.0/fit.json": "fd0ac3ea5254961fb31f6fe5967cbbdf864e043d5ee4801f4f87e2357e066320",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/I6/scan.json": "0814d142710048c764ac1a21cc4462f380e8bcd8603bb45545aec9f38583c981",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/I6/similarity_y-008.0/fit.json": "5451330d66720d88ec1caefa6bb9381273000a1b74d4c19508342ff2b24216ad",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/I6/similarity_y-015.0/fit.json": "79f97cadf443ede2b6881eb5b5715d42005dd3dbd1022d4c33d76b32750c38de",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/I6/supervised_full_y-015.0/fit.json": "051e97119cd9e1b2a1d063d16cfb9af418fe1c2f39255f8bf92f305254573983",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/LFB/scan.json": "2535ad154393f877054f96c5be2d8cd708697fefd2f4cb3bb919a59649074ff6",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/LFB/similarity_y-009.0/fit.json": "a8e789d7de92ee99f965ea8ecfb509777bdd6474bd14ad139538e68d2cc66c91",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/LFB/similarity_y-020.0/fit.json": "6b59ea8e51d6e6fc8bb0c9953a84f3e366628fbe9f623bf9c2ef016ecb3d16ce",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/NEUN/scan.json": "c2e81cefaa966993ba248b6c2103cabeaf7be5ef4c004f110fc605d4690bca4a",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/NEUN/similarity_y-007.5/fit.json": "6e223851792c0a9bfab9e4a2950477446b01e282b59fa9767cc3c728afb3b011",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/NEUN/similarity_y-019.0/fit.json": "df867c7f6021efb29e9eca54b4681c4c4c750954f58d1d827ba1f93fec30dbdb",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/consolidation.json": "4ba4a9ea1c4a31ede7185fdf2fcf909ff552c05ca6b9ae2643c062c927c4be53",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_L/transform_graph.json": "82407b167235e9cec059a012229245ee4acacd547205717cbb1b02593462ae0b",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/ASYN/scan.json": "9a573fd4397afcc4f58acbd113c84e02f908376f44ea8a534dd843d9c70a6c7e",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/ASYN/similarity_y-014.5/fit.json": "5d155629d6bad6fb39ca80c4917348f5e73816aa606735b08d4636f88bd8fc6e",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/ASYN/similarity_y-020.5/fit.json": "30d1255758f129d9f5174d3b71b449baec2ef9b49b86426713517c1960cea514",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/AT/scan.json": "e64469c8d489801566662ca302be5c56bc97dfebb844261019c48b8768fac38c",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/AT/similarity_y-012.5/fit.json": "cf5772a30bae35db86f793c86270297d330a6a9575bd719f9ce92a3d23da19db",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/AT/similarity_y-018.5/fit.json": "dba3689dbb928165ff83b2850758a8ab6e5bfd96f894ad1b06a2fe100beabe09",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/GFAP/scan.json": "7381e7693f201ff9234a0b85734e65b878123e52e39054a7a4cfc261253e1dcb",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/GFAP/similarity_y-008.5/fit.json": "933144362ca326a083cdbe6bfcfa1be099c8f43836c2309299584f7033e079da",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/GFAP/similarity_y-014.5/fit.json": "d2c76a9a5470b8823c74a4b688e98d0cca06d0df8276fca0933750a943b78d86",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/GFAP/supervised_full_y-014.5/fit.json": "42e2501b8bd9e60b950a62e4fe6c2e8f31e768ad7c2218d0b047e909b3f5bf3d",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/I6/scan.json": "7e8dc65fd7b4a9ed53c1452d0c6c829935c22f49755ec85bf581e345c2e90da4",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/I6/similarity_y-012.5/fit.json": "8c7e8b115eefb07c1eeba9c6b5ec263c738beab4d92ef28fa4e806cff3181ba2",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/I6/similarity_y-018.5/fit.json": "b6912b4929fd3bac3f366bdea7c8333435b2924d769ff8bf72ef5baff8333e79",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/I6/supervised_full_y-012.5/fit.json": "997a9d09ed0199fba0cfe2fc995f99131de9b957b560a14a5837693de08c066b",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/LFB/scan.json": "104bf17219a217c37177ce5ed414047a0399bd7d5eac9752c239172c438b6943",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/LFB/similarity_y-019.5/fit.json": "ea996d2555e8de9cc2418d4d2dcae2feade2926483f21168d55dea07f0c3a7a2",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/LFB/similarity_y-037.0/fit.json": "c2e5c88c30ead960c633c997c4302a5df1f9234604e8a9c4a33f07a3d52b72dd",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/NEUN/scan.json": "d9d88f3f68f6cd9187075f43d79674c1b32ce20d1c24dee93d806af9f8f1d009",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/NEUN/similarity_y-010.0/fit.json": "f9badd230be6036088a7d61e4c4646d932e1bb619eaa1c12ddc2d29e00b113df",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/NEUN/similarity_y-018.5/fit.json": "0a8610fce514de405e0e38962918c9c4e71d4c3721e427fca7accead6bd65a59",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/consolidation.json": "cf7cd6a26587d9fb417382fbb18718ce8603c3584147521a1fb01846ef5f9966",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage2/H20.33.043_R/transform_graph.json": "4ba8f37f65cabbab3caa00b1795f7b20f95589efaa7d39fee74a40ef486247c2",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/ASYN/matched_rigid_y-036.0/fit.json": "c9f04ea0cc100d55d47d19a4638ec84573f741778d3a2e0a9370460eeb4cc6c2",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/ASYN/profiles.json": "3a31585bc85de9417b5f07a825e89b2cbaa821d1c0332121e9c5da4a27b25070",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/AT/matched_rigid_y-036.0/fit.json": "a7c86d992e7731ee843b5e5f423d7f597f262922cf69854e1480acd5da7e197f",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/AT/profiles.json": "07bca9d6bf6dccce0ae62c772d8e175c451f2176e966a2dbce4b6f7860fa0d33",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/GFAP/matched_od_only_y-036.5/fit.json": "fe74140cafedb4aab3d312ce89c91ba5ca5d3c64a09836e64c0c4bb751fbdd94",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/GFAP/matched_rigid_y-036.0/fit.json": "ba8f90e4cfa4ca10f948d2c309dc6cfa7ed51fcf6f39aa9022b4536c940deb46",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/GFAP/matched_rigid_y-036.5/fit.json": "d6be6df8b664be6cb6d8ecffe3f3db881dedf2941eac766afab3c2feb371fc5c",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/GFAP/profiles.json": "fde817b5cd19301339c0c30d4ff8df29c4649b1ae0ec7d4182f14d0a11ed0989",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/consolidation.json": "983d26123c044c56a482dea61a65c0fdee6b53a098e063f82de92713ead2e53a",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/scale_control.json": "79e688fa3c2615bf657558ee2a851bfc755e5aef3301d8a43b4959f3ed5764c0",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_L/transform_graph.json": "fe27791ac65eaf6516f532c39af57e3d854a0e704d5bce6ffe5f7cb048be6f54",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_R/AT/matched_rigid_y-040.5/fit.json": "951bee9a6b0e7ccbe047314932e35fa95048df7742445562208a55c3fd4ad5a5",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_R/AT/profiles.json": "5176690753dc390454bcfb619816903ba90084efe58b8f0b3f6d329d1f57a740",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_R/GFAP/matched_rigid_y-040.5/fit.json": "1c989d299558349ee9514c75f7b4350f9e0a22b49c6189045194ae2ba649dc5a",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_R/GFAP/profiles.json": "5eafb1da713a62e5d1d045999926f8fe3b1016011c50695f6adac82038b34dd6",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_R/I6/matched_rigid_y-040.5/fit.json": "483ca14a542775b3053f93886818856f93b90abfe24f5cd357bb34a34dc0fad7",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_R/I6/profiles.json": "9ae423a7c8ee827cb36940c12b190923b91554fba7c954d6b365ca4420b8e769",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_R/consolidation.json": "e6fda171df7f6f98e44a1a28886c334d72954ce204945a651755228abd184469",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.034_R/transform_graph.json": "71bc8f7daa1a82577364486425fa732b81adb7f008c6a18306c9e39d57eabd81",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/ASYN/matched_rigid_y-015.0/fit.json": "530913b85555cfd09b1df5ed09861cad20b691651dd7112fa84fb529e0e83598",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/ASYN/profiles.json": "3fe61196de3d1eae4a68a7ae9a5581e05579cf317b2ca958f0f8a503c6337368",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/AT/matched_rigid_y-014.0/fit.json": "abfd032fd745a1ddb47801c2517f876aedbe78574d860daee4d016636dfd75d2",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/AT/matched_rigid_y-016.0/fit.json": "5ae2263fe706c1dc4f6409c9d030498783538475eefc6f870157d2a983125afe",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/AT/profiles.json": "6978aee03375b2eff568fd159d683ed00c959d2c9d7f1333fd42a134b3fc3d1a",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/I6/matched_rigid_y-015.0/fit.json": "e9182a67c0f415b8e97a12584623e14b5cb843c795cbc107c10c4cc3d626f22d",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/I6/profiles.json": "763e3a46f420c2f68ecd92d95db8b85e2cc42c0ac1a1409801f061673e23e8c4",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/consolidation.json": "d4cc11afa8762214474f086cdae73a7be29405aa982a0fe6e2b638859c74fbc3",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/scale_control.json": "86e29c9b82c3bde8798fecb58efe46dc632d7b4bede4ba6d9447f7b8cbf44425",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_L/transform_graph.json": "ed215d8637259b12d110234652d9c306032d14e808926502b3646db51a37509b",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_R/ASYN/matched_rigid_y-014.5/fit.json": "3a66e4a589bdf9efd5ba3f903f650fbbf93464c30776fe591238cc1953d2825a",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_R/ASYN/profiles.json": "96d462448f487939f7503ff322ce201a12fe779df389a91be30254caaa248525",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_R/GFAP/matched_rigid_y-014.5/fit.json": "859aaf1dc1c58e7230e0c09a9b615f69bde1d9a4d01d8a775d96d4e68427bcd1",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_R/GFAP/profiles.json": "a11dea15371864c04fbb05862319b013a83d015e3a5049e0c5c721019026eefd",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_R/I6/matched_rigid_y-014.5/fit.json": "ee3015c8b9ab4b2d1d5801c014bfe77081b160f12b5d5c25e8b67414985bfff1",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_R/I6/profiles.json": "a8e81f766f92cb1892292ea32e5faa1fd160dd17886cfe84832c9f52ee0ddf57",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_R/consolidation.json": "dd925f6418a8d663b6fd43ec1ba3e570e14a98dc90e4ce5b099d581e352e263e",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage3/H20.33.043_R/transform_graph.json": "8ac57b66c2fdc2f3de654e8b5cffe6579b7c1b4a858c5ffc2d9678f792b0a61b",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage4/anatomical_crosswalk.csv": "7861f3987b0ed784f8aea69619d8c49163c2576defb9c5c9b52b8ed684052fa8",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage4/coordinate_integrity.json": "bf4e075b852b44c90dcb44056179ab1735ebda324a31b33a27eaab5754fa8043",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage4/numeric_frame_checks.json": "d2faaae8d80c5434394fd7863be3765a153950a8bf600371af84c67a192c325f",
+    "data/derivatives/sea-ad/qnp/hippocampus/stage4/section_halo_inventory.csv": "794a2e6d2dc260d0ea8ddcd2f06f33d5120d0182fdd7f8d37bf5c599fe569404",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/landmark_slab/profile_h1.0.csv": "6430dae70209527502aa9215b2d135f9da82f91e250781d6e321f61b0023a2c7",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/landmark_slab/profile_h1.5.csv": "a5aa43e17445408bd18f2ec404e8a8285bd21b5b07414e937f5cad077fd5cf81",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/landmark_slab/report.json": "6ec32cc18871c6c0f4088ddf001bbec2abbf6cac872e19ba24e7754bc918a21e",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/profile_500um.csv": "482a37983dfff6473d044cf6fb3cc760046c00f87c908e1812c234e2d9bceec3",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/profile_h1.0.csv": "22dc3f87b871cccaaf8f9f4a9adec330d54f8929f84bb3ec38b049c0ad1bf0e5",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/profile_h1.5.csv": "98e10c829a48043d06c220b8257a92de9d4c603b087f5f4aed277be492d4985c",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/region_prior__landmark_slab/candidates.json": "975cf819bf1510e72a458f5df5f3040941d5d48b4d270a6f7fab21bca86a25d5",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/region_prior__landmark_slab/profile_500um.csv": "aaa4e6523bfeb148e8b16f1f81979c98811cd0c5b732f4d7e6b5e557339b8896",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/region_prior__landmark_slab/profile_h1.0.csv": "30d86f9a2445af2a2922a8a763109b2eeb92adc2d0a9e3952d4db9659a5f82ad",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/region_prior__landmark_slab/profile_h1.5.csv": "9c63240d5b70dcd3923c6356a25aea8bc72f012ea76f47a02f18a9db58389ea3",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/region_prior__landmark_slab/report.json": "b59516d0721a494cd1bc3918ab16c064ec83d2b171dea1a3752d5e02c27273b8",
+    "results/registrations/qnp_H20.33.034_MTG_stacking/report.json": "c82142181b231f9cf336c87ca3e04963825cf9612141b50262057dd2cc735171",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/landmark_slab/profile_h1.0.csv": "5271550176e2553d84831720f4444d898e600bc51e19a86ba7928347c292fd78",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/landmark_slab/profile_h1.5.csv": "fa0018d38b88745f7b404327dd6cc85307f422be9d8e3cb31cbb6e4bdf9c3378",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/landmark_slab/report.json": "927a98ef40873680ec48080cb5911cd3589744e5eafbc887a773e033624227db",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/profile_500um.csv": "e09cb236ccc4006eb8f18efee8df783b17c44f4be5b7f3dd9e56b41ef4c5c319",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/profile_h1.0.csv": "c2e5fdcb5f4a6953dc29f1f2bbf5388853a5160f87f2caa3e52350998bd0b153",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/profile_h1.5.csv": "6e9d514ca7f31929cad4ab6239520799087ebdcf72f26ff9e05741d77c51415a",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/region_prior/profile_h1.0.csv": "d51ac7fe6e68fe2f0c3788a657391b78ba60fabe3e5a9f4d4a5c0f98f434866a",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/region_prior/profile_h1.5.csv": "7f391771b90301a93784aa45e176a484ac931438f67ac7097d2c10b366431a7f",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/region_prior/report.json": "a9d09331fed9826cffe9c217d7f4091acfff4f6a0d48a20fe59edc9996f8fdd9",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/region_prior__landmark_slab/candidates.json": "bdaab7ada7765cf40752fdc012af1af7bd66c69627930a20171577aefb234022",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/region_prior__landmark_slab/profile_500um.csv": "324c766625dbd17038a5e9b5b7ca5f7ef4ac06019a96bf26f15a79082987495d",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/region_prior__landmark_slab/profile_h1.0.csv": "faa42757ea0a27e4f4d807385e5a665bd6ac5420a93885c672fa9fd33f2f30bd",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/region_prior__landmark_slab/profile_h1.5.csv": "35db40b8b4ebb2b9a5091a1e2075816705b7865425a292b6ed0b4b01b7ad65d5",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/region_prior__landmark_slab/report.json": "405fe5001cb8a3e233d7dd9106d66d376a275fd886adecf0f6c8fd827e5a69ca",
+    "results/registrations/qnp_H20.33.043_MTG_stacking/report.json": "46ba1636f4678392e21f349826ec3a6873452975748793fd9c3cd567cd037af2"
+  }
+}
