@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -26,6 +25,7 @@ from preprocess.qnp_hippocampus import (
     split_reviewed_contact, transform_xy,
 )
 from preprocess.qnp_particles import gm_wm_membership, optical_density, read_slide, structural_feature, tissue_mask
+from section_mapping.regional_records import write_json
 
 PROJECT = Path(__file__).resolve().parents[2]
 REGION = "hippocampus-medial-entorhinal-cortex"
@@ -37,37 +37,30 @@ SCALES = {"dense": .25, "reference": .5, "compressed": 1.0}
 SIDE_COLORS = {"L": "#dd4466", "R": "#008db6", None: "#f3ae40"}
 
 
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(value, indent=2, allow_nan=False) + "\n"
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
-        stream.write(payload)
-    Path(stream.name).replace(path)
-
-
-def inventory(acquire=False):
+def inventory(acquire=False, *, donors=DONORS, region=REGION, project=PROJECT):
     """Use the cached SEA-AD object inventory and existing verified downloader."""
     from qnp.download import BUCKET, download_one, plan
 
-    with (RAW_ROOT / "manifest.csv").open() as stream:
-        objects = [row for row in csv.DictReader(stream) if row["key"].split("/")[:2]
-                   in [[REGION, donor] for donor in DONORS]]
+    raw = Path(project) / RAW_ROOT
+    specimens = {(region, donor) for donor in donors}
+    with (raw / "manifest.csv").open() as stream:
+        objects = [row for row in csv.DictReader(stream) if tuple(row["key"].split("/")[:2]) in specimens]
     for row in objects:
         row["size_bytes"] = int(row["size_bytes"])
         row["used_for_preprocessing"] = Path(row["key"]).suffix in {".svs", ".annotations", ".csv"}
-        item = plan(row, PROJECT) if row["used_for_preprocessing"] else None
+        item = plan(row, project) if row["used_for_preprocessing"] else None
         relative = Path(*row["key"].split("/")[:2], *row["key"].split("/")[3:])
-        row["local_path"] = str(RAW_ROOT / relative)
+        row["local_path"] = str(RAW_ROOT / relative if project == PROJECT else raw / relative)
         row["source_url"] = BUCKET + row["key"]
-        row["present_and_size_verified"] = ((RAW_ROOT / relative).exists()
-                                            and (RAW_ROOT / relative).stat().st_size == row["size_bytes"])
+        row["present_and_size_verified"] = ((raw / relative).exists()
+                                            and (raw / relative).stat().st_size == row["size_bytes"])
         if acquire and item is not None and item.action == "download":
             row["download"] = item
     downloads = [row.pop("download") for row in objects if "download" in row]
     if downloads:
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(lambda item: download_one(item, BUCKET), downloads))
-        return inventory()
+        return inventory(donors=donors, region=region, project=project)
     return objects
 
 
@@ -166,7 +159,8 @@ def section_qc(path, identifier, rgb, mask, p_wm, categories, annotations, px_mm
     save_figure(fig, path)
 
 
-def process_slide(path, annotation_paths, config):
+def process_slide(path, annotation_paths, config, *, derivatives=DERIVATIVES,
+                  qc=QC_ROOT, region=REGION):
     from qnp.montage import ROTATE_180
     from wsi_pipeline.segmentation.component_qc import label_components_left_to_right
 
@@ -174,7 +168,7 @@ def process_slide(path, annotation_paths, config):
     review = config.get("slide_review", {}).get(path.stem, {})
     shape = slide.rgb.shape[:2]
     matrix = crop_transform(slide.baseline_shape, shape)
-    rotated_halo = (REGION, path.stem) in ROTATE_180
+    rotated_halo = review.get("halo_rotation_180", (region, path.stem) in ROTATE_180)
     halo_to_native = halo_to_native_baseline(slide.baseline_shape, rotated_halo)
     polygons = halo_polygons(annotation_paths)
     annotations = rasterize(polygons, shape, matrix @ halo_to_native)
@@ -203,8 +197,8 @@ def process_slide(path, annotation_paths, config):
     white, membership = gm_wm_membership(feature, mask, settings["wm_high"], config["membership_softness"],
                                          config["membership_edge_exclusion_um"] / 1000 / mean_pitch)
     del feature
-    section_dir = DERIVATIVES / slide.donor / path.stem
-    figure_dir = QC_ROOT / slide.donor
+    section_dir = derivatives / slide.donor / path.stem
+    figure_dir = qc / slide.donor
     section_dir.mkdir(parents=True, exist_ok=True)
 
     fig, axs = plt.subplots(1, 3, figsize=(17, 6), layout="constrained")
@@ -331,7 +325,7 @@ def process_slide(path, annotation_paths, config):
             axs[index].text(.5, .5, f"{side} unresolved\nSee unassigned tissue crops", ha="center", va="center")
     legend(fig, {name.split("-")[0] for name in annotations})
     save_figure(fig, figure_dir / f"{path.stem}_separation.png")
-    record = {**slide.describe(), "region": REGION, "public_section_identifier": path.stem,
+    record = {**slide.describe(), "region": region, "public_section_identifier": path.stem,
               "independent_serial_section_number": None, "annotation_files": list(map(str, annotation_paths)),
               "annotation_coordinate_space": "Aperio level-0 pixel grid rotated 180 degrees relative to native WSI"
                                              if rotated_halo else "native Aperio level-0 WSI pixels, x right, y down",

@@ -1,0 +1,63 @@
+defaults:
+  project_config: project_config.yaml
+  device: cuda
+regions:
+  mtg:
+    adapter: mtg
+    acquisition_region: middle-temporal-gyrus
+    priors: [region_prior, landmark_slab]
+    model_from_registration: ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_A
+  hippocampus:
+    adapter: hippocampus
+    acquisition_region: hippocampus-medial-entorhinal-cortex
+    preparation_config: configs/qnp_hippocampus.yaml
+    fitting_config: configs/qnp_hippocampus_stage2.yaml
+    atlas_root: data/derivatives/sea-ad/qnp/hippocampus/atlas
+    display_context: full_brodmann
+    fitting_support: formation
+    alignment_reference: NEUN
+jobs:
+  H20.33.034_MTG:
+    region: mtg
+    donor: H20.33.034
+  H20.33.043_MTG:
+    region: mtg
+    donor: H20.33.043
+  H20.33.034_hip_L:
+    region: hippocampus
+    donor: H20.33.034
+    hemisphere: L
+    localization_stains: [GFAP, AT, ASYN]
+    slides: &slides_034
+      NEUN: H20.33.034-A12-NEUN
+      LFB: H20.33.034-A12-LFB
+      AT: H20.33.034-A12-AT
+      ASYN: H20.33.034-A12-ASYN
+      I6: H20.33.034-A12-I6
+      GFAP: H20.33.034-A12-GFAP
+  H20.33.034_hip_R:
+    region: hippocampus
+    donor: H20.33.034
+    hemisphere: R
+    localization_stains: [AT, GFAP, I6]
+    slides: *slides_034
+  H20.33.043_hip_L:
+    region: hippocampus
+    donor: H20.33.043
+    hemisphere: L
+    fitting_support: formation_and_ec
+    localization_stains: [AT, I6, ASYN]
+    slides: &slides_043
+      NEUN: H20.33.043-A12-NEUN
+      LFB: H20.33.043-A12-LFB
+      AT: H20.33.043-A12-AT
+      ASYN: H20.33.043-A12-ASYN
+      I6: H20.33.043-A12-I6
+      GFAP: H20.33.043-A12-GFAP
+  H20.33.043_hip_R:
+    region: hippocampus
+    donor: H20.33.043
+    hemisphere: R
+    fitting_support: formation_and_ec
+    localization_stains: [GFAP, I6, ASYN]
+    slides: *slides_043

@@ -25,14 +25,15 @@ MODE_COLORS = {"independent": "#777777", "fixed": "#0072b2", "narrow": "#b96000"
 
 
 class ReviewAtlas(AtlasFigures):
-    def __init__(self, job):
+    def __init__(self, job, depth=None):
         super().__init__(job)
         self.palette = .29 * self.palette + .71 * np.mean(self.palette, axis=1, keepdims=True)
         self.palette = .35 * self.palette + .65 * np.array([1., 1., 1.])
         for code, color in ATLAS_COLORS.items():
             if code in job.codes:
                 self.palette[np.searchsorted(self.codes, code)] = to_rgb(color)
-        _, depth, _ = ANCHORS[job.donor, job.side]
+        if depth is None:
+            _, depth, _ = ANCHORS[job.donor, job.side]
         i, k = np.nonzero(np.isin(job.restricted[:, job.plane_index(depth), :], job.hip))
         x = job.axes[0][i].mean()
         z = job.axes[2][k].mean() - (5. if job.context else 0.)

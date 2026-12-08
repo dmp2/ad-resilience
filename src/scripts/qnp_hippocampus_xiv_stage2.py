@@ -8,10 +8,9 @@ import json
 import numpy as np
 import torch
 
-from prepare_qnp_hippocampus import DERIVATIVES, write_json
+from prepare_qnp_hippocampus import write_json
 from preprocess.xmodmap_compat import load_xmodmap
 from qnp_hippocampus_stage1_qc import loaded
-from reconcile_qnp_hippocampus import OUTPUT as STAGE1
 from scripts import framework_script_AtlasToSectionCrossModalBoundary as driver
 from section_mapping.alignment import FootprintScorer, Similarity2D, compose, similarity_lsq
 from section_mapping.atlas import plane_metadata, voxel_labels
@@ -194,13 +193,12 @@ class NativeFit:
 
     @staticmethod
     def transport_halo_for(job, stain, inverse, y, destination):
-        slide = f"{job.donor}-A12-{stain}"
-        stem = DERIVATIVES / job.donor / slide / f"{slide}_{job.side}"
+        stem = job.crop_path(stain)
         path = stem.with_name(stem.name + "_annotations.json")
         if not path.exists():
             return {}
         data = json.loads(path.read_text())
-        native = loaded(STAGE1 / "sections" / stem.name / "native_features.npz")
+        native = loaded(job.particles / "sections" / stem.name / "native_features.npz")
         px_y, px_x = native["pixel_to_mm"][:2, :2].sum(0)
         entries = [(name, ring, np.asarray(ring["xy"]) * [px_x, px_y])
                    for name, rings in data["annotations"].items() for ring in rings]
