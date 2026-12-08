@@ -1,0 +1,1747 @@
+---
+title: "SEA-AD anatomical and cellular substrates of cognitive resilience"
+subtitle: "Notebook 08 — supplementary record: measurement audit, anatomical correspondence, every model, validation and exports"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+This document is the computational record of notebook 08. It audits the anatomical measurements,
+builds the anatomical correspondence, defines the morphological representations, fits every model,
+writes every export and the report bundle `nb08_report_bundle.rds`, which the main report
+(`08_seaad_anatomical_resilience.qmd`) reads. Render order: **08s → 08**.
+
+Notebook 08 asks which anatomical and cellular properties distinguish donors whose cognition
+differs at comparable measured pathology. It reuses the notebook 06 estimators and the notebook 07
+data assembly unchanged, and adds `R/seaad_anatomy.R`.
+
+::: {.callout-note}
+## Scientific strategy decision (2026-12-03, after notebook 08 was first built)
+
+The hierarchy of anatomical measurements was revised after the first build. This is a subsequent
+strategy decision, not an originally prespecified analysis:
+
+- **Primary:** absolute regional MRI volumes, fresh brain weight, the provider hemisphere totals
+  and the sampled cerebral hemisphere volume, QNP NeuN density, nucleus density, NeuN-positive cell
+  profile area, laminar and subfield morphometry, and prespecified combinations of absolute volumes.
+- **Supplementary sensitivity:** the allometric relative profile (Representation C). It was
+  introduced only because intracranial volume is not released and is not part of the governing
+  hypothesis. Its completed analyses are kept, unchanged, and are not developed further.
+- Regional volumes are not normalized by current brain weight or hemisphere volume in primary
+  analyses. Log transforms and feature-wise standardization across donors are not anatomical
+  normalization and remain in use.
+
+Every number, model specification and export written before the decision is preserved; the
+mapping of each result to its tier is exported as `anatomical_result_hierarchy.csv` (Section 15).
+:::
+
+```{r}
+#| label: setup
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(readxl)
+  library(knitr)
+  library(cowplot)
+  library(scales)
+  library(parallel)
+})
+find_root <- function(p = getwd()) {
+  while (!dir.exists(file.path(p, ".git"))) {
+    if (identical(dirname(p), p)) stop("project root not found")
+    p <- dirname(p)
+  }
+  p
+}
+PROJECT_ROOT <- find_root()
+for (f in c("seaad_explore.R", "seaad_resilience.R", "seaad_resilience_plots.R", "seaad_molecular.R", "seaad_anatomy.R")) {
+  source(file.path(PROJECT_ROOT, "R", f))
+}
+theme_set(theme_fig())
+paths <- seaad_paths(PROJECT_ROOT)
+omics <- seaad_omics_paths(PROJECT_ROOT)
+mp    <- mr_paths(PROJECT_ROOT)
+ap    <- an_paths(PROJECT_ROOT)
+
+FIG_DIR   <- file.path(PROJECT_ROOT, "results", "analysis", "figures", "08_anatomical", "supplement")
+TAB_DIR   <- file.path(PROJECT_ROOT, "results", "analysis", "tables", "08_anatomical")
+OUT_DIR   <- ap$out_dir
+CACHE_DIR <- file.path(PROJECT_ROOT, "results", "analysis", "cache", "08_anatomical")
+for (d in c(FIG_DIR, TAB_DIR, OUT_DIR, CACHE_DIR)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+
+NB07_TABLE <- file.path(ap$nb07_dir, "donor_region_integrity_table.csv")
+NB08_INPUTS <- c(paths$donor_metadata, paths$specimen_index, paths$cognition, paths$qnp_2026, omics$cps_by_region,
+                 paths$mri_volumetrics, paths$imaging_availability, mp$pathway_scores, mp$coverage, mp$abundances, mp$audit,
+                 mp$taxonomy, NB07_TABLE, file.path(ap$nb06_dir, "donor_resilience_registry.csv"),
+                 file.path(mp$molecular_dir, c("neuronal_pathway_scores.csv.gz", "neuronal_per_nucleus_expression.csv.gz",
+                                               "merfish_mtg_donor_subclass_fractions.csv")))
+stopifnot("every input exists" = all(file.exists(NB08_INPUTS)))
+NB08_INPUT_MD5 <- tools::md5sum(NB08_INPUTS)
+HELPERS <- file.path(PROJECT_ROOT, "R", c("seaad_resilience.R", "seaad_molecular.R", "seaad_anatomy.R"))
+HELPER_MD5 <- tools::md5sum(HELPERS)
+
+N_CORES <- max(1L, min(10L, parallel::detectCores() - 2L))
+par_map <- function(X, FUN) {
+  out <- parallel::mclapply(X, FUN, mc.cores = N_CORES, mc.preschedule = FALSE)
+  bad <- vapply(out, inherits, logical(1), "try-error")
+  if (any(bad)) stop("parallel task failed: ", as.character(out[[which(bad)[1]]]))
+  out
+}
+CACHE_KEY <- paste(c(unname(NB08_INPUT_MD5), unname(HELPER_MD5)), collapse = "|")
+cached <- function(name, expr, params = "") {
+  f <- file.path(CACHE_DIR, paste0(name, ".rds"))
+  key <- paste(CACHE_KEY, params, sep = "#")
+  if (file.exists(f)) { x <- readRDS(f); if (identical(x$key, key)) return(x$value) }
+  v <- force(expr); saveRDS(list(key = key, value = v), f); v
+}
+options(knitr.kable.NA = "–")
+show_table <- function(x, caption = NULL, digits = 2, align = NULL)
+  kable(x, caption = caption, digits = digits, align = align, format.args = list(big.mark = ""))
+CLAIMS <- tibble(section = character(), claim = character(), holds = logical())
+claim <- function(section, ...) {
+  x <- list(...)
+  for (nm in names(x)) CLAIMS <<- bind_rows(CLAIMS, tibble(section = section, claim = nm, holds = isTRUE(x[[nm]])))
+  invisible(all(vapply(x, isTRUE, logical(1))))
+}
+CV_K <- 5; CV_REPEATS <- 10; B_BOOT <- AN_B_BOOT
+FOUNDATIONAL <- c(casi = "Last CASI", mem_level = "Memory level", exf_level = "Executive level",
+                  lan_level = "Language level", vsp_level = "Visuospatial level (limited)")
+OUT_LAB <- c(FOUNDATIONAL, common3_level = "Common (3 domains)", contrast_mem = "Memory contrast",
+             contrast_exf = "Executive contrast", contrast_lan = "Language contrast", casi_logit = "Last CASI (logit)")
+pct <- function(b) 100 * (exp(b) - 1)          # ln-scale coefficient -> % volume
+pct10 <- function(b) 100 * (10^b - 1)          # log10-scale coefficient -> % of the measure
+```
+
+# 1. Foundation: frozen notebooks 06 and 07
+
+Notebooks 06 and 07 are frozen. Their code, reports and exports are verified against their
+snapshots before anything else runs; notebook 08 writes only to its own directories
+(`data/derivatives/sea-ad/anatomical_resilience/`, `results/analysis/{figures,tables,cache}/08_anatomical/`).
+
+```{r}
+#| label: foundation
+chk <- function(snap) {
+  m <- read_table(snap, col_names = c("md5", "file"), show_col_types = FALSE)
+  m %>% mutate(current = unname(tools::md5sum(file.path(PROJECT_ROOT, file))), unchanged = md5 == current)
+}
+f06 <- chk(file.path(ap$frozen_dir, "nb06_foundation_20261202", "MD5SUMS.txt")) %>% mutate(snapshot = "nb06_foundation_20261202")
+f07 <- chk(file.path(ap$frozen_dir, "nb07_final_20261203", "MD5SUMS.txt")) %>% mutate(snapshot = "nb07_final_20261203")
+foundation <- bind_rows(f06, f07)
+stopifnot("notebook 06 and 07 code, reports and exports are unchanged since their freeze" = all(foundation$unchanged))
+foundation %>% count(snapshot, unchanged) %>% show_table(caption = "Frozen snapshots: every file verified unchanged.")
+```
+
+**Inherited table audit.** Notebook 07 handed over
+`molecular_resilience/donor_region_integrity_table.csv` (one row per donor × core region). It is
+read here, not modified.
+
+```{r}
+#| label: inherited-audit
+it <- read_csv(NB07_TABLE, show_col_types = FALSE)
+it_audit <- it %>% group_by(region) %>%
+  summarise(donors = n_distinct(donor_id), mri_nonmissing = sum(!is.na(mri_volume_mm3)),
+            neun_density = sum(!is.na(integrity_neun_log10_density)), neun_cell_area = sum(!is.na(morph_neun_log10_soma_area)),
+            nucleus_area = sum(!is.na(morph_log10_nucleus_area)), subca1_share = sum(!is.na(comp_clr_SubCA1)),
+            ecit_share = sum(!is.na(comp_clr_ECIT)), neuronal_state = sum(if_any(starts_with("neuronal_state_"), ~ !is.na(.x))),
+            mg4 = sum(!is.na(state_micro_MG4)), .groups = "drop")
+stopifnot("integrity table: one row per donor x core region" = !anyDuplicated(it[c("donor_id", "region")]))
+claim("1", "the notebook 07 MRI column is empty in every row (left + right summed; one hemisphere released)" = all(is.na(it$mri_volume_mm3)),
+      "the notebook 07 table carries no hippocampal subfield, layer or hemisphere grain" = !any(c("compartment", "hemisphere", "layer") %in% names(it)))
+it_audit %>% show_table(caption = "Notebook 07 integrity table: non-missing donors per column family. The MRI column is empty (see text); the 'soma area' column is the released mean NeuN-positive cell profile area.")
+```
+
+Three facts about the inherited table shape notebook 08:
+
+- `mri_volume_mm3` is missing in every row. Notebook 07 summed left and right ROI volumes, but
+  the release gives one hemisphere per donor (Section 2.1), so every sum is NA. The release
+  values are also cm³ (mL), not mm³. Notebook 08 rebuilds the MRI table from the release; the
+  notebook 07 file is left as frozen.
+- `morph_neun_log10_soma_area` is the released *average NeuN positive cell area*: a 2-D
+  segmented NeuN-positive object (cytoplasm and nucleus), not a soma volume. Notebook 08 calls
+  it *NeuN-positive cell profile area*.
+- The table keeps grey-matter aggregates only. Hippocampal subfields, hemispheres and cortical
+  layers are read here from the QNP workbook.
+
+# 2. Measurement audit
+
+```{r}
+#| label: assemble
+A <- cached("assembled", mr_assemble(PROJECT_ROOT, paths, omics))
+dm <- read_excel(paths$donor_metadata, guess_max = 1e5)
+bw <- dm %>% transmute(donor_id = `Donor ID`, brain_weight_raw = as.character(`Fresh Brain Weight`),
+                       brain_weight_g = suppressWarnings(as.numeric(`Fresh Brain Weight`)),
+                       ex_vivo_imaging = `Ex Vivo Imaging`)
+mri <- an_mri_long(paths$mri_volumetrics)
+mdict <- an_mri_dictionary(mri)
+G <- an_global_magnitude(mri, A$donors, bw %>% select(donor_id, brain_weight_g))
+micro <- an_micro_long(paths$qnp_2026)
+gm_keys <- mdict$key[mdict$profile_set]
+ids_all <- A$donors$donor_id
+# donor table: covariates, progression, co-pathology, global magnitudes, imaged hemisphere
+D <- A$donors %>%
+  select(donor_id, cohort, is_act, age, sex, male, education, casi, casi_interval, cog_status, adnc, braak_num,
+         late, late_2_3, arteriolo_severe, lbd_limbic_neo, severe, gp, cg, ga, e4_alleles, starts_with("lp_")) %>%
+  left_join(G, by = "donor_id") %>% left_join(bw %>% select(donor_id, ex_vivo_imaging), by = "donor_id") %>%
+  mutate(has_mri = !is.na(mri_hemisphere), right = as.numeric(mri_hemisphere == "Right"),
+         log_bw = log(brain_weight_g), log_cereb = log(cerebral_hemisphere_cm3),
+         log_cortex = log(cortex_hemisphere_cm3), log_wm = log(cerebral_wm_hemisphere_cm3))
+# MRI matrices: primary = QC-flagged labels removed; sensitivity = only zero volumes removed
+LVp <- an_mri_matrix(mri %>% mutate(log_volume = if_else(qc_flag, NA_real_, log_volume)), ids_all, mdict$key)
+LVs <- an_mri_matrix(mri, ids_all, mdict$key)
+Vraw <- an_mri_matrix(mri %>% mutate(log_volume = volume_cm3), ids_all, mdict$key)   # raw cm3 (for part-whole)
+LR <- sapply(gm_keys, function(k) an_log_rest(D$cerebral_hemisphere_cm3, log(pmax(Vraw[, k], 1e-9))))
+rownames(LR) <- ids_all
+# local pathology (notebook 07 analysis scale: log10 % area + fixed offset; released Local PS)
+QF <- function(f) mr_matrix(A$long, ids_all, f)[, 1]
+stopifnot("donor table: 84 donors, one row each" = nrow(D) == 84L && !anyDuplicated(D$donor_id),
+          "matrices are aligned to the donor table" = identical(rownames(LVp), D$donor_id) && identical(rownames(LR), D$donor_id))
+```
+
+## 2.1 Macroscopic anatomy: postmortem MRI volumetrics
+
+```{r}
+#| label: mri-audit
+mri_raw <- read_excel(paths$mri_volumetrics)
+mri_names <- names(mri_raw)
+icv_like <- str_subset(mri_names, regex("intracranial|eTIV|ICV|total brain|brain ?seg|ventric|CSF|cerebell|brain.?stem|supratentorial", ignore_case = TRUE))
+don_mri <- D %>% filter(has_mri)
+hier <- G %>% filter(!is.na(mri_hemisphere)) %>%
+  mutate(cortex_minus_parcels = cortex_hemisphere_cm3 - cortical_parcel_sum_cm3)
+wm_parc <- mri %>% filter(tissue == "wm_parcel") %>% group_by(donor_id) %>% summarise(wm_parcels = sum(volume_cm3), .groups = "drop")
+hier <- hier %>% left_join(wm_parc, by = "donor_id") %>% mutate(wm_minus_parcels = cerebral_wm_hemisphere_cm3 - wm_parcels)
+mri_audit <- tribble(
+  ~Item, ~Finding,
+  "Donors in the release / with any value", sprintf("%d / %d", nrow(mri_raw), nrow(don_mri)),
+  "ACT / ADRC donors with values", sprintf("%d / %d", sum(don_mri$cohort == "ACT"), sum(don_mri$cohort != "ACT")),
+  "Hemisphere released", sprintf("one per donor: left %d, right %d (left %d / right %d among ACT)", sum(don_mri$mri_hemisphere == "Left"),
+                                  sum(don_mri$mri_hemisphere == "Right"), sum(don_mri$mri_hemisphere == "Left" & don_mri$is_act),
+                                  sum(don_mri$mri_hemisphere == "Right" & don_mri$is_act)),
+  "Labels per hemisphere", sprintf("%d: %d cortical parcels, %d juxtacortical WM parcels, %d subcortical grey labels, hemisphere cortex, hemisphere cerebral WM",
+                                    n_distinct(mri$key), sum(mdict$tissue == "cortical_parcel"), sum(mdict$tissue == "wm_parcel"), sum(mdict$tissue == "subcortical_gm")),
+  "Nomenclature", "FreeSurfer-style names (aseg subcortical; aparc Desikan-Killiany cortex, 33 of 34 parcels: banks of the STS absent; wmparc WM). Pipeline, version and QC not released.",
+  "Units", sprintf("not stated; magnitudes are cm3 (mL): hemisphere cortex median %.0f, hippocampus median %.2f", median(G$cortex_hemisphere_cm3, na.rm = TRUE),
+                   median(exp(LVs[, "sub_hippocampus"]), na.rm = TRUE)),
+  "Intracranial / total-brain / ventricle / CSF / cerebellum / brainstem labels", if (length(icv_like)) paste(icv_like, collapse = "; ") else "none released",
+  "Hierarchy: hemisphere cortex - sum of cortical parcels", sprintf("median %.2f cm3 (range %.2f to %.2f): parcels nest inside the hemisphere total", median(hier$cortex_minus_parcels), min(hier$cortex_minus_parcels), max(hier$cortex_minus_parcels)),
+  "Hierarchy: hemisphere cerebral WM - sum of WM parcels", sprintf("median %.1f cm3: WM parcels are a juxtacortical subset of cerebral WM", median(hier$wm_minus_parcels)),
+  "Acquisition condition", sprintf("not released (no date, field strength, fixation state). Donor metadata 'Ex Vivo Imaging' = Yes for %d of 84 donors and for %d of the %d MRI donors; single-hemisphere volumes are consistent with an ex vivo hemisphere acquisition, which the release does not document.",
+                                   sum(bw$ex_vivo_imaging == "Yes", na.rm = TRUE), sum(don_mri$ex_vivo_imaging == "Yes"), nrow(don_mri)),
+  "Antemortem imaging", "counts of mostly clinical scans only; no images or quantifications available to SEA-AD (imaging-availability README)",
+  "QC-flagged labels (|robust z| > 4 on log scale, or 0 cm3)", sprintf("%d of %d donor-label values (%d donors); %d exactly 0 cm3", sum(mri$qc_flag), nrow(mri), n_distinct(mri$donor_id[mri$qc_flag]), sum(mri$volume_cm3 == 0)),
+  "Fresh brain weight (donor metadata)", sprintf("%d of 84 donors (%s g, median %.0f); whole brain at removal; provider-released", sum(!is.na(bw$brain_weight_g)),
+                                                  paste(range(bw$brain_weight_g, na.rm = TRUE), collapse = "-"), median(bw$brain_weight_g, na.rm = TRUE))
+)
+claim("2.1", "no intracranial, total-brain, ventricular or CSF volume is released" = length(icv_like) == 0,
+      "exactly one hemisphere per MRI donor" = !anyDuplicated(mri %>% distinct(donor_id, hemisphere) %>% pull(donor_id)),
+      "the MRI cohort is 79 donors (64 ACT)" = nrow(don_mri) == 79 && sum(don_mri$is_act) == 64,
+      "cortical parcels nest within the hemisphere cortex total (median difference within 0-2 cm3)" = between(median(hier$cortex_minus_parcels), 0, 2))
+mri_audit %>% show_table(caption = "Postmortem MRI volumetric release: what it contains and what it does not.")
+```
+
+```{r}
+#| label: mri-qc
+mri %>% filter(qc_flag, tissue != "wm_parcel") %>% left_join(mdict %>% select(key, display), by = "key") %>%
+  transmute(donor_id, hemisphere, label = display, volume_cm3, robust_z = round(robust_z, 1)) %>% arrange(label) %>%
+  show_table(caption = "QC-flagged grey-matter labels (excluded from primary regional models; included in a sensitivity). WM parcel flags are in the export.")
+```
+
+The flagged values are concentrated in a few donors (lateral temporal and cingulate labels, and
+one donor with a 0.03 cm³ entorhinal and 0 cm³ parahippocampal label). They are
+excluded from the primary regional models and re-included (except exact zeros) as a
+sensitivity. Global magnitudes are sums over all labels and are not affected materially.
+
+## 2.2 Global anatomical measurements
+
+```{r}
+#| label: global-audit
+gm_ok <- D %>% filter(has_mri, !is.na(brain_weight_g))
+bw_fit <- lm(log_cereb ~ log_bw + right + male, data = gm_ok)
+glob_cor <- tibble(
+  pair = c("cerebral hemisphere vs brain weight", "hemisphere cortex vs brain weight", "hemisphere cerebral WM vs brain weight", "hemisphere cortex vs hemisphere cerebral WM"),
+  r = c(cor(gm_ok$log_cereb, gm_ok$log_bw), cor(gm_ok$log_cortex, gm_ok$log_bw), cor(gm_ok$log_wm, gm_ok$log_bw), cor(gm_ok$log_cortex, gm_ok$log_wm)),
+  n = nrow(gm_ok))
+hemi_diff <- broom::tidy(lm(log_cereb ~ right, data = D %>% filter(has_mri))) %>% filter(term == "right")
+claim("2.2", "MRI cerebral hemisphere volume and fresh brain weight agree (r > 0.7)" = glob_cor$r[1] > 0.7,
+      "left- and right-imaged donors do not differ in cerebral hemisphere volume (p > 0.05)" = hemi_diff$p.value > 0.05)
+glob_cor %>% show_table(caption = sprintf("Agreement of the global measures (log scale; donors with both). Allometric slope of MRI cerebral hemisphere on brain weight: %.2f (adjusting hemisphere and sex).", coef(bw_fit)["log_bw"]))
+```
+
+Two global measures are available, and neither is intracranial volume:
+
+- **Fresh brain weight** (provider; 83 donors) is a whole-brain terminal measure, including
+  cerebellum and brainstem.
+- **Sampled cerebral hemisphere volume** (MRI; 79 donors) is the sum of the disjoint labels of
+  the imaged hemisphere: hemisphere cortex, cerebral WM and the seven subcortical grey labels.
+  It is not total brain volume.
+
+Both are terminal: each combines premorbid head and brain size, aging, disease-associated tissue
+loss and postmortem measurement conditions.
+
+## 2.3 Microscopic anatomy: QNP morphometry
+
+```{r}
+#| label: micro-audit
+mdict_micro <- an_micro_dictionary()
+micro_inv <- micro %>% group_by(grain, region, measure) %>%
+  summarise(donors = n_distinct(donor_id), observations = n(), compartments = paste(sort(unique(compartment)), collapse = " "),
+            hemispheres = paste(sort(unique(hemisphere)), collapse = "/"), qc_flagged = sum(qc_flag),
+            .groups = "drop") %>% left_join(mdict_micro %>% select(measure, term, unit_analysis), by = "measure")
+micro_inv %>% filter(grain == "grey matter") %>% select(region, term, unit_analysis, donors, qc_flagged) %>%
+  pivot_wider(id_cols = c(term, unit_analysis), names_from = region, values_from = donors) %>%
+  show_table(caption = "Grey-matter morphometry (multi-region sheet): donors per region and measure.")
+micro_inv %>% filter(grain != "grey matter") %>% select(grain, region, term, compartments, hemispheres, donors, observations, qc_flagged) %>%
+  show_table(caption = "Compartment-resolved morphometry: hippocampal subfields and entorhinal compartments (left / right), cortical layers (MTG, DFC), and MTG layer shares of the analysed section area.")
+mdict_micro %>% select(measure, release_column, term, unit_analysis, kind, favourable_direction) %>%
+  show_table(caption = "Microscopic measures: release column, the term used here, and the analysis unit.")
+```
+
+Units follow from the release. *Area analyzed* is in µm² (MTG grey matter ≈ 85 mm²), and every
+"per area" density equals count / area analyzed, i.e. per µm² of a 5-µm section. Densities are
+reported here per mm². They are 2-D profile densities, not neuronal numbers.
+
+```{r}
+#| label: micro-qc
+neun_qc <- micro %>% filter(grain == "grey matter", measure == "neun_density") %>%
+  summarise(flagged = sum(qc_flag), flagged_floor = sum(qc_flag & neun_floor_donor), donors_flagged = n_distinct(donor_id[qc_flag]),
+            min_ratio = min(10^(value - median(value))))
+claim("2.3", "NeuN density has low outliers beyond the two NeuN-floor donors" = neun_qc$flagged > neun_qc$flagged_floor)
+micro %>% filter(qc_flag, grain == "grey matter") %>%
+  transmute(donor_id, region, measure, raw_scaled = signif(raw_scaled, 3), robust_z = round(robust_z, 1), neun_floor_donor) %>%
+  arrange(measure, region) %>% show_table(caption = "QC-flagged grey-matter morphometry values (|robust z| > 4 within measure x region). Excluded from primary models; included in a sensitivity.")
+```
+
+The NeuN density outliers lie up to `r round(1 / neun_qc$min_ratio)`-fold below the regional
+median. They include, but extend beyond, the two notebook 05 NeuN-floor donors. A fall of this
+size within one region is more consistent with immunostaining or segmentation failure than with
+neuronal loss, but the release cannot separate the two. The primary models therefore exclude
+values with |robust z| > 4, and a sensitivity analysis includes them.
+
+## 2.4 Composition and molecular measurements (inventory only)
+
+```{r}
+#| label: molecular-inventory
+nn <- read_csv(file.path(mp$molecular_dir, "neuronal_per_nucleus_expression.csv.gz"), show_col_types = FALSE)
+mer <- read_csv(file.path(mp$molecular_dir, "merfish_mtg_donor_subclass_fractions.csv"), show_col_types = FALSE)
+mol_inv <- bind_rows(
+  it %>% pivot_longer(c(starts_with("comp_clr_"), starts_with("neuronal_state_"), starts_with("state_")), names_to = "column") %>%
+    filter(!is.na(value)) %>%
+    mutate(family = case_when(str_starts(column, "comp_") ~ "neuronal composition (captured-nucleus CLR share)",
+                              str_starts(column, "neuronal_state_") ~ "neuronal molecular state (relative expression)",
+                              TRUE ~ "glial molecular state (relative expression)"),
+           population = str_remove(str_remove(column, "^(comp_clr_|neuronal_state_|state_)"), "_(oxphos|synapse_maintenance|proteasome|cyto_translation|MG4|cholesterol|ensheathment)$")) %>%
+    group_by(family, region, population) %>% summarise(donors = n_distinct(donor_id), .groups = "drop"),
+  nn %>% { if ("donor_id" %in% names(.)) . else rename(., donor_id = 1) } %>%
+    transmute(donor_id, region = .data[[intersect(c("region", "brain_region"), names(nn))[1]]],
+              population = .data[[intersect(c("population", "subclass"), names(nn))[1]]]) %>%
+    group_by(region, population) %>% summarise(donors = n_distinct(donor_id), .groups = "drop") %>%
+    mutate(family = "neuronal transcript yield per captured nucleus"),
+  tibble(family = "MERFISH MTG cell-type fractions", region = "MTG", population = "all subclasses", donors = n_distinct(mer$donor_id)))
+mol_inv %>% arrange(family, region, population) %>%
+  show_table(caption = "Composition and molecular measurements available for later interpretation (not anatomy; not entered as anatomical predictors here).")
+```
+
+These are carried for interpretation and for notebook 09. Captured-nucleus shares are relative
+proportions, not neuronal abundance. Pathway scores are relative expression within a
+population; they say nothing about how many such neurons remain.
+
+## 2.5 Anatomical measurement dictionary
+
+```{r}
+#| label: dictionary
+meas_dict <- bind_rows(
+  mdict %>% transmute(measure_id = paste0("mri|", key), family = "macroscopic: MRI label volume", term = paste(display, "volume"),
+                      source = "sea-ad_cohort_mri_volumetrics.xlsx", release_label = paste("<Left|Right>", label, "Volume"), unit = "cm3",
+                      analysis_scale = "natural log cm3", grain = "donor x label (one hemisphere)", tissue, lobe, parent, profile_set,
+                      donors = map_int(key, ~ sum(!is.na(LVs[, .x]))), notes = nomenclature),
+  tribble(~measure_id, ~family, ~term, ~source, ~release_label, ~unit, ~analysis_scale, ~grain, ~notes,
+          "global|brain_weight_g", "macroscopic: global", "fresh brain weight", "donor metadata", "Fresh Brain Weight", "g", "natural log g", "donor (whole brain)", "terminal; includes cerebellum and brainstem",
+          "global|cerebral_hemisphere_cm3", "macroscopic: global", "sampled cerebral hemisphere volume", "MRI release (derived)", "Hemisphere Cortex + Hemisphere Cortical White Matter + 7 subcortical labels", "cm3", "natural log cm3", "donor (one hemisphere)", "disjoint labels; NOT total brain or intracranial volume",
+          "global|cortex_hemisphere_cm3", "macroscopic: global", "hemisphere cortex volume", "MRI release", "Hemisphere Cortex Volume", "cm3", "natural log cm3", "donor (one hemisphere)", "",
+          "global|cerebral_wm_hemisphere_cm3", "macroscopic: global", "hemisphere cerebral white matter volume", "MRI release", "Hemisphere Cortical White Matter Volume", "cm3", "natural log cm3", "donor (one hemisphere)", "") %>%
+    mutate(donors = c(sum(!is.na(D$brain_weight_g)), rep(sum(D$has_mri), 3))),
+  micro_inv %>% left_join(mdict_micro %>% select(measure, release_column, kind), by = "measure") %>%
+    transmute(measure_id = paste("micro", region, measure, grain, sep = "|"), family = paste("microscopic:", kind), term,
+              source = "sea-ad-quantitative-neuropathology-063026.xlsx", release_label = release_column, unit = unit_analysis,
+              analysis_scale = if_else(measure == "layer_area_share", "fraction", "log10 (unit)"),
+              grain = paste(grain, "-", compartments, if_else(hemispheres == "not released", "", paste0("(", hemispheres, ")"))),
+              donors, notes = sprintf("%d QC-flagged observations", qc_flagged)))
+write_csv(meas_dict, file.path(OUT_DIR, "anatomical_measurement_dictionary.csv"))
+meas_dict %>% count(family) %>% show_table(caption = "Anatomical measurement dictionary (export): entries per family.")
+```
+
+# 3. Anatomical correspondence
+
+```{r}
+#| label: correspondence
+corr <- an_correspondence()
+pair_n <- function(region, key, measure = "neun_density") {
+  if (region == "(none)" || !region %in% micro$region) return(NA_integer_)
+  m <- micro %>% filter(grain == "grey matter", region == !!region, measure == !!measure, !qc_flag)
+  sum(m$donor_id %in% D$donor_id[!is.na(LVp[, key])])
+}
+corr <- corr %>% mutate(mri_donors = map_int(mri_key, ~ sum(!is.na(LVp[, .x]))),
+                        donors_mri_and_neun_density = map2_int(qnp_region, mri_key, pair_n),
+                        mri_display = mdict$display[match(mri_key, mdict$key)])
+# hemisphere matching for the hippocampal and entorhinal compartments
+hemi_match <- micro %>% filter(grain == "subfield", measure == "neun_density") %>%
+  left_join(D %>% select(donor_id, mri_hemisphere), by = "donor_id") %>% filter(!is.na(mri_hemisphere)) %>%
+  group_by(compartment) %>%
+  summarise(mri_donors = n_distinct(donor_id), ipsilateral = n_distinct(donor_id[hemisphere == mri_hemisphere]),
+            contralateral = n_distinct(donor_id[hemisphere != mri_hemisphere]),
+            both = sum(table(donor_id) == 2), .groups = "drop")
+write_csv(corr, file.path(OUT_DIR, "anatomical_roi_correspondence.csv"))
+corr %>% select(qnp_region, qnp_grain, mri_display, snrna, cognitive_system, level_label, mri_donors, donors_mri_and_neun_density, note) %>%
+  show_table(caption = "Anatomical correspondence (export). Level = what a direct regional comparison can claim. Donor counts: MRI label (QC-passed) and MRI + NeuN density.")
+hemi_match %>% show_table(caption = "Hippocampal / entorhinal compartments: MRI donors with the compartment measured in the imaged (ipsilateral) and the other (contralateral) hemisphere.")
+```
+
+The neocortical QNP blocks have no released hemisphere, so their comparison with the imaged
+hemisphere is unlateralized. The hippocampal and entorhinal compartments are released per
+hemisphere, so they can be matched to the imaged hemisphere. Section 7 compares ipsilateral and
+contralateral associations.
+
+Correspondences that cannot be claimed:
+
+- The transcriptomic taxa (Sub-CA1, EC IT, CA2-4, DG) are not anatomical compartments.
+- The QNP "TEC" annotation is not the anatomically defined transentorhinal cortex.
+- A9 is not the rostral middle frontal label.
+
+# 4. Imaging and histological cohorts
+
+```{r}
+#| label: cohorts
+has_micro <- function(region, measure = "neun_density", grain = "grey matter")
+  D$donor_id %in% (micro %>% filter(region == !!region, measure == !!measure, grain == !!grain, !qc_flag) %>% pull(donor_id))
+it_has <- function(col, region = NULL) D$donor_id %in% (it %>% filter(if (is.null(region)) TRUE else region == !!region, !is.na(.data[[col]])) %>% pull(donor_id))
+Yall <- cached("outcomes_all_act", mr_fold_outcomes(A, D$donor_id[D$is_act], character(0)))
+Yw <- Yall %>% select(donor_id, outcome, y) %>% pivot_wider(names_from = outcome, values_from = y)
+cov <- D %>% transmute(
+  donor_id, cohort,
+  `ACT cognition (last CASI)` = is_act & !is.na(casi),
+  `ACT domain levels` = donor_id %in% Yw$donor_id[!is.na(Yw$mem_level)],
+  `Postmortem MRI` = has_mri,
+  `Fresh brain weight` = !is.na(brain_weight_g),
+  `QNP NeuN density (6 core regions)` = has_micro("HIP") & has_micro("MTG") & has_micro("DFC") & has_micro("STG") & has_micro("MEC") & has_micro("V1C"),
+  `QNP hippocampal subfields` = donor_id %in% (micro %>% filter(grain == "subfield") %>% pull(donor_id)),
+  `QNP NeuN cell profile area (HIP)` = has_micro("HIP", "neun_cell_area"),
+  `Glial pseudobulk (MTG)` = it_has("state_micro_MG4", "MTG"),
+  `Neuronal pseudobulk: EC IT (MEC)` = it_has("neuronal_state_ECIT_oxphos", "MEC"),
+  `Neuronal pseudobulk: Sub-CA1 (HIP)` = it_has("neuronal_state_SubCA1_oxphos", "HIP"),
+  `Neuronal pseudobulk: L2/3 IT (MTG)` = it_has("neuronal_state_L23IT_oxphos", "MTG"),
+  `Sub-CA1 captured share (HIP)` = it_has("comp_clr_SubCA1", "HIP"),
+  `MERFISH MTG` = donor_id %in% mer$donor_id)
+mods <- setdiff(names(cov), c("donor_id", "cohort"))
+cov_counts <- tibble(modality = mods, donors = map_int(mods, ~ sum(cov[[.x]])), act = map_int(mods, ~ sum(cov[[.x]] & cov$cohort == "ACT")),
+                     act_with_cognition_and_mri = map_int(mods, ~ sum(cov[[.x]] & cov$`ACT cognition (last CASI)` & cov$`Postmortem MRI`)))
+inter <- crossing(a = mods, b = mods) %>% mutate(n = map2_int(a, b, ~ sum(cov[[.x]] & cov[[.y]])))
+write_csv(cov %>% mutate(across(where(is.logical), as.integer)), file.path(OUT_DIR, "anatomical_coverage_manifest.csv"))
+claim("4", "the MRI cohort contains all but five donors" = sum(!D$has_mri) == 5,
+      "every donor without MRI is an ACT donor" = all(D$cohort[!D$has_mri] == "ACT"))
+cov_counts %>% show_table(caption = "Donor coverage per modality (export: anatomical_coverage_manifest.csv).")
+```
+
+```{r}
+#| label: obs-counts
+obs_counts <- tribble(
+  ~measurement, ~donors, ~`donor-level observations`,
+  "MRI grey-matter labels (QC-passed)", sum(rowSums(!is.na(LVp[, gm_keys])) > 0), sum(!is.na(LVp[, gm_keys])),
+  "MRI grey-matter labels, ACT with cognition", sum(rowSums(!is.na(LVp[D$is_act & !is.na(D$casi), gm_keys])) > 0), sum(!is.na(LVp[D$is_act & !is.na(D$casi), gm_keys])),
+  "QNP grey-matter morphometry (QC-passed)", n_distinct(micro$donor_id[micro$grain == "grey matter" & !micro$qc_flag]), sum(micro$grain == "grey matter" & !micro$qc_flag),
+  "QNP subfield morphometry (both hemispheres)", n_distinct(micro$donor_id[micro$grain == "subfield"]), sum(micro$grain == "subfield" & !micro$qc_flag),
+  "QNP layer morphometry", n_distinct(micro$donor_id[micro$grain == "layer"]), sum(micro$grain == "layer" & !micro$qc_flag))
+obs_counts %>% show_table(caption = "Donors versus donor-region observations. Repeated regional measurements do not add independent donors for cognition.")
+```
+
+## 4.1 Does the imaging subset differ from the cohort?
+
+```{r}
+#| label: selection
+reg <- read_csv(file.path(ap$nb06_dir, "donor_resilience_registry.csv"), show_col_types = FALSE)
+sel_vars <- D %>% left_join(reg %>% select(donor_id, casi_z = global_casi_terminal__z, mem_z = mem_level_lmm__z, registry_group), by = "donor_id") %>%
+  mutate(dementia = cog_status == "Dementia", female = sex == "Female")
+cmp <- function(sv, g, lab) {
+  num <- c(`Age at death` = "age", `Global pTau PS` = "gp", `Braak stage` = "braak_num", `CASI resilience (NB06 M2 z)` = "casi_z", `Memory resilience (NB06 M2 z)` = "mem_z", `Last CASI` = "casi")
+  bin <- c(Female = "female", Dementia = "dementia", `LATE-NC 2-3` = "late_2_3", `Severely affected donor` = "severe", ACT = "is_act")
+  bind_rows(
+    imap_dfr(num, function(v, nm) { a <- sv[[v]][g]; b <- sv[[v]][!g]
+      tibble(variable = nm, group_1 = sprintf("%.2f (n %d)", median(a, na.rm = TRUE), sum(!is.na(a))),
+             group_0 = sprintf("%.2f (n %d)", median(b, na.rm = TRUE), sum(!is.na(b))),
+             p = if (sum(!is.na(b)) >= 2 && sum(!is.na(a)) >= 2) suppressWarnings(wilcox.test(a, b)$p.value) else NA_real_) }),
+    imap_dfr(bin, function(v, nm) { a <- sv[[v]][g]; b <- sv[[v]][!g]
+      tibble(variable = nm, group_1 = sprintf("%.0f%% (n %d)", 100 * mean(a, na.rm = TRUE), sum(!is.na(a))),
+             group_0 = sprintf("%.0f%% (n %d)", 100 * mean(b, na.rm = TRUE), sum(!is.na(b))),
+             p = if (length(unique(na.omit(c(a, b)))) > 1) fisher.test(table(factor(c(a, b), c(FALSE, TRUE)), rep(c(1, 0), c(length(a), length(b)))))$p.value else NA_real_) })
+  ) %>% mutate(comparison = lab)
+}
+sv_mri <- sel_vars %>% filter(has_mri)
+selection <- bind_rows(cmp(sel_vars, sel_vars$has_mri, "MRI (1) vs no MRI (0)"),
+                       cmp(sv_mri, sv_mri$right == 1, "right-imaged (1) vs left-imaged (0)"))
+write_csv(selection, file.path(TAB_DIR, "cohort_selection_comparison.csv"))
+claim("4.1", "left- and right-imaged donors do not differ in Global pTau PS (p > 0.05)" =
+        selection$p[selection$comparison == "right-imaged (1) vs left-imaged (0)" & selection$variable == "Global pTau PS"] > 0.05)
+selection %>% select(comparison, variable, group_1, group_0, p) %>%
+  show_table(caption = "Cohort selection: medians or percentages, Wilcoxon / Fisher p (descriptive). Only five donors lack MRI, so the first comparison has almost no power; the hemisphere comparison matters because hemisphere is a donor-level property here.")
+```
+
+# 5. Morphological representations
+
+Notebook 08 uses three representations. Under the revised hierarchy (callout above), A and B are
+primary and C is a supplementary sensitivity analysis:
+
+- **A, absolute regional morphology.** The log volume of each label, adjusted for age, sex and
+  imaged hemisphere. It is a terminal measurement that mixes premorbid size, aging, disease and
+  measurement conditions. It is not atrophy.
+- **B, global anatomical magnitude.** Fresh brain weight (provider) and sampled cerebral
+  hemisphere volume (MRI, disjoint labels).
+- **C, relative regional profile.** The log volume of a label given the log volume of the *rest*
+  of the sampled hemisphere, `log V_r ~ log(M - V_r) + hemisphere`. The part-whole overlap is
+  removed, and the region-specific allometric exponent is estimated rather than assumed to be 1.
+  In joint models, C enters as the label's log volume with `log(M - V_r)` as an adjustment
+  column, which is algebraically the same comparison. Normalizing by current volume removes
+  global tissue loss, so A and C answer different questions. Neither substitutes for premorbid
+  intracranial volume, which is not released.
+
+```{r}
+#| label: allometry
+allo <- map_dfr(gm_keys, function(k) {
+  ok <- !is.na(LVp[, k]) & !is.na(LR[, k])
+  f <- lm(LVp[ok, k] ~ LR[ok, k] + D$right[ok])
+  ci <- confint(f)[2, ]
+  rel <- an_relative_apply(an_relative_fit(LVp[, k], LR[, k], D$right), LVp[, k], LR[, k], D$right)
+  absz <- residuals(lm(LVp[, k] ~ D$right, na.action = na.exclude))
+  tibble(key = k, n = sum(ok), exponent = coef(f)[2], lo = ci[1], hi = ci[2], r2 = summary(f)$r.squared,
+         r_abs_rel = cor(absz, rel, use = "complete.obs"))
+}) %>% left_join(mdict %>% select(key, display, lobe), by = "key")
+# profile-mean magnitude: mean of hemisphere-adjusted standardized log volumes over the fixed 40-label set
+Zabs <- sapply(gm_keys, function(k) an_habs_apply(an_habs_fit(LVp[, k], D$right), LVp[, k], D$right)); rownames(Zabs) <- D$donor_id
+D$profile_mean <- ifelse(rowSums(!is.na(Zabs)) >= 36, rowMeans(Zabs, na.rm = TRUE), NA)
+claim("5", "allometric exponents are below 1 for most labels (regional volume scales less than proportionally)" = mean(allo$exponent < 1) > 0.5,
+      "the profile-mean magnitude agrees with sampled cerebral hemisphere volume (r > 0.8)" = cor(D$profile_mean, D$log_cereb, use = "complete.obs") > 0.8)
+allo %>% arrange(lobe, display) %>% select(display, lobe, n, exponent, lo, hi, r2, r_abs_rel) %>%
+  show_table(caption = sprintf("Representation C: allometric exponent of each grey-matter label on the rest of the sampled hemisphere (OLS, + hemisphere). r_abs_rel = correlation of the relative profile with the hemisphere-adjusted absolute volume. Profile-mean magnitude vs cerebral hemisphere volume: r = %.2f.",
+                               cor(D$profile_mean, D$log_cereb, use = "complete.obs")))
+```
+
+```{r}
+#| label: phenotype-spec
+an_spec <- list(
+  notebook = "08_seaad_anatomical_resilience", created = as.character(Sys.Date()),
+  representations = list(
+    A_absolute = "ln(volume_cm3) of one label, adjusted for age, sex and imaged hemisphere (an_habs_fit/apply standardizes on hemisphere only)",
+    B_global = list(brain_weight_g = "provider fresh brain weight (whole brain, terminal)",
+                    cerebral_hemisphere_cm3 = "Hemisphere Cortex + Hemisphere Cortical White Matter + 7 subcortical grey labels of the imaged hemisphere (disjoint; not total brain volume)",
+                    profile_mean = "mean of hemisphere-adjusted standardized ln volumes over the fixed 40 grey-matter labels (sensitivity)"),
+    C_relative = "ln(V_r) given ln(cerebral_hemisphere - V_r) and hemisphere; allometric exponent estimated in the fitting donors (an_relative_fit/apply)"),
+  pathology_conditioned_deviation = list(
+    formula = "anatomy ~ age + sex (+ hemisphere for MRI) + ns(Global pTau PS, 3 df; fitting-donor knots) [+ local AT8 for corresponding regions] [+ ln(rest of hemisphere) for C]",
+    functions = "an_expected_fit / an_expected_apply", orientation = "positive = larger volume / higher density than expected; size measures are neutral signed",
+    caution = "a positive volume deviation is a terminal preservation phenotype, not slower atrophy"),
+  qc = "primary models exclude values with |robust z| > 4 on the analysis scale (and 0 cm3 volumes); sensitivity re-includes them",
+  units = list(mri = "cm3 (mL), inferred from magnitude; release states no unit", density = "profiles per mm2 of 5-um section (release per um2 x 1e6)",
+               area = "um2 (2-D profile)"),
+  missing = c("intracranial volume", "total brain volume", "ventricles/CSF", "second hemisphere", "banks of the STS parcel", "acquisition and segmentation documentation"),
+  cognition_reference = "notebook 06 M2: age + sex + education (+ CASI-to-death interval) + Global pTau PS + square; outcomes from the M0 trajectory model (rs_fit_reference) refitted in each training fold")
+jsonlite::write_json(an_spec, file.path(OUT_DIR, "anatomical_phenotype_spec.json"), auto_unbox = TRUE, pretty = TRUE)
+```
+
+# 6. Analysis A — pathology and anatomy
+
+The reference is Global pTau PS. Each anatomical outcome is modelled as
+`anatomy = covariates + s(Global pTau PS)`, with covariates age, sex and (for MRI) imaged
+hemisphere. Linear and 3-df natural-spline forms are compared, because the functional form that
+fits cognition need not fit morphology. Overall Global PS and Global Aβ PS are reported beside it,
+one score at a time. Effects are per SD of the score, as % volume (MRI, brain weight) or % of the
+measure (QNP).
+
+## 6.1 Global anatomical magnitude
+
+```{r}
+#| label: pa-global
+glob_meas <- tribble(~measure_id, ~col, ~label, ~hemi,
+  "global|brain_weight_g", "log_bw", "Fresh brain weight", FALSE,
+  "global|cerebral_hemisphere_cm3", "log_cereb", "Sampled cerebral hemisphere", TRUE,
+  "global|cortex_hemisphere_cm3", "log_cortex", "Hemisphere cortex", TRUE,
+  "global|cerebral_wm_hemisphere_cm3", "log_wm", "Hemisphere cerebral WM", TRUE)
+pa_glob <- cached("pa_global", pmap_dfr(glob_meas, function(measure_id, col, label, hemi) {
+  cv <- c("age", "male", if (hemi) "right")
+  d <- D %>% filter(!is.na(.data[[col]]), !is.na(gp))
+  nl <- an_block_test(d[[col]], cbind(d[cv], gp = d$gp), an_pbasis(d$gp, "ns3"))
+  ps_blk <- an_block_test(d[[col]], d[cv], an_pbasis(d$gp, "ns3"))
+  bind_rows(an_effect(d[[col]], d[cv], d$gp, d$donor_id) %>% mutate(score = "Global pTau PS"),
+            an_effect(d[[col]], d[cv], d$cg, d$donor_id) %>% mutate(score = "Global PS"),
+            an_effect(d[[col]], d[cv], d$ga, d$donor_id) %>% mutate(score = "Global Aβ PS")) %>%
+    mutate(measure_id, label, nonlin_p = nl$p, nonlin_dr2 = nl$delta_r2, ps_ns3_dr2 = ps_blk$delta_r2, ps_ns3_loo_dr2 = ps_blk$loo_delta_r2)
+}))
+pg <- function(m) pa_glob %>% filter(measure_id == m, score == "Global pTau PS")
+claim("6.1", "fresh brain weight falls with Global pTau PS (95% CI below 0)" = pg("global|brain_weight_g")$hi < 0,
+      "sampled cerebral hemisphere volume falls with Global pTau PS (95% CI below 0)" = pg("global|cerebral_hemisphere_cm3")$hi < 0)
+pa_glob %>% transmute(label, score, n, `% per SD` = fmt_pm(pct(estimate), pct(lo), pct(hi), 1), p = fmt_p(p), partial_r2,
+                      `spline vs linear p` = fmt_p(nonlin_p), `ΔR² of ns(PS)` = ps_ns3_dr2, `LOO ΔR²` = ps_ns3_loo_dr2,
+                      `most influential` = loo_most_influential, `max LOO shift (SE)` = loo_max_shift_se) %>%
+  show_table(caption = "Global anatomical magnitude versus progression (adjusted for age, sex and, for MRI, hemisphere). % per SD of the score; OLS 95% CI.")
+```
+
+## 6.2 Regional morphology: absolute and relative
+
+```{r}
+#| label: pa-regional
+pa_reg <- cached("pa_regional", bind_rows(par_map(gm_keys, function(k) {
+  d <- D %>% mutate(y = LVp[, k], lr = LR[, k]) %>% filter(has_mri, !is.na(y), !is.na(gp))
+  X0 <- d[c("age", "male", "right")]
+  nla <- an_block_test(d$y, cbind(X0, gp = d$gp), an_pbasis(d$gp, "ns3"))
+  nlr <- an_block_test(d$y, cbind(X0, lr = d$lr, gp = d$gp), an_pbasis(d$gp, "ns3"))
+  psa <- an_block_test(d$y, X0, an_pbasis(d$gp, "ns3")); psr <- an_block_test(d$y, cbind(X0, lr = d$lr), an_pbasis(d$gp, "ns3"))
+  r2a <- summary(lm(d$y ~ ., data = cbind(X0, an_pbasis(d$gp, "ns3"))))$r.squared
+  bind_rows(an_effect(d$y, X0, d$gp, d$donor_id) %>% mutate(representation = "A absolute", nonlin_p = nla$p, ps_dr2 = psa$delta_r2, ps_loo_dr2 = psa$loo_delta_r2, r2_full = r2a),
+            an_effect(d$y, cbind(X0, lr = d$lr), d$gp, d$donor_id) %>% mutate(representation = "C relative", nonlin_p = nlr$p, ps_dr2 = psr$delta_r2, ps_loo_dr2 = psr$loo_delta_r2, r2_full = NA_real_)) %>%
+    mutate(key = k)
+}))) %>% group_by(representation) %>% mutate(q = an_bh(p)) %>% ungroup() %>%
+  left_join(mdict %>% select(key, display, lobe), by = "key")
+pa_reg_s <- cached("pa_regional_qc_included", map_dfr(gm_keys, function(k) {
+  d <- D %>% mutate(y = LVs[, k], lr = LR[, k]) %>% filter(has_mri, !is.na(y), !is.na(gp))
+  an_effect(d$y, d[c("age", "male", "right")], d$gp, d$donor_id, boot = FALSE) %>% mutate(key = k)
+}))
+pa_reg_cg <- cached("pa_regional_global_ps", map_dfr(gm_keys, function(k) {
+  d <- D %>% mutate(y = LVp[, k]) %>% filter(has_mri, !is.na(y))
+  an_effect(d$y, d[c("age", "male", "right")], d$cg, d$donor_id, boot = FALSE) %>% mutate(key = k)
+}))
+pa_abs <- pa_reg %>% filter(representation == "A absolute"); pa_rel <- pa_reg %>% filter(representation == "C relative")
+claim("6.2", "the PS effect on absolute volume is negative for most grey-matter labels" = mean(pa_abs$estimate < 0) > 0.5,
+      "absolute and QC-included PS effects agree (r > 0.9 across labels)" = cor(pa_abs$estimate, pa_reg_s$estimate[match(pa_abs$key, pa_reg_s$key)]) > 0.9,
+      "Global PS and Global pTau PS give concordant regional effects (r > 0.8)" = cor(pa_abs$std_estimate, pa_reg_cg$std_estimate[match(pa_abs$key, pa_reg_cg$key)]) > 0.8)
+pa_reg %>% arrange(representation, p) %>%
+  transmute(representation, label = display, lobe, n, `% per SD Global pTau PS` = fmt_pm(pct(estimate), pct(lo), pct(hi), 1),
+            p = fmt_p(p), q = fmt_p(q), `spline p` = fmt_p(nonlin_p), `ΔR² ns(PS)` = ps_dr2, `LOO ΔR²` = ps_loo_dr2,
+            `most influential` = loo_most_influential, `max LOO shift (SE)` = loo_max_shift_se, `sign flip` = loo_sign_flip) %>%
+  show_table(caption = "Pathology-anatomy screen over the 40 grey-matter labels. A: absolute (age, sex, hemisphere); C: relative (also the rest of the sampled hemisphere). BH within representation.")
+```
+
+## 6.3 Does local proteinopathy improve the description of regional anatomy?
+
+For each label with a corresponding QNP region, one local term at a time is added to
+`age + sex + hemisphere + ns(Global pTau PS)`: direct AT8 area, Local pTau PS, 6E10 area and,
+for the medial temporal labels, LATE-NC 2-3 and HIP pTDP-43 area. Nothing is conditioned on
+every QNP feature at once.
+
+```{r}
+#| label: pa-local
+loc_pairs <- tribble(~region, ~key,
+  "HIP", "sub_hippocampus", "MEC", "ctx_entorhinal", "MTG", "ctx_middle_temporal", "STG", "ctx_superior_temporal",
+  "DFC", "ctx_rostral_middle_frontal", "DFC", "ctx_superior_frontal", "V1C", "ctx_pericalcarine")
+loc_terms <- function(region) {
+  out <- list(`local AT8 area` = QF(paste0("Q|", region, "|at8_area")), `Local pTau PS` = D[[paste0("lp_", region)]],
+              `local 6E10 area` = QF(paste0("Q|", region, "|abeta_area")))
+  if (region %in% c("HIP", "MEC")) out <- c(out, list(`LATE-NC 2-3` = D$late_2_3, `HIP pTDP-43 area` = QF("Q|HIP|tdp_area")))
+  out
+}
+pa_local <- cached("pa_local", pmap_dfr(loc_pairs, function(region, key) {
+  lt <- loc_terms(region)
+  imap_dfr(lt, function(z, nm) {
+    d <- D %>% mutate(y = LVp[, key], z = z, lr = LR[, key]) %>% filter(has_mri, !is.na(y), !is.na(z), !is.na(gp))
+    X0 <- cbind(d[c("age", "male", "right")], an_pbasis(d$gp, "ns3"))
+    bt <- an_block_test(d$y, X0, cbind(z = d$z)); btr <- an_block_test(d$y, cbind(X0, lr = d$lr), cbind(z = d$z))
+    bind_rows(an_effect(d$y, X0, d$z, d$donor_id) %>% mutate(representation = "A absolute", loo_dr2 = bt$loo_delta_r2, dr2 = bt$delta_r2),
+              an_effect(d$y, cbind(X0, lr = d$lr), d$z, d$donor_id) %>% mutate(representation = "C relative", loo_dr2 = btr$loo_delta_r2, dr2 = btr$delta_r2)) %>%
+      mutate(region = region, key = key, term = nm)
+  })
+})) %>% left_join(mdict %>% select(key, display), by = "key") %>% group_by(representation) %>% mutate(q = an_bh(p)) %>% ungroup()
+pa_local %>% filter(representation == "A absolute") %>%
+  transmute(label = display, region, term, n, `% volume per SD` = fmt_pm(pct(estimate), pct(lo), pct(hi), 1), p = fmt_p(p), q = fmt_p(q),
+            `ΔR²` = dr2, `LOO ΔR²` = loo_dr2, `most influential` = loo_most_influential) %>%
+  show_table(caption = "Local terms added to age + sex + hemisphere + ns(Global pTau PS), one at a time (absolute representation). BH over all rows of the representation. LOO ΔR² = closed-form leave-one-out change in R².")
+```
+
+## 6.4 Microscopic measurements and progression
+
+```{r}
+#| label: pa-micro
+hm_sheet <- suppressMessages(read_excel(paths$qnp_2026, sheet = "Hip-MEC", guess_max = 1e5))
+sub_at8 <- hm_sheet %>% filter(`analysis region` != "Grey matter", !is.na(`percent AT8 positive area`)) %>%
+  transmute(donor_id = `Donor ID`, compartment = str_remove(`analysis region`, "-[LR]$"),
+            hemisphere = recode(str_extract(`analysis region`, "[LR]$"), L = "Left", R = "Right"), at8 = `percent AT8 positive area`) %>%
+  mutate(at8 = log10(at8 + min(at8[at8 > 0]) / 2))
+micro_gm <- micro %>% filter(grain == "grey matter", region %in% AN_CORE_REGIONS, !qc_flag)
+micro_sf <- micro %>% filter(grain == "subfield", !qc_flag) %>% group_by(donor_id, region, compartment, measure) %>%
+  summarise(value = mean(value), n_hemi = n(), .groups = "drop") %>%
+  left_join(sub_at8 %>% group_by(donor_id, compartment) %>% summarise(at8 = mean(at8), .groups = "drop"), by = c("donor_id", "compartment"))
+micro_units <- bind_rows(
+  micro_gm %>% transmute(donor_id, unit = paste(region, "grey matter"), region, compartment, measure, value,
+                         at8 = QF(paste0("Q|", region, "|at8_area"))[match(donor_id, D$donor_id)]),
+  micro_sf %>% transmute(donor_id, unit = paste(region, compartment), region, compartment, measure, value, at8))
+pa_micro <- cached("pa_micro", micro_units %>% group_by(unit, region, compartment, measure) %>% group_split() %>% par_map(function(g) {
+  d <- D %>% inner_join(g %>% select(donor_id, value, at8), by = "donor_id") %>% filter(!is.na(gp))
+  X0 <- d[c("age", "male")]
+  nl <- an_block_test(d$value, cbind(X0, gp = d$gp), an_pbasis(d$gp, "ns3"))
+  e1 <- an_effect(d$value, X0, d$gp, d$donor_id) %>% mutate(term = "Global pTau PS", nonlin_p = nl$p)
+  dd <- d %>% filter(!is.na(at8))
+  bt <- an_block_test(dd$value, cbind(dd[c("age", "male")], an_pbasis(dd$gp, "ns3")), cbind(at8 = dd$at8))
+  e2 <- an_effect(dd$value, cbind(dd[c("age", "male")], an_pbasis(dd$gp, "ns3")), dd$at8, dd$donor_id) %>%
+    mutate(term = "local AT8 | ns(Global pTau PS)", loo_dr2 = bt$loo_delta_r2, dr2 = bt$delta_r2)
+  bind_rows(e1, e2) %>% mutate(unit = g$unit[1], region = g$region[1], compartment = g$compartment[1], measure = g$measure[1])
+}) %>% bind_rows()) %>% group_by(term, measure) %>% mutate(q = an_bh(p)) %>% ungroup()
+hip_gp <- function(m) pa_micro %>% filter(unit == "HIP grey matter", measure == m, term == "Global pTau PS")
+claim("6.4", "HIP grey-matter nuclei density rises with Global pTau PS (q < 0.05)" = with(hip_gp("nuclei_density"), estimate > 0 & q < 0.05),
+      "HIP grey-matter NeuN density is not related to Global pTau PS (95% CI includes 0)" = with(hip_gp("neun_density"), lo < 0 & hi > 0))
+pa_micro %>% filter(compartment == "Grey matter") %>%
+  transmute(unit, measure, term, n, `% per SD` = fmt_pm(pct10(estimate), pct10(lo), pct10(hi), 1), p = fmt_p(p), q = fmt_p(q),
+            `spline p` = fmt_p(nonlin_p), `LOO ΔR²` = loo_dr2, `most influential` = loo_most_influential) %>%
+  show_table(caption = "Grey-matter morphometry versus progression (age, sex) and the local AT8 increment given ns(Global pTau PS). % of the measure per SD. BH within term x measure (grey matter and subfields together).")
+pa_micro %>% filter(compartment != "Grey matter", measure %in% c("neun_density", "neun_cell_area")) %>%
+  transmute(unit, measure, term, n, `% per SD` = fmt_pm(pct10(estimate), pct10(lo), pct10(hi), 1), p = fmt_p(p), q = fmt_p(q)) %>%
+  show_table(caption = "Hippocampal and entorhinal compartments (mean of the available hemispheres): NeuN density and NeuN-positive cell profile area versus progression; local term = the compartment's own AT8 area.")
+```
+
+## 6.5 Pathology-conditioned anatomical deviations
+
+`deviation = observed - expected`, where the expected value comes from
+`age + sex (+ hemisphere) + ns(Global pTau PS)`. The local version adds the corresponding
+region's AT8 area; the relative version adds the rest of the sampled hemisphere. All are fitted
+on every donor with the measurement (full-cohort descriptive estimates; the predictive analyses
+refit inside training folds). Positive means larger volume or higher density than expected. Size
+measures stay neutral and signed. A positive volume deviation is a terminal preservation
+phenotype, not slower atrophy.
+
+```{r}
+#| label: deviations
+dev_one <- function(y, covars, extra = NULL, measure_id, representation, reference, scale, orientation) {
+  d <- D %>% mutate(y = y)
+  if (!is.null(extra)) for (nm in names(extra)) d[[nm]] <- extra[[nm]]
+  d <- d %>% filter(if_all(all_of(c("y", covars, names(extra), "gp")), ~ !is.na(.x)))
+  if (nrow(d) < 20) return(NULL)
+  f <- an_expected_fit(d, covars, "gp", "ns3", extra = names(extra))
+  an_expected_apply(f, d) %>% mutate(observed = d$y, measure_id, representation, reference, analysis_scale = scale,
+                                     orientation, n_fit = f$n, residual_sd = f$sigma)
+}
+REF_G <- "age + sex (+ hemisphere) + ns(Global pTau PS, 3 df)"
+devs <- cached("deviations", bind_rows(
+  dev_one(D$log_bw, c("age", "male"), NULL, "global|brain_weight_g", "B global", REF_G, "ln g", "positive = heavier than expected"),
+  dev_one(D$log_cereb, c("age", "male", "right"), NULL, "global|cerebral_hemisphere_cm3", "B global", REF_G, "ln cm3", "positive = larger than expected"),
+  dev_one(D$log_cortex, c("age", "male", "right"), NULL, "global|cortex_hemisphere_cm3", "B global", REF_G, "ln cm3", "positive = larger than expected"),
+  dev_one(D$log_wm, c("age", "male", "right"), NULL, "global|cerebral_wm_hemisphere_cm3", "B global", REF_G, "ln cm3", "positive = larger than expected"),
+  map_dfr(gm_keys, function(k) bind_rows(
+    dev_one(LVp[, k], c("age", "male", "right"), NULL, paste0("mri|", k), "A absolute", REF_G, "ln cm3", "positive = larger than expected"),
+    dev_one(LVp[, k], c("age", "male", "right"), list(lr = LR[, k]), paste0("mri|", k), "C relative", paste(REF_G, "+ ln(rest of hemisphere)"), "ln cm3", "positive = larger than expected given the rest of the hemisphere"))),
+  pmap_dfr(loc_pairs %>% distinct(key, .keep_all = TRUE), function(region, key)
+    dev_one(LVp[, key], c("age", "male", "right"), list(at8 = QF(paste0("Q|", region, "|at8_area"))), paste0("mri|", key), "A absolute",
+            paste(REF_G, "+", region, "AT8 area"), "ln cm3", "positive = larger than expected given global and local tau")),
+  micro_units %>% group_by(unit, region, compartment, measure) %>% group_split() %>% map_dfr(function(g) {
+    y <- g$value[match(D$donor_id, g$donor_id)]; z <- g$at8[match(D$donor_id, g$donor_id)]
+    orient <- if (g$measure[1] %in% c("neun_density", "nuclei_density")) "positive = higher density than expected" else "neutral signed (direction of preservation not established)"
+    mid <- paste("micro", g$region[1], g$compartment[1], g$measure[1], sep = "|")
+    bind_rows(dev_one(y, c("age", "male"), NULL, mid, "microscopic", "age + sex + ns(Global pTau PS, 3 df)", "log10 unit", orient),
+              dev_one(y, c("age", "male"), list(at8 = z), mid, "microscopic", "age + sex + ns(Global pTau PS, 3 df) + local AT8 area", "log10 unit", orient))
+  })))
+write_csv(devs %>% select(donor_id, measure_id, representation, reference, observed, expected, deviation, deviation_std,
+                          analysis_scale, orientation, n_fit, residual_sd), file.path(OUT_DIR, "anatomical_deviations.csv"))
+devs %>% group_by(representation, reference = if_else(str_detect(reference, "AT8"), "global + local AT8", if_else(str_detect(reference, "rest"), "global + rest of hemisphere", "global"))) %>%
+  summarise(measures = n_distinct(measure_id), donors = n_distinct(donor_id), rows = n(), .groups = "drop") %>%
+  show_table(caption = "Pathology-conditioned deviations exported (anatomical_deviations.csv): raw and standardized (residual-SD units).")
+```
+
+# 7. Analysis B — microscopic and macroscopic anatomy together
+
+`ln volume = age + sex + hemisphere + ns(Global pTau PS) + cellular measurement`, fitted per
+corresponding pair (B1). B2 adds the region's AT8 area, B3 adds the rest of the sampled
+hemisphere (relative volume), and B0 drops pathology. One cellular measurement enters at a time,
+and unlike measurements are never pooled into one predictor.
+
+A 2-D section density and a regional volume describe the same tissue. A neuronal count would be
+density × volume only if the density were volumetric, representative of the whole structure,
+anatomically matched to it, and shrinkage-compatible. None of these holds, so no count is formed:
+density and volume are analysed jointly and interpreted separately.
+
+```{r}
+#| label: micro-macro
+mm_pairs <- corr %>% filter(str_detect(qnp_grain, "^grey matter"), qnp_region %in% c(AN_CORE_REGIONS, "ITG", "ESOC")) %>%
+  distinct(region = qnp_region, key = mri_key, level)
+mm_measures <- c("neun_density", "neun_cell_area", "nuclei_density", "nucleus_area", "neun_pct_area")
+supra <- micro %>% filter(measure == "layer_area_share", compartment %in% c("Layer2", "Layer3")) %>% group_by(donor_id) %>%
+  summarise(value = sum(value), .groups = "drop")
+mm_val <- function(region, measure) {
+  if (measure == "supragranular_share") return(supra$value[match(D$donor_id, supra$donor_id)])
+  m <- micro %>% filter(grain == "grey matter", region == !!region, measure == !!measure, !qc_flag)
+  m$value[match(D$donor_id, m$donor_id)]
+}
+mm_grid <- mm_pairs %>% crossing(measure = c(mm_measures, "supragranular_share")) %>%
+  filter(measure != "supragranular_share" | region == "MTG") %>%
+  mutate(nobs = map2_int(region, measure, ~ sum(!is.na(mm_val(.x, .y))))) %>% filter(nobs >= 20)
+mm_res <- cached("micro_macro", pmap(mm_grid, function(region, key, level, measure, nobs) {
+  f <- mm_val(region, measure)
+  at8 <- if (region %in% AN_CORE_REGIONS) QF(paste0("Q|", region, "|at8_area")) else rep(NA_real_, nrow(D))
+  d <- D %>% mutate(y = LVp[, key], f = f, lr = LR[, key], at8 = at8) %>% filter(has_mri, !is.na(y), !is.na(f), !is.na(gp))
+  P <- an_pbasis(d$gp, "ns3"); base <- d[c("age", "male", "right")]
+  out <- list(an_effect(d$y, base, d$f, d$donor_id) %>% mutate(model = "B0 covariates only"),
+              an_effect(d$y, cbind(base, P), d$f, d$donor_id) %>% mutate(model = "B1 + ns(Global pTau PS)"),
+              an_effect(d$y, cbind(base, P, lr = d$lr), d$f, d$donor_id) %>% mutate(model = "B3 + rest of hemisphere (relative)"))
+  if (all(!is.na(d$at8))) out <- c(out, list(an_effect(d$y, cbind(base, P, at8 = d$at8), d$f, d$donor_id) %>% mutate(model = "B2 + local AT8 area")))
+  bind_rows(out) %>% mutate(region = region, key = key, level = level, measure = measure)
+}) %>% bind_rows()) %>% group_by(model) %>% mutate(q = an_bh(p)) %>% ungroup() %>%
+  left_join(mdict %>% select(key, display), by = "key")
+mec_ec <- mm_res %>% filter(region == "MEC", key == "ctx_entorhinal", measure == "neun_density")
+claim("7", "MEC NeuN density relates positively to entorhinal volume in B1, B2 (local AT8) and B3 (relative): every 95% CI above 0" =
+        nrow(mec_ec) == 4 && all(mec_ec$lo[mec_ec$model != "B0 covariates only"] > 0))
+mm_res %>% filter(model == "B1 + ns(Global pTau PS)") %>% arrange(p) %>%
+  transmute(pair = paste(region, "→", display), level, measure, n, `% volume per SD` = fmt_pm(pct(estimate), pct(lo), pct(hi), 1),
+            `std (SD/SD)` = std_estimate, p = fmt_p(p), q = fmt_p(q), `partial R²` = partial_r2,
+            `most influential` = loo_most_influential, `max LOO shift (SE)` = loo_max_shift_se) %>%
+  show_table(caption = "Micro-macro associations, B1 (age + sex + hemisphere + ns(Global pTau PS)). BH within model.")
+mm_res %>% select(region, display, measure, model, std_estimate, lo, hi, outcome_sd, p) %>%
+  mutate(std_lo = lo / outcome_sd, std_hi = hi / outcome_sd) %>%
+  select(region, display, measure, model, std_estimate, std_lo, std_hi, p) %>%
+  pivot_wider(id_cols = c(region, display, measure), names_from = model, values_from = std_estimate) %>%
+  show_table(caption = "Micro-macro standardized effect (SD volume per SD measure) across adjustment sets.")
+```
+
+## 7.1 Corresponding versus remote regions
+
+Specificity check: does a region's cellular measure relate to its own MRI label more than to the
+other core labels? The contrast is own minus the mean of the five remote standardized effects (B1),
+with a donor bootstrap. The same resample gives the equal-weight pooled own-region effect across
+the six core pairs.
+
+```{r}
+#| label: remote
+core_pairs <- tibble(region = AN_CORE_REGIONS, key = c("ctx_rostral_middle_frontal", "sub_hippocampus", "ctx_entorhinal", "ctx_middle_temporal", "ctx_superior_temporal", "ctx_pericalcarine"))
+std_coef <- function(y, X, f) { ok <- stats::complete.cases(y, X, f); if (sum(ok) < 20) return(NA_real_)
+  y <- (y[ok] - mean(y[ok])) / sd(y[ok]); f <- (f[ok] - mean(f[ok])) / sd(f[ok]); Xm <- cbind(1, X[ok, , drop = FALSE], f)
+  qr.coef(base::qr(Xm), y)[ncol(Xm)] }
+remote_res <- cached("remote", {
+  Dm <- D %>% filter(has_mri); Xb <- cbind(as.matrix(Dm[c("age", "male", "right")]), an_pbasis(Dm$gp, "ns3"))
+  Ym <- LVp[Dm$donor_id, core_pairs$key]
+  map_dfr(c("neun_density", "neun_cell_area", "nuclei_density", "nucleus_area"), function(ms) {
+    Fm <- sapply(core_pairs$region, function(r) mm_val(r, ms)[match(Dm$donor_id, D$donor_id)])
+    est <- function(i) sapply(seq_len(ncol(Fm)), function(a) sapply(seq_len(ncol(Ym)), function(b) std_coef(Ym[i, b], Xb[i, , drop = FALSE], Fm[i, a])))
+    E <- est(seq_len(nrow(Dm)))   # rows = MRI label, cols = micro region
+    set.seed(AN_SEED); BB <- replicate(1000, est(sample.int(nrow(Dm), replace = TRUE)))
+    own <- function(M) diag(M); rem <- function(M) sapply(seq_len(ncol(M)), function(a) mean(M[-a, a], na.rm = TRUE))
+    cont_b <- apply(BB, 3, function(M) own(M) - rem(M)); pool_b <- apply(BB, 3, function(M) mean(own(M), na.rm = TRUE))
+    bind_rows(
+      tibble(measure = ms, micro_region = rep(core_pairs$region, each = nrow(E)), mri_key = rep(core_pairs$key, times = ncol(E)),
+             std_estimate = as.vector(E), kind = "matrix"),
+      tibble(measure = ms, micro_region = core_pairs$region, mri_key = core_pairs$key, std_estimate = own(E) - rem(E),
+             lo = apply(cont_b, 1, quantile, 0.025, na.rm = TRUE), hi = apply(cont_b, 1, quantile, 0.975, na.rm = TRUE), kind = "own - mean(remote)"),
+      tibble(measure = ms, micro_region = "pooled (6 core pairs)", mri_key = NA, std_estimate = mean(own(E), na.rm = TRUE),
+             lo = quantile(pool_b, 0.025, na.rm = TRUE), hi = quantile(pool_b, 0.975, na.rm = TRUE), kind = "pooled own"))
+  })
+}) %>% left_join(mdict %>% select(mri_key = key, display), by = "mri_key")
+remote_res %>% filter(kind != "matrix") %>% transmute(measure, kind, micro_region, `MRI label` = display, estimate = std_estimate, lo, hi) %>%
+  show_table(caption = "Own-region specificity (own minus mean remote standardized effect) and the equal-weight pooled own-region effect, donor bootstrap 95% intervals (1000 resamples).")
+```
+
+## 7.2 Hippocampal and entorhinal compartments: ipsilateral versus contralateral
+
+```{r}
+#| label: subfields
+sf_hemi <- micro %>% filter(grain == "subfield", !qc_flag, measure %in% c("neun_density", "neun_cell_area", "nuclei_density", "nucleus_area")) %>%
+  left_join(D %>% select(donor_id, mri_hemisphere), by = "donor_id") %>% filter(!is.na(mri_hemisphere)) %>%
+  mutate(side = if_else(hemisphere == mri_hemisphere, "ipsilateral", "contralateral")) %>%
+  select(donor_id, compartment, measure, side, value) %>% pivot_wider(names_from = side, values_from = value)
+sf_res <- cached("subfields", sf_hemi %>% group_by(compartment, measure) %>% group_split() %>% map_dfr(function(g) {
+  key <- if (g$compartment[1] %in% c("EC", "TEC")) "ctx_entorhinal" else "sub_hippocampus"
+  d <- D %>% inner_join(g, by = "donor_id") %>% mutate(y = LVp[match(donor_id, D$donor_id), key]) %>%
+    filter(!is.na(y), !is.na(ipsilateral), !is.na(contralateral), !is.na(gp))
+  X <- cbind(as.matrix(d[c("age", "male", "right")]), an_pbasis(d$gp, "ns3"))
+  ei <- an_effect(d$y, X, d$ipsilateral, d$donor_id, boot = FALSE); ec <- an_effect(d$y, X, d$contralateral, d$donor_id, boot = FALSE)
+  set.seed(AN_SEED)
+  bd <- replicate(1000, { i <- sample.int(nrow(d), replace = TRUE); std_coef(d$y[i], X[i, , drop = FALSE], d$ipsilateral[i]) - std_coef(d$y[i], X[i, , drop = FALSE], d$contralateral[i]) })
+  tibble(compartment = g$compartment[1], measure = g$measure[1], mri_key = key, n = nrow(d),
+         ipsi_std = ei$std_estimate, ipsi_p = ei$p, contra_std = ec$std_estimate, contra_p = ec$p,
+         diff = ei$std_estimate - ec$std_estimate, diff_lo = quantile(bd, 0.025), diff_hi = quantile(bd, 0.975),
+         r_ipsi_contra = cor(d$ipsilateral, d$contralateral))
+}))
+sf_res %>% arrange(measure, compartment) %>% show_table(caption = "Compartment measurement in the imaged (ipsilateral) vs the other hemisphere as predictor of the MRI label (B1 adjustment; donors with both hemispheres). Standardized effects; bootstrap interval of the difference.")
+```
+
+# 8. Analysis C — anatomical substrates of cognitive resilience
+
+## 8.0 Registered hypotheses (frozen before any anatomy-cognition association)
+
+The functional systems and the primary tests were written into `R/seaad_anatomy.R`
+(`an_systems()`) and the table below **before** any association between anatomy and cognition
+was computed. The first render froze them to `results/frozen/`, and every later render checks
+the frozen file. The systems overlap by design; they are hypotheses, not exclusive mappings.
+
+```{r}
+#| label: registry-freeze
+sys <- an_systems()
+sys_flat <- sys %>% transmute(system, outcome, core = map_chr(core, paste, collapse = ";"),
+                              extended = map_chr(extended, paste, collapse = ";"), rationale)
+primary_tests <- tribble(
+  ~test_id, ~feature, ~outcome, ~representation, ~question,
+  "G1", "global|brain_weight_g", "casi", "B global", "global anatomical magnitude and terminal cognition at fixed progression",
+  "G2", "global|brain_weight_g", "common3_level", "B global", "global magnitude and common cognitive preservation",
+  "G3", "global|cerebral_hemisphere_cm3", "casi", "B global", "MRI global magnitude and terminal cognition",
+  "G4", "global|cerebral_hemisphere_cm3", "common3_level", "B global", "MRI global magnitude and common cognitive preservation",
+  "S1", "system|MTL", "mem_level", "A absolute", "medial temporal system volume and memory",
+  "S2", "system|frontal", "exf_level", "A absolute", "dorsolateral frontal system volume and executive function",
+  "S3", "system|lateral_temporal", "lan_level", "A absolute", "lateral temporal system volume and language",
+  "S4", "system|posterior", "vsp_level", "A absolute", "posterior parietal-occipital system volume and visuospatial function (limited scale)")
+reg_txt <- c(capture.output(write.csv(sys_flat, row.names = FALSE)), capture.output(write.csv(primary_tests, row.names = FALSE)))
+FROZEN_REG <- file.path(ap$frozen_dir, "nb08_anatomical_registry_20261203.txt")
+if (!file.exists(FROZEN_REG)) writeLines(reg_txt, FROZEN_REG)
+stopifnot("the registered systems and primary tests are unchanged since the freeze" = identical(readLines(FROZEN_REG), reg_txt))
+REG_MD5 <- unname(tools::md5sum(FROZEN_REG))
+sys_flat %>% show_table(caption = sprintf("Registered functional systems (frozen: %s, MD5 %s).", basename(FROZEN_REG), REG_MD5))
+primary_tests %>% show_table(caption = "Registered primary tests (BH over these eight). Everything else in Section 8 is either a prespecified secondary analysis or reverse-translational discovery, labelled as such.")
+```
+
+## 8.1 Outcomes, cohort and model
+
+The outcomes are the foundational notebook 06 outcomes: last CASI and the memory, executive,
+language and visuospatial levels 3 years before death. The derived three-domain common level and
+the selective contrasts are also used. Each domain level comes from the notebook 06 trajectory
+model *without pathology* (M0, all ACT donors), so pathology enters only on the right-hand side.
+
+The joint adjusted model is
+`outcome = age + sex + education (+ CASI-to-death interval) + Global pTau PS + Global pTau PS² + anatomical feature`,
+which keeps the notebook 06 M2 reference terms. MRI features also adjust for the imaged
+hemisphere; relative (C) features also adjust for the log volume of the rest of the hemisphere.
+Features are per SD. Estimates are full-cohort in-sample (OLS and donor-bootstrap intervals, LOO
+influence); Section 8.7 gives held-out estimates.
+
+```{r}
+#| label: cog-data
+stopifnot("the CASI outcome is the observed last CASI" = all(Yw$casi == D$casi[match(Yw$donor_id, D$donor_id)], na.rm = TRUE))
+Dc <- D %>% filter(is_act) %>% left_join(Yw %>% select(-casi), by = "donor_id") %>% mutate(gp2 = gp^2)
+x0_cols <- function(o) c("age", "male", "education", if (str_starts(o, "casi")) "casi_interval", "gp", "gp2")
+Zrel <- sapply(gm_keys, function(k) { f <- an_relative_fit(LVp[, k], LR[, k], D$right); an_relative_apply(f, LVp[, k], LR[, k], D$right) / f$sigma })
+rownames(Zrel) <- D$donor_id
+sys_score <- function(Z, keys, min_frac = 2 / 3) { s <- rowMeans(Z[, keys, drop = FALSE], na.rm = TRUE); s[rowMeans(!is.na(Z[, keys, drop = FALSE])) < min_frac] <- NA; s }
+# feature catalogue: id -> donor vector (all 84), extra adjustment columns, family
+feat <- list()
+for (i in seq_len(nrow(glob_meas))) feat[[glob_meas$measure_id[i]]] <- list(x = D[[glob_meas$col[i]]], extra = if (glob_meas$hemi[i]) "right" else NULL, family = "B global")
+feat[["global|profile_mean"]] <- list(x = D$profile_mean, extra = NULL, family = "B global")
+for (s in seq_len(nrow(sys))) {
+  feat[[paste0("system|", sys$system[s])]] <- list(x = sys_score(Zabs, sys$core[[s]]), extra = NULL, family = "system A absolute")
+  feat[[paste0("system_rel|", sys$system[s])]] <- list(x = sys_score(Zrel, sys$core[[s]]), extra = NULL, family = "system C relative")
+}
+for (k in gm_keys) {
+  feat[[paste0("mri|", k)]] <- list(x = LVp[, k], extra = "right", family = "label A absolute")
+  feat[[paste0("mri_rel|", k)]] <- list(x = LVp[, k], extra = c("right", "lr"), lr = LR[, k], family = "label C relative")
+}
+for (g in micro_units %>% distinct(unit, region, compartment, measure) %>% split(seq_len(nrow(.)))) {
+  v <- micro_units %>% filter(unit == g$unit, measure == g$measure)
+  feat[[paste("micro", g$region, g$compartment, g$measure, sep = "|")]] <- list(x = v$value[match(D$donor_id, v$donor_id)], extra = NULL,
+    family = if (g$compartment == "Grey matter") "micro grey matter" else "micro compartment")
+}
+cog_effect <- function(fid, o, data = Dc, x0 = x0_cols(o), boot = TRUE, xsrc = feat[[fid]], ysrc = NULL) {
+  idx <- match(data$donor_id, D$donor_id)
+  X0 <- data[x0]
+  if ("right" %in% xsrc$extra) X0$right <- D$right[idx]
+  if ("lr" %in% xsrc$extra) X0$lr <- xsrc$lr[idx]
+  y <- if (is.null(ysrc)) data[[o]] else ysrc
+  an_effect(y, X0, xsrc$x[idx], data$donor_id, boot = boot) %>% mutate(feature = fid, outcome = o, family = xsrc$family)
+}
+cog_n <- Dc %>% summarise(act = n(), with_casi = sum(!is.na(casi)), with_mem = sum(!is.na(mem_level)), with_mri = sum(has_mri & !is.na(casi)),
+                          with_bw = sum(!is.na(brain_weight_g) & !is.na(casi)))
+cog_n %>% show_table(caption = "ACT donors available for the cognition models.")
+```
+
+## 8.2 Global anatomical magnitude
+
+```{r}
+#| label: cog-global
+COG_OUT <- c("casi", "mem_level", "exf_level", "lan_level", "vsp_level", "common3_level")
+cog_glob <- cached("cog_global", crossing(feature = c(glob_meas$measure_id, "global|profile_mean"), outcome = COG_OUT) %>%
+  pmap_dfr(function(feature, outcome) cog_effect(feature, outcome)))
+cog_glob %>% transmute(feature, outcome = OUT_LAB[outcome], n, `per SD (outcome units)` = fmt_pm(estimate, lo, hi),
+                       `std (SD/SD)` = std_estimate, `bootstrap 95%` = sprintf("[%+.2f, %+.2f]", boot_lo, boot_hi), p = fmt_p(p),
+                       `partial R²` = partial_r2, `most influential` = loo_most_influential, `sign flip` = loo_sign_flip) %>%
+  show_table(caption = "Global magnitude added to the M2 reference model (per SD of the log measure).")
+```
+
+## 8.3 Hypothesis-driven systems and the primary tests
+
+```{r}
+#| label: cog-systems
+cog_sys <- cached("cog_systems", crossing(feature = c(paste0("system|", sys$system), paste0("system_rel|", sys$system)), outcome = COG_OUT) %>%
+  pmap_dfr(function(feature, outcome) cog_effect(feature, outcome)))
+prim <- primary_tests %>% left_join(bind_rows(cog_glob, cog_sys), by = c("feature", "outcome")) %>% mutate(q = an_bh(p))
+claim("8.3", "registered tests G1-G4, S1 and S3 have q < 0.10 with positive estimates" =
+        with(prim %>% filter(test_id %in% c("G1", "G2", "G3", "G4", "S1", "S3")), all(q < 0.10 & estimate > 0)),
+      "registered test S4 (posterior system -> visuospatial) does not reach q < 0.10" = prim$q[prim$test_id == "S4"] >= 0.10)
+prim %>% transmute(test_id, feature, outcome = OUT_LAB[outcome], n, `per SD` = fmt_pm(estimate, lo, hi), `std` = std_estimate,
+                   `bootstrap 95%` = sprintf("[%+.2f, %+.2f]", boot_lo, boot_hi), p = fmt_p(p), q = fmt_p(q), `partial R²` = partial_r2,
+                   `most influential` = loo_most_influential, `max LOO shift (SE)` = loo_max_shift_se) %>%
+  show_table(caption = "Registered primary tests (BH over eight).")
+cog_sys %>% transmute(feature, outcome = OUT_LAB[outcome], n, std_estimate, lo_std = lo / outcome_sd, hi_std = hi / outcome_sd, p = fmt_p(p)) %>%
+  show_table(caption = "Every system summary (absolute and relative) against every outcome: standardized effects (SD outcome per SD system volume).")
+```
+
+## 8.4 Reverse-translational discovery
+
+All 40 grey-matter labels (absolute and relative) and all QNP morphometry units are screened
+against the five foundational outcomes. BH is applied within outcome × feature family. This is
+discovery: a hit is a target for biological follow-up, not a validated predictor. Section 8.7
+evaluates the complete selection procedure held out.
+
+```{r}
+#| label: cog-discovery
+disc_ids <- names(feat)[map_chr(feat, "family") %in% c("label A absolute", "label C relative", "micro grey matter", "micro compartment")]
+cog_disc <- cached("cog_discovery", crossing(feature = disc_ids, outcome = names(FOUNDATIONAL)) %>%
+  split(seq_len(nrow(.))) %>% par_map(function(r) cog_effect(r$feature, r$outcome)) %>% bind_rows()) %>%
+  group_by(outcome, family) %>% mutate(q = an_bh(p)) %>% ungroup() %>%
+  mutate(key = str_remove(feature, "^mri(_rel)?\\|")) %>% left_join(mdict %>% select(key, display, lobe), by = "key")
+disc_top <- cog_disc %>% group_by(outcome, family) %>% slice_min(p, n = 3, with_ties = FALSE) %>% ungroup()
+claim("8.4", "absolute grey-matter labels survive BH (q < 0.10) for memory" =
+        any(cog_disc$q[cog_disc$outcome == "mem_level" & cog_disc$family == "label A absolute"] < 0.10),
+      "no relative grey-matter label survives BH (q < 0.10) for memory" =
+        !any(cog_disc$q[cog_disc$outcome == "mem_level" & cog_disc$family == "label C relative"] < 0.10))
+disc_top %>% transmute(outcome = OUT_LAB[outcome], family, feature = coalesce(display, feature), n, `std` = std_estimate,
+                       `95% (std)` = sprintf("[%+.2f, %+.2f]", lo / outcome_sd, hi / outcome_sd), p = fmt_p(p), q = fmt_p(q),
+                       `most influential` = loo_most_influential, `sign flip` = loo_sign_flip) %>%
+  show_table(caption = "Discovery screen: the three smallest p per outcome x family. q = BH within outcome x family.")
+cog_disc %>% group_by(outcome = OUT_LAB[outcome], family) %>%
+  summarise(features = n(), `p < 0.05` = sum(p < 0.05), `q < 0.10` = sum(q < 0.10), `expected p < 0.05 under null` = round(0.05 * n(), 1),
+            `median std` = median(std_estimate), .groups = "drop") %>%
+  show_table(caption = "Discovery screen summary: hits against the number expected by chance.")
+```
+
+## 8.5 Sensitivity of the primary tests and the leading discovery hits
+
+```{r}
+#| label: cog-sensitivity
+sens_targets <- bind_rows(primary_tests %>% select(feature, outcome) %>% mutate(origin = "registered primary"),
+                          disc_top %>% filter(family %in% c("label A absolute", "label C relative", "micro grey matter", "micro compartment")) %>%
+                            group_by(outcome) %>% slice_min(p, n = 2, with_ties = FALSE) %>% ungroup() %>% select(feature, outcome) %>%
+                            mutate(origin = "post hoc discovery lead")) %>% distinct(feature, outcome, .keep_all = TRUE)
+sens_one <- function(feature, outcome, origin) {
+  base <- cog_effect(feature, outcome, boot = FALSE) %>% mutate(variant = "M2 reference (primary)")
+  ns <- Dc %>% bind_cols(as_tibble(an_pbasis(Dc$gp, "ns3")))
+  cgq <- Dc %>% mutate(cg2 = cg^2)
+  xs <- feat[[feature]]
+  if (str_starts(feature, "mri\\||mri_rel\\|")) { xs_s <- xs; xs_s$x <- LVs[, str_remove(feature, "^mri(_rel)?\\|")] } else xs_s <- NULL
+  inf <- base$loo_most_influential
+  bind_rows(base,
+    cog_effect(feature, outcome, data = ns, x0 = c(setdiff(x0_cols(outcome), c("gp", "gp2")), paste0("ps_ns", 1:3)), boot = FALSE) %>% mutate(variant = "Kavli spline ns(Global pTau PS, 3 df)"),
+    cog_effect(feature, outcome, data = cgq, x0 = c(setdiff(x0_cols(outcome), c("gp", "gp2")), "cg", "cg2"), boot = FALSE) %>% mutate(variant = "overall Global PS + square"),
+    cog_effect(feature, outcome, data = Dc %>% filter(!severe), boot = FALSE) %>% mutate(variant = "without severely affected donors"),
+    cog_effect(feature, outcome, data = Dc %>% filter(!donor_id %in% AN_NEUN_FLOOR), boot = FALSE) %>% mutate(variant = "without NeuN-floor donors"),
+    cog_effect(feature, outcome, x0 = c(x0_cols(outcome), "late_2_3"), boot = FALSE) %>% mutate(variant = "+ LATE-NC 2-3"),
+    cog_effect(feature, outcome, data = Dc %>% filter(donor_id != inf), boot = FALSE) %>% mutate(variant = paste("without most influential donor", inf)),
+    if (outcome == "casi") cog_effect(feature, "casi_logit", boot = FALSE) %>% mutate(variant = "logit CASI"),
+    if (!is.null(xs_s)) cog_effect(feature, outcome, xsrc = xs_s, boot = FALSE) %>% mutate(variant = "QC-flagged volumes included"),
+    if (str_starts(feature, "mri\\||system\\|")) cog_effect(feature, outcome, x0 = c(x0_cols(outcome), "log_bw"), data = Dc, boot = FALSE) %>% mutate(variant = "+ fresh brain weight")
+  ) %>% mutate(origin = origin)
+}
+cog_sens <- cached("cog_sensitivity", pmap_dfr(sens_targets, sens_one))
+cog_sens %>% transmute(origin, feature, outcome = OUT_LAB[outcome], variant, n, std = std_estimate,
+                       `95% (std)` = sprintf("[%+.2f, %+.2f]", lo / outcome_sd, hi / outcome_sd), p = fmt_p(p)) %>%
+  show_table(caption = "Sensitivity of the registered primary tests and the two leading discovery hits per outcome.")
+```
+
+## 8.6 Descriptive: frozen resilience deviations and anatomical deviations
+
+The frozen notebook 06 M2 deviations (registry `*__z`, in-sample) are correlated with the
+pathology-conditioned anatomical deviations of Section 6.5 (Spearman, donor bootstrap). This is
+a descriptive companion to the joint models and not independent evidence: both deviations
+condition on the same progression score.
+
+```{r}
+#| label: dev-correlations
+nb06_z <- c(global_casi_terminal__z = "CASI resilience", mem_level_lmm__z = "Memory", exf_level_lmm__z = "Executive",
+            lan_level_lmm__z = "Language", vsp_level_lmm__z = "Visuospatial*", common_level_mv__z = "Common (4 domains)",
+            contrast_mem_level_mv__z = "Memory contrast", contrast_exf_level_mv__z = "Executive contrast", contrast_lan_level_mv__z = "Language contrast")
+dev_g <- devs %>% filter(!str_detect(reference, "AT8|rest")) %>% select(donor_id, measure_id, deviation_std)
+sys_dev <- map_dfr(seq_len(nrow(sys)), function(s) dev_g %>% filter(measure_id %in% paste0("mri|", sys$core[[s]])) %>%
+  group_by(donor_id) %>% summarise(deviation_std = if (n() >= 2) mean(deviation_std) else NA_real_, .groups = "drop") %>%
+  mutate(measure_id = paste0("system|", sys$system[s])))
+dev_sel <- bind_rows(dev_g %>% filter(measure_id %in% c("global|brain_weight_g", "global|cerebral_hemisphere_cm3", "mri|sub_hippocampus", "mri|ctx_entorhinal",
+                                                        "micro|HIP|Grey matter|neun_density", "micro|MEC|Grey matter|neun_density", "micro|MTG|Grey matter|neun_density")),
+                     sys_dev)
+dcor <- cached("deviation_correlations", crossing(measure_id = unique(dev_sel$measure_id), zcol = names(nb06_z)) %>% pmap_dfr(function(measure_id, zcol) {
+  d <- dev_sel %>% filter(measure_id == !!measure_id) %>% inner_join(reg %>% select(donor_id, z = all_of(zcol)), by = "donor_id") %>% filter(!is.na(z), !is.na(deviation_std))
+  set.seed(AN_SEED); bb <- replicate(1000, { i <- sample.int(nrow(d), replace = TRUE); cor(d$deviation_std[i], d$z[i], method = "spearman") })
+  tibble(measure_id, phenotype = nb06_z[zcol], n = nrow(d), rho = cor(d$deviation_std, d$z, method = "spearman"),
+         lo = quantile(bb, 0.025, na.rm = TRUE), hi = quantile(bb, 0.975, na.rm = TRUE))
+}))
+dcor %>% mutate(ci = sprintf("%+.2f [%+.2f, %+.2f]", rho, lo, hi)) %>% select(measure_id, phenotype, ci) %>%
+  pivot_wider(names_from = phenotype, values_from = ci) %>%
+  show_table(caption = "Spearman correlation (donor-bootstrap 95%) of frozen notebook 06 resilience deviations with pathology-conditioned anatomical deviations (ACT donors).")
+```
+
+## 8.7 Held-out evaluation (identical donors and folds)
+
+Every compared model uses the same eligible donors and the same 5-fold × 10 folds: ACT donors
+with MRI and brain weight. Within each training fold the following are refitted:
+
+- outcome construction (notebook 06 M0 trajectory model);
+- hemisphere adjustment, standardization and allometric residualization of the features;
+- ridge penalties;
+- for the nested discovery model, the selection of the single best label.
+
+Negative held-out R² increments are kept.
+
+```{r}
+#| label: cv-setup
+elig <- D %>% filter(is_act, has_mri, !is.na(brain_weight_g), !is.na(casi)) %>% pull(donor_id)
+folds <- mr_folds(elig, D$gp[match(elig, D$donor_id)], CV_K, CV_REPEATS, AN_SEED)
+fold_tasks <- unlist(lapply(seq_along(folds), function(r) lapply(sort(unique(folds[[r]])), function(f) c(r, f))), recursive = FALSE)
+Ycache <- cached("cv_outcomes", { v <- par_map(fold_tasks, function(tk) { fo <- folds[[tk[1]]]
+  mr_fold_outcomes(A, names(fo)[fo != tk[2]], names(fo)[fo == tk[2]]) }); names(v) <- map_chr(fold_tasks, paste, collapse = "_"); v },
+  params = paste(elig, collapse = ","))
+RT <- setNames(D$right, D$donor_id); LVn <- LVp; LRn <- LR
+zfit <- function(x, tr, te) { mu <- mean(x[tr], na.rm = TRUE); s <- sd(x[tr], na.rm = TRUE); z <- (x[c(tr, te)] - mu) / s; z[is.na(z)] <- 0
+  list(train = cbind(z[seq_along(tr)]), test = cbind(z[length(tr) + seq_along(te)])) }
+fb_global <- function(col) function(tr, te, ytr) { x <- setNames(if (col == "log_bw") D$log_bw else
+  an_habs_apply(an_habs_fit(D[[col]][match(tr, D$donor_id)], RT[tr]), D[[col]], D$right), D$donor_id); zfit(x, tr, te) }
+habs_cols <- function(keys, tr, te) sapply(keys, function(k) { f <- an_habs_fit(LVn[tr, k], RT[tr]); z <- an_habs_apply(f, LVn[c(tr, te), k], RT[c(tr, te)]); z[is.na(z)] <- 0; z })
+rel_cols <- function(keys, tr, te) sapply(keys, function(k) { f <- an_relative_fit(LVn[tr, k], LRn[tr, k], RT[tr])
+  z <- an_relative_apply(f, LVn[c(tr, te), k], LRn[c(tr, te), k], RT[c(tr, te)]) / f$sigma; z[is.na(z)] <- 0; z })
+split_tt <- function(M, tr) list(train = M[seq_along(tr), , drop = FALSE], test = M[-seq_along(tr), , drop = FALSE])
+fb_sys <- function(keys, rel = FALSE) function(tr, te, ytr) { M <- if (rel) rel_cols(keys, tr, te) else habs_cols(keys, tr, te)
+  s <- rowMeans(M); s <- (s - mean(s[seq_along(tr)])) / sd(s[seq_along(tr)]); split_tt(cbind(s), tr) }
+fb_joint <- function(keys) function(tr, te, ytr) split_tt(habs_cols(keys, tr, te), tr)
+fb_ridge <- function(keys) function(tr, te, ytr) { s <- split_tt(habs_cols(keys, tr, te) / sqrt(length(keys)), tr); s$penalized <- TRUE; s }
+fb_bw_rel <- function(keys) function(tr, te, ytr) { a <- fb_global("log_bw")(tr, te, ytr); b <- fb_sys(keys, TRUE)(tr, te, ytr)
+  list(train = cbind(a$train, b$train), test = cbind(a$test, b$test)) }
+fb_micro <- function(fid) function(tr, te, ytr) zfit(setNames(feat[[fid]]$x, D$donor_id), tr, te)
+fb_nested <- function(outcome) function(tr, te, ytr) {
+  M <- habs_cols(gm_keys, tr, te); dtr <- A$donors[match(tr, A$donors$donor_id), ]
+  x0 <- mr_x0(dtr, dtr, ref = "M2", casi = str_starts(outcome, "casi"))$train
+  p <- apply(M[seq_along(tr), , drop = FALSE], 2, function(z) { X <- cbind(x0, z); f <- lm.fit(X, ytr); df <- length(ytr) - ncol(X)
+    se <- sqrt(sum(f$residuals^2) / df * solve(crossprod(X))[ncol(X), ncol(X)]); 2 * pt(-abs(f$coefficients[ncol(X)] / se), df) })
+  j <- which.min(p); out <- split_tt(M[, j, drop = FALSE], tr); out$selected <- gm_keys[j]; out }
+sysk <- setNames(sys$core, sys$system)
+cv_models <- function(o) {
+  m <- list(ref = NULL, `+ brain weight` = fb_global("log_bw"), `+ cerebral hemisphere` = fb_global("log_cereb"),
+            `+ ridge, 40 labels` = fb_ridge(gm_keys), `+ nested best label` = fb_nested(o))
+  own <- sys$system[sys$outcome == o]
+  if (length(own)) m <- c(m, setNames(list(fb_sys(sysk[[own]]), fb_sys(sysk[[own]], TRUE), fb_joint(sysk[[own]]), fb_bw_rel(sysk[[own]])),
+                                      paste(c("+ system", "+ system (relative)", "+ system members (joint)", "+ brain weight + system (relative)"), own)))
+  if (o == "mem_level") m <- c(m, list(`+ hippocampus` = fb_joint("sub_hippocampus"), `+ entorhinal` = fb_joint("ctx_entorhinal"),
+                                       `+ parahippocampal` = fb_joint("ctx_parahippocampal"), `+ HIP NeuN density` = fb_micro("micro|HIP|Grey matter|neun_density"),
+                                       `+ MEC NeuN density` = fb_micro("micro|MEC|Grey matter|neun_density")))
+  if (o %in% c("casi", "common3_level")) m <- c(m, list(`+ four system summaries (joint)` = function(tr, te, ytr) {
+    M <- sapply(sys$system, function(s) { r <- fb_sys(sysk[[s]])(tr, te, ytr); c(r$train, r$test) }); split_tt(M, tr) }))
+  m
+}
+```
+
+```{r}
+#| label: cv-run
+cv_pred <- cached("cv_predictions", map_dfr(COG_OUT, function(o) an_cv(A, elig, folds, o, cv_models(o), Ycache, par = par_map)),
+                  params = paste(elig, collapse = ","))
+cv_perf <- mr_perf(cv_pred)
+cv_paired <- map_dfr(COG_OUT, function(o) { ms <- setdiff(unique(cv_pred$model[cv_pred$outcome == o]), "ref")
+  map_dfr(ms, function(m) mr_paired(cv_pred %>% filter(outcome == o), "ref", m, B = B_BOOT, seed = AN_SEED)) })
+nested_sel <- cv_pred %>% filter(model == "+ nested best label") %>% distinct(outcome, rep, fold, selected) %>% count(outcome, selected, sort = TRUE) %>%
+  left_join(mdict %>% select(selected = key, display), by = "selected")
+cvp <- function(o, m) cv_paired %>% filter(outcome == o, model_b == m)
+claim("8.7", "brain weight improves held-out executive prediction in every repeat" = cvp("exf_level", "+ brain weight")$share_better == 1,
+      "nested single-label selection lowers held-out memory R² (overfitting)" = cvp("mem_level", "+ nested best label")$delta_r2 < 0,
+      "the 40-label ridge improves held-out CASI with a bootstrap interval above 0" = cvp("casi", "+ ridge, 40 labels")$lo > 0)
+claim("8.7", "every compared model uses identical donors within an outcome" =
+        cv_pred %>% group_by(outcome, model) %>% summarise(k = paste(sort(unique(donor_id)), collapse = ","), .groups = "drop") %>%
+        group_by(outcome) %>% summarise(same = n_distinct(k) == 1) %>% pull(same) %>% all())
+cv_paired %>% left_join(cv_perf %>% select(outcome, model_b = model, r2_mean), by = c("outcome", "model_b")) %>%
+  transmute(outcome = OUT_LAB[outcome], model = model_b, n, `held-out R²` = r2_mean, `ΔR² vs reference` = sprintf("%+.3f [%+.3f, %+.3f]", delta_r2, lo, hi),
+            `share of repeats better` = share_better) %>%
+  show_table(caption = sprintf("Held-out increments over the M2 reference (5-fold x 10, %d ACT donors with MRI and brain weight; fold-built outcomes). Donor-bootstrap 95%% intervals.", length(elig)))
+nested_sel %>% group_by(outcome) %>% slice_max(n, n = 3) %>% ungroup() %>% transmute(outcome = OUT_LAB[outcome], label = display, `times selected (of 50)` = n) %>%
+  show_table(caption = "Nested discovery: which label the inner selection picked most often.")
+```
+
+## 8.8 Restricted sensitivity: imaged hemisphere and language
+
+Language is usually left-lateralized, and each donor has one imaged hemisphere, so a lateral
+temporal volume may relate more to language when the left hemisphere was imaged. This is a
+restricted sensitivity analysis added with the hierarchy revision, not a registered test: the
+absolute lateral temporal system and its two members are fitted with a feature × left-imaged
+interaction (main effects kept), and separately within left- and right-imaged donors.
+
+```{r}
+#| label: language-hemisphere
+lang_feats <- c("system|lateral_temporal", "mri|ctx_superior_temporal", "mri|ctx_middle_temporal")
+lang_hemi <- map_dfr(lang_feats, function(fid) {
+  x <- feat[[fid]]$x[match(Dc$donor_id, D$donor_id)]
+  d <- Dc %>% mutate(f = x, left = 1 - D$right[match(donor_id, D$donor_id)]) %>% filter(!is.na(f), !is.na(lan_level), !is.na(left))
+  d$fz <- (d$f - mean(d$f)) / sd(d$f); d$fz_left <- d$fz * d$left; sy <- sd(d$lan_level)
+  fi <- lm(lan_level ~ age + male + education + gp + gp2 + left + fz + fz_left, data = d)
+  ci <- confint(fi)["fz_left", ]
+  sub <- map_dfr(c(Left = 1, Right = 0), function(h) {
+    dd <- d %>% filter(left == h); f1 <- lm(lan_level ~ age + male + education + gp + gp2 + fz, data = dd); c1 <- confint(f1)["fz", ]
+    tibble(n = nrow(dd), std = coef(f1)[["fz"]] / sy, lo = c1[1] / sy, hi = c1[2] / sy) }, .id = "hemisphere")
+  bind_rows(sub %>% mutate(term = paste0("within ", hemisphere, "-imaged donors")),
+            tibble(term = "feature x left-imaged interaction", n = nrow(d), std = coef(fi)[["fz_left"]] / sy, lo = ci[1] / sy, hi = ci[2] / sy,
+                   p = summary(fi)$coefficients["fz_left", 4])) %>% mutate(feature = fid)
+})
+claim("8.8", "the lateral temporal system x imaged-hemisphere interaction for language has a 95% CI including 0" =
+        with(lang_hemi %>% filter(feature == "system|lateral_temporal", str_detect(term, "interaction")), lo < 0 & hi > 0))
+lang_hemi %>% transmute(feature, term, n, `std (SD/SD)` = std, `95%` = sprintf("[%+.2f, %+.2f]", lo, hi), p = fmt_p(p)) %>%
+  show_table(caption = "Language level against absolute lateral temporal volume by imaged hemisphere (M2 adjustment; standardized within all donors of the feature). Restricted sensitivity, in-sample.")
+```
+
+# 9. Analysis D — common and selective anatomical-cognitive relationships
+
+A positive selective contrast means a domain is preserved relative to the donor's own profile, not
+that it is above expectation in absolute terms. Domain specificity is therefore tested on the
+absolute (foundational) domain levels. All outcomes are standardized on the same donors, and the
+contrast `b_own - mean(b_others)` is estimated with a paired donor bootstrap that preserves the
+covariance of outcomes within donors.
+
+```{r}
+#| label: specificity
+spec_feats <- tribble(~feature, ~own, ~others,
+  "global|brain_weight_g", "mem_level", c("exf_level", "lan_level"),
+  "global|cerebral_hemisphere_cm3", "mem_level", c("exf_level", "lan_level"),
+  "system|MTL", "mem_level", c("exf_level", "lan_level"),
+  "system_rel|MTL", "mem_level", c("exf_level", "lan_level"),
+  "mri|sub_hippocampus", "mem_level", c("exf_level", "lan_level"),
+  "mri|ctx_entorhinal", "mem_level", c("exf_level", "lan_level"),
+  "micro|HIP|Grey matter|neun_density", "mem_level", c("exf_level", "lan_level"),
+  "system|frontal", "exf_level", c("mem_level", "lan_level"),
+  "system|lateral_temporal", "lan_level", c("mem_level", "exf_level"),
+  "system|posterior", "vsp_level", c("mem_level", "exf_level", "lan_level"))
+spec_res <- cached("specificity", pmap_dfr(spec_feats, function(feature, own, others) {
+  xs <- feat[[feature]]; idx <- match(Dc$donor_id, D$donor_id)
+  x <- xs$x[idx]
+  if (str_starts(feature, "mri\\|")) x <- Zabs[idx, str_remove(feature, "^mri\\|")]
+  X0 <- Dc[c("age", "male", "education", "gp", "gp2")]; if (!is.null(xs$extra) && "right" %in% xs$extra) X0$right <- D$right[idx]
+  an_specificity(x, Dc, X0, outcomes = unique(c("mem_level", "exf_level", "lan_level", own)), contrast = c(own, others)) %>%
+    mutate(feature = feature, own = own)
+}))
+claim("9", "no own-minus-others domain contrast has a 95% interval excluding 0" =
+        with(spec_res %>% filter(str_detect(term, " - mean\\(")), all(lo < 0 & hi > 0)))
+contr_res <- cached("contrast_outcomes", crossing(feature = c(paste0("system_rel|", sys$system), paste0("system|", sys$system), "global|brain_weight_g"),
+                                                   outcome = c("contrast_mem", "contrast_exf", "contrast_lan")) %>%
+  pmap_dfr(function(feature, outcome) cog_effect(feature, outcome)))
+spec_res %>% transmute(feature, term, n, estimate, `95%` = sprintf("[%+.2f, %+.2f]", lo, hi), p_boot = fmt_p(p_boot)) %>%
+  show_table(caption = "Domain specificity: standardized coefficient per outcome (SD/SD, M2 adjustment) and own-minus-others contrast, paired donor bootstrap.")
+contr_res %>% transmute(feature, outcome = OUT_LAB[outcome], n, std = std_estimate, `95% (std)` = sprintf("[%+.2f, %+.2f]", lo / outcome_sd, hi / outcome_sd), p = fmt_p(p)) %>%
+  show_table(caption = "Selective (relative) cognitive contrasts against absolute and relative system volume.")
+```
+
+# 10. Analysis E — simple functional-system aggregation
+
+Starting with the medial temporal system and memory, the models compared are:
+
+- each core region alone;
+- a joint model of the three regions, with free coefficients;
+- the prespecified 1-df system summary (mean of hemisphere-adjusted standardized volumes);
+- global magnitude plus the relative system profile.
+
+All are linear and in-sample here; Section 8.7 holds out the same models with identical folds.
+
+```{r}
+#| label: systems-e
+sys_models <- cached("system_models", map_dfr(seq_len(nrow(sys)), function(s) {
+  o <- sys$outcome[s]; keys <- sys$core[[s]]; idx <- match(Dc$donor_id, D$donor_id)
+  X0 <- Dc[x0_cols(o)]; Zm <- Zabs[idx, keys, drop = FALSE]
+  ok <- complete.cases(Dc[[o]], X0, Zm)
+  jf <- lm(Dc[[o]][ok] ~ ., data = cbind(X0[ok, ], Zm[ok, , drop = FALSE]))
+  co <- broom::tidy(jf, conf.int = TRUE) %>% filter(term %in% keys) %>%
+    transmute(system = sys$system[s], outcome = o, model = "joint (free coefficients)", term, estimate, lo = conf.low, hi = conf.high, p = p.value, n = sum(ok))
+  blk <- an_block_test(Dc[[o]], X0, Zm) %>% transmute(system = sys$system[s], outcome = o, model = "joint (free coefficients)", term = "block F test", estimate = delta_r2, lo = NA, hi = NA, p, n, loo_dr2 = loo_delta_r2)
+  sm <- an_block_test(Dc[[o]], X0, cbind(s = sys_score(Zabs, keys)[idx])) %>% transmute(system = sys$system[s], outcome = o, model = "system summary (1 df)", term = "block F test", estimate = delta_r2, lo = NA, hi = NA, p, n, loo_dr2 = loo_delta_r2)
+  singles <- map_dfr(keys, ~ cog_effect(paste0("mri|", .x), o, boot = FALSE) %>% transmute(system = sys$system[s], outcome = o, model = "single region", term = .x, estimate, lo, hi, p, n))
+  bwrel <- an_block_test(Dc[[o]], X0, cbind(bw = Dc$log_bw, r = sys_score(Zrel, keys)[idx])) %>%
+    transmute(system = sys$system[s], outcome = o, model = "brain weight + relative system", term = "block F test", estimate = delta_r2, lo = NA, hi = NA, p, n, loo_dr2 = loo_delta_r2)
+  bind_rows(singles, co, blk, sm, bwrel)
+}))
+mtl_micro <- {  # medial temporal cellular integrity: mean of standardized HIP and MEC NeuN density (both QC-passed)
+  h <- feat[["micro|HIP|Grey matter|neun_density"]]$x; m <- feat[["micro|MEC|Grey matter|neun_density"]]$x
+  list(x = rowMeans(cbind(scale(h), scale(m))), extra = NULL, family = "micro system") }
+sys_micro <- cog_effect("micro_system|MTL NeuN density", "mem_level", xsrc = mtl_micro)
+sys_models %>% left_join(mdict %>% select(term = key, display), by = "term") %>%
+  transmute(system, outcome = OUT_LAB[outcome], model, term = coalesce(display, term), n, estimate, lo, hi, p = fmt_p(p), loo_dr2) %>%
+  show_table(caption = "Functional-system models (in-sample). Single regions and joint coefficients are in outcome units per SD of hemisphere-adjusted volume; block rows report ΔR², F-test p and closed-form LOO ΔR².")
+sys_micro %>% transmute(feature, outcome = OUT_LAB[outcome], n, std = std_estimate, `95% (std)` = sprintf("[%+.2f, %+.2f]", lo / outcome_sd, hi / outcome_sd), p = fmt_p(p)) %>%
+  show_table(caption = "Medial temporal cellular integrity (HIP + MEC NeuN density) and memory.")
+```
+
+# 11. Informative donors
+
+Selection rule, fixed in advance: the six named donors, plus every donor in the frozen notebook 06
+registry tiers A+ (convincing resilience), A− (convincing vulnerability) and C (domain-specific
+resilience). No donor is added or replaced for its multimodal pattern.
+
+For each donor:
+
+- **Excess regional tau** is the standardized residual of the released Local pTau PS of MEC and
+  HIP given ns(Global pTau PS) (all donors).
+- **Anatomical deviations** come from Section 6.5.
+- **Cognition** is the frozen notebook 06 M2 z.
+
+Two patterns are kept apart:
+
+- *low regional pathology*: both excess-tau z < −0.5;
+- *preserved anatomy despite substantial regional pathology*: either excess-tau z ≥ 0 and a
+  hippocampal or entorhinal deviation > +0.5.
+
+These are case descriptions for hypothesis refinement, not validation.
+
+```{r}
+#| label: donors
+named <- c("H21.33.035", "H21.33.039", "H21.33.010", "H21.33.036", "H20.33.024", "H21.33.027")
+tiered <- reg %>% filter(str_detect(coalesce(followup_tier, ""), "^(A\\+|A-|C) ")) %>% pull(donor_id)
+don_ids <- unique(c(named, tiered))
+excess <- map_dfr(c("MEC", "HIP"), function(r) {
+  d <- D %>% mutate(y = .data[[paste0("lp_", r)]]) %>% filter(!is.na(y), !is.na(gp))
+  an_expected_apply(an_expected_fit(d, character(0), "gp", "ns3"), d) %>% transmute(donor_id, var = paste0("excess_tau_", r), value = deviation_std) })
+devw <- devs %>% filter(!str_detect(reference, "rest")) %>%
+  mutate(var = paste0(str_replace_all(measure_id, "[|]", "_"), if_else(str_detect(reference, "AT8"), "__local", ""))) %>%
+  select(donor_id, var, value = deviation_std)
+sysw <- tibble(donor_id = D$donor_id, mtl_system_abs = feat[["system|MTL"]]$x, mtl_system_rel = feat[["system_rel|MTL"]]$x)
+don_prof <- reg %>% filter(donor_id %in% don_ids) %>%
+  select(donor_id, registry_group, followup_tier, selective_spared, selective_vulnerable,
+         casi_z = global_casi_terminal__z, mem_z = mem_level_lmm__z, exf_z = exf_level_lmm__z, lan_z = lan_level_lmm__z, vsp_z = vsp_level_lmm__z) %>%
+  left_join(D %>% select(donor_id, cohort, mri_hemisphere, gp, late, severe, brain_weight_g), by = "donor_id") %>%
+  left_join(bind_rows(excess, devw) %>% filter(var %in% c("excess_tau_MEC", "excess_tau_HIP", "global_brain_weight_g", "global_cerebral_hemisphere_cm3",
+                                                         "mri_sub_hippocampus", "mri_sub_hippocampus__local", "mri_ctx_entorhinal", "mri_ctx_entorhinal__local",
+                                                         "mri_ctx_parahippocampal", "micro_HIP_Grey matter_neun_density", "micro_MEC_Grey matter_neun_density",
+                                                         "micro_HIP_Grey matter_neun_cell_area", "micro_MEC_Grey matter_neun_cell_area")) %>%
+              pivot_wider(names_from = var, values_from = value), by = "donor_id") %>%
+  left_join(sysw, by = "donor_id") %>%
+  left_join(it %>% filter(region == "HIP") %>% select(donor_id, subca1_clr = comp_clr_SubCA1), by = "donor_id") %>%
+  left_join(it %>% filter(region == "MEC") %>% select(donor_id, ecit_clr = comp_clr_ECIT), by = "donor_id") %>%
+  left_join(tibble(donor_id = D$donor_id, mec_at8_pct = 10^QF("Q|MEC|at8_area"), hip_at8_pct = 10^QF("Q|HIP|at8_area")), by = "donor_id") %>%
+  mutate(selection = if_else(donor_id %in% named, "named in the brief", paste("registry tier", str_extract(followup_tier, "^\\S+"))),
+         mtl_pattern = case_when(
+           is.na(mri_sub_hippocampus) & is.na(mri_ctx_entorhinal) ~ "no MTL MRI",
+           pmax(excess_tau_MEC, excess_tau_HIP, na.rm = TRUE) < -0.5 ~ "low regional MTL tau",
+           (coalesce(excess_tau_MEC, -Inf) >= 0 | coalesce(excess_tau_HIP, -Inf) >= 0) &
+             (coalesce(mri_sub_hippocampus, -Inf) > 0.5 | coalesce(mri_ctx_entorhinal, -Inf) > 0.5) ~ "preserved MTL volume despite substantial regional tau",
+           coalesce(mri_sub_hippocampus, 0) < -0.5 | coalesce(mri_ctx_entorhinal, 0) < -0.5 ~ "reduced MTL volume for its pathology",
+           TRUE ~ "MTL volume as expected"),
+         missing = pmap_chr(list(mri_hemisphere, `micro_HIP_Grey matter_neun_density`, `micro_MEC_Grey matter_neun_density`, subca1_clr, ecit_clr),
+                            function(a, b, c, d, e) paste(c(if (is.na(a)) "MRI", if (is.na(b)) "HIP NeuN (QC)", if (is.na(c)) "MEC NeuN (QC)",
+                                                            if (is.na(d)) "Sub-CA1 share", if (is.na(e)) "EC IT share"), collapse = ", "))) %>%
+  arrange(factor(selection, c("named in the brief", "registry tier A+", "registry tier A-", "registry tier C")), donor_id)
+write_csv(don_prof, file.path(OUT_DIR, "informative_donor_anatomy.csv"))
+claim("11", "H21.33.035 and H21.33.039 keep their entorhinal pathology mismatch (039 higher excess MEC tau)" =
+        with(don_prof, excess_tau_MEC[donor_id == "H21.33.039"] > excess_tau_MEC[donor_id == "H21.33.035"]))
+don_prof %>% transmute(donor_id, selection, registry_group, hemi = mri_hemisphere, gp,
+                       `MEC tau xs` = excess_tau_MEC, `HIP tau xs` = excess_tau_HIP, `brain wt` = global_brain_weight_g,
+                       `HIP vol` = mri_sub_hippocampus, `HIP vol|AT8` = mri_sub_hippocampus__local, `EC vol` = mri_ctx_entorhinal,
+                       `HIP NeuN` = `micro_HIP_Grey matter_neun_density`, `MEC NeuN` = `micro_MEC_Grey matter_neun_density`,
+                       CASI = casi_z, MEM = mem_z, EXF = exf_z, LAN = lan_z, VSP = vsp_z, `Sub-CA1` = subca1_clr, mtl_pattern, missing) %>%
+  show_table(caption = "Informative donors: excess regional tau (z), pathology-conditioned anatomical deviations (z; 'HIP vol|AT8' also conditions on HIP AT8), frozen notebook 06 cognition z, Sub-CA1 captured-share CLR. Missing measurements are listed.")
+```
+
+# 12. Notebook 09 reverse-translational hypothesis registry
+
+Notebook 09 will model
+`anatomy = pathology + molecular state + composition + pathology × molecular state + covariates + donor effect`.
+The registry below links each anatomical phenotype to:
+
+- what notebook 08 observed: its relation to pathology, its relation to cognition and its
+  cellular correspondence;
+- the molecular measurements available on the same donors.
+
+Features are retained whether or not their cognitive increment is certain.
+
+```{r}
+#| label: nb09-registry
+n_both <- function(a, b) sum(!is.na(a) & !is.na(b))
+itw <- function(region, col) it[[col]][it$region == region][match(D$donor_id, it$donor_id[it$region == region])]
+yield <- nn %>% { nm <- names(.); rename(., region = any_of(intersect(c("region", "brain_region"), nm)[1]), population = any_of(intersect(c("population", "subclass"), nm)[1])) }
+y_avail <- function(region, pop) D$donor_id %in% yield$donor_id[yield$region == region & yield$population == pop]
+inv <- tribble(
+  ~id, ~investigation, ~anatomical_measures, ~molecular_measures, ~n_donors,
+  "H09-1", "Sub-CA1 and DG captured shares versus independently measured hippocampal integrity",
+    "hippocampal volume deviation; CA1 / Sub / DG NeuN density and NeuN+ cell profile area (ipsilateral)", "comp_clr_SubCA1 (HIP); DG / CA2-4 shares (released abundances)",
+    n_both(itw("HIP", "comp_clr_SubCA1"), LVp[, "sub_hippocampus"]),
+  "H09-2", "EC IT composition versus entorhinal tissue measurements",
+    "entorhinal volume deviation; MEC grey-matter NeuN density / cell profile area; EC and TEC compartments", "comp_clr_ECIT (MEC); neuronal_state_ECIT_*",
+    n_both(itw("MEC", "comp_clr_ECIT"), LVp[, "ctx_entorhinal"]),
+  "H09-3", "Neuronal transcript yield versus NeuN+ cell profile area, NeuN density and regional volume",
+    "NeuN+ cell profile area, NeuN density (MEC, MTG, HIP, DFC, STG); matching MRI label", "per-nucleus UMI (EC IT, L2/3 IT, Sst, Pvalb, Sub-CA1)",
+    sum(y_avail("MEC", "EC IT") & !is.na(LVp[, "ctx_entorhinal"])),
+  "H09-4", "Neuronal energetic, synaptic and proteostatic programmes versus regional preservation",
+    "pathology-conditioned volume and NeuN density deviations of MEC/entorhinal, MTG/middle temporal, HIP/hippocampus", "neuronal_state_{ECIT,L23IT,SubCA1}_{oxphos,synapse_maintenance,proteasome}",
+    n_both(itw("MEC", "neuronal_state_ECIT_oxphos"), LVp[, "ctx_entorhinal"]),
+  "H09-5", "MG4 and astrocytic programmes versus independently measured tissue properties",
+    "nuclei density, nucleus area, NeuN density, regional volume deviation (MTG, DFC, MEC)", "state_micro_MG4, state_astro_cholesterol",
+    n_both(itw("MTG", "state_micro_MG4"), LVp[, "ctx_middle_temporal"]),
+  "H09-6", "Local pathology x molecular effect modification of anatomy",
+    "regional volume / NeuN density given local AT8 (Section 6.3-6.4 references)", "the H09-2/4/5 programmes; unfloored interaction block (notebook 07 §32)",
+    n_both(itw("MEC", "neuronal_state_ECIT_oxphos"), QF("Q|MEC|at8_area")),
+  "H09-7", "Corresponding-region versus remote-region associations",
+    "own vs remote MRI labels and QNP regions (Section 7.1 design)", "any molecular feature with a regional grain",
+    sum(D$has_mri & !is.na(itw("MTG", "state_micro_MG4"))))
+phen <- bind_rows(
+  tibble(phenotype = c("global|brain_weight_g", "global|cerebral_hemisphere_cm3"), measure = c("fresh brain weight", "sampled cerebral hemisphere volume"),
+         region = "donor", correspondence = "-", outcome = "common3_level"),
+  tibble(phenotype = paste0("system|", sys$system), measure = paste(sys$system, "system volume (A)"), region = sys$system, correspondence = "related functional system", outcome = sys$outcome),
+  loc_pairs %>% left_join(corr %>% filter(str_detect(qnp_grain, "^grey matter")) %>% select(region = qnp_region, key = mri_key, level), by = c("region", "key")) %>%
+    transmute(phenotype = paste0("mri|", key), measure = paste(mdict$display[match(key, mdict$key)], "volume"), region, correspondence = level,
+              outcome = case_when(region %in% c("HIP", "MEC") ~ "mem_level", region == "DFC" ~ "exf_level", region %in% c("MTG", "STG") ~ "lan_level", TRUE ~ "vsp_level")),
+  crossing(region = AN_CORE_REGIONS, m = c("neun_density", "neun_cell_area")) %>% filter(!(region == "V1C" & m == "neun_cell_area")) %>%
+    transmute(phenotype = paste("micro", region, "Grey matter", m, sep = "|"), measure = mdict_micro$term[match(m, mdict_micro$measure)], region,
+              correspondence = "histology (grey matter)", outcome = case_when(region %in% c("HIP", "MEC") ~ "mem_level", region == "DFC" ~ "exf_level", region %in% c("MTG", "STG") ~ "lan_level", TRUE ~ "vsp_level")),
+  crossing(comp = c("CA1", "Sub", "DG"), m = "neun_density") %>%
+    transmute(phenotype = paste("micro", "HIP", comp, m, sep = "|"), measure = paste(comp, "NeuN-positive cell profile density"), region = paste("HIP", comp),
+              correspondence = "histology (subfield, L/R mean)", outcome = "mem_level"))
+pa_lookup <- bind_rows(pa_glob %>% filter(score == "Global pTau PS") %>% transmute(phenotype = measure_id, pa_pct = pct(estimate), pa_p = p, pa_q = NA_real_),
+                       pa_abs %>% transmute(phenotype = paste0("mri|", key), pa_pct = pct(estimate), pa_p = p, pa_q = q),
+                       pa_micro %>% filter(term == "Global pTau PS") %>% transmute(phenotype = paste("micro", region, compartment, measure, sep = "|"), pa_pct = pct10(estimate), pa_p = p, pa_q = q))
+loc_lookup <- bind_rows(pa_local %>% filter(representation == "A absolute", term == "local AT8 area") %>% transmute(phenotype = paste0("mri|", key), local_at8_p = p, local_at8_loo_dr2 = loo_dr2),
+                        pa_micro %>% filter(term != "Global pTau PS") %>% transmute(phenotype = paste("micro", region, compartment, measure, sep = "|"), local_at8_p = p, local_at8_loo_dr2 = loo_dr2))
+cog_lookup <- bind_rows(cog_glob, cog_sys, cog_disc) %>% transmute(phenotype = feature, outcome, cog_std = std_estimate, cog_lo = lo / outcome_sd, cog_hi = hi / outcome_sd, cog_p = p,
+                                                                     cog_q = if ("q" %in% names(.)) q else NA_real_)
+mm_lookup <- mm_res %>% filter(model == "B1 + ns(Global pTau PS)", measure == "neun_density") %>% transmute(phenotype = paste0("mri|", key), mm_neun_std = std_estimate, mm_neun_p = p) %>%
+  distinct(phenotype, .keep_all = TRUE)
+nb09 <- phen %>% left_join(pa_lookup, by = "phenotype") %>% left_join(loc_lookup, by = "phenotype") %>%
+  left_join(cog_lookup, by = c("phenotype", "outcome")) %>% left_join(mm_lookup, by = "phenotype") %>%
+  mutate(pathology_reference = "age + sex (+ hemisphere) + Global pTau PS (ns 3 df); local AT8 as increment",
+         molecular_available = case_when(
+           str_detect(phenotype, "HIP|hippocampus|MTL") ~ "Sub-CA1 / CA2-4 / DG neuronal pseudobulk (~30 ACT), HIP glial state (~40)",
+           str_detect(phenotype, "MEC|entorhinal") ~ "EC IT neuronal pseudobulk and share (~66 ACT), MEC glial state",
+           str_detect(phenotype, "MTG|middle_temporal|lateral_temporal") ~ "L2/3 IT, Sst, Pvalb pseudobulk, MTG glial state, MERFISH (27)",
+           str_detect(phenotype, "STG|superior_temporal") ~ "L2/3 IT, Sst, Pvalb pseudobulk (43 donors)",
+           str_detect(phenotype, "DFC|frontal") ~ "L2/3 IT, Sst, Pvalb pseudobulk, DFC glial state",
+           TRUE ~ "none regional (donor-level summaries only)"),
+         hypothesis = case_when(
+           str_starts(phenotype, "global") ~ "terminal global magnitude integrates premorbid size and tissue loss: test whether donor-wide neuronal programmes or glial state relate to it beyond progression",
+           str_starts(phenotype, "system") ~ "system-level preservation: test whether the system's neuronal programmes and composition explain its pathology-conditioned volume",
+           str_starts(phenotype, "mri") ~ "regional volume deviation: test corresponding-region molecular state and composition, and their modification by local AT8",
+           TRUE ~ "cellular integrity / morphology: test transcript yield, neuronal programmes and captured share in the same region against this independently measured property"),
+         status = "carried forward (not conditional on a cognitive increment)")
+write_csv(inv, file.path(OUT_DIR, "nb09_investigations.csv"))
+write_csv(nb09, file.path(OUT_DIR, "nb09_hypothesis_registry.csv"))
+inv %>% show_table(caption = "Notebook 09 investigations prepared here, with the donors that have both the anatomical and the molecular measurement.")
+nb09 %>% transmute(phenotype, measure, correspondence, outcome = OUT_LAB[outcome], `PA % per SD` = pa_pct, pa_p = fmt_p(pa_p),
+                   `local AT8 p` = fmt_p(local_at8_p), `cognition std` = cog_std, cog_p = fmt_p(cog_p), `NeuN density→volume std` = mm_neun_std) %>%
+  show_table(caption = "Notebook 09 phenotype registry (export nb09_hypothesis_registry.csv; full columns there).")
+```
+
+## 12.1 Revised and frozen notebook 09 registry
+
+The registry above is kept as written. With the hierarchy revision it is superseded, for notebook 09,
+by a prioritized target list and a set of registered hypotheses (`an_nb09_targets()`,
+`an_nb09_hypotheses()` in `R/seaad_anatomy.R`). Both were written, and are frozen here, before any
+notebook 09 biological-anatomical association was computed.
+
+Each target is scored 0–2 on five criteria; the total sets its priority (≥ 8 primary, 6–7
+secondary, otherwise exploratory):
+
+- **Biological motivation**, **measurement quality** and **anatomical correspondence** are graded
+  in the helper. Correspondence is to the molecular counterpart: 2 = same block, 1 = partial or
+  parent-child, 0 = none direct (a related system only).
+- **Cognitive relevance** is the smallest notebook 08 in-sample p over CASI, the three domain levels
+  and the common level (2: p < 0.01, 1: p < 0.05). It informs priority but is not required: a target
+  is never dropped for lacking it.
+- **Coverage** counts donors with both the target and its molecular counterpart (2: ≥ 60, 1: ≥ 30).
+
+Allometric (relative) significance plays no role.
+
+```{r}
+#| label: nb09-registry-revised
+npw <- read_csv(file.path(mp$molecular_dir, "neuronal_pathway_scores.csv.gz"), show_col_types = FALSE) %>%
+  filter(grain == "canonical", pathway == "oxphos") %>% distinct(donor_id, brain_region, population)
+mol_has <- function(region, population) D$donor_id %in% npw$donor_id[npw$brain_region == region & npw$population == population]
+mol_counterpart <- list(TA1 = mol_has("MTG", "L2/3 IT"), TA2 = mol_has("MTG", "L2/3 IT"), TA3 = mol_has("MTG", "L2/3 IT"),
+                        TD1 = mol_has("MTG", "L2/3 IT"), TD2 = mol_has("STG", "L2/3 IT"), TD3 = mol_has("ITG", "L2/3 IT"),
+                        TD4 = mol_has("DFC", "L2/3 IT"), TD5 = mol_has("MTG", "L2/3 IT"), TD6 = mol_has("MTG", "L2/3 IT"), TD7 = mol_has("MTG", "L2/3 IT"))
+for (t in c("TB1", "TB2", "TB3", "TB4", "TB5", "TB6")) mol_counterpart[[t]] <- mol_has("MEC", "EC IT")
+for (t in c("TC1", "TC2", "TC3", "TC4", "TC5", "TC6")) mol_counterpart[[t]] <- it_has("comp_clr_SubCA1", "HIP")
+cog_min_p <- bind_rows(cog_glob, cog_sys, cog_disc) %>% filter(outcome %in% c("casi", "mem_level", "exf_level", "lan_level", "common3_level")) %>%
+  group_by(phenotype = feature) %>% summarise(cog_min_p = min(p), cog_best_outcome = outcome[which.min(p)], .groups = "drop")
+targets09 <- an_nb09_targets() %>%
+  mutate(n_phenotype = map_int(phenotype, ~ sum(!is.na(feat[[.x]]$x))),
+         n_with_molecular = map2_int(phenotype, target_id, ~ sum(!is.na(feat[[.x]]$x) & mol_counterpart[[.y]])),
+         n_act_cognition = map_int(phenotype, ~ sum(!is.na(feat[[.x]]$x) & D$is_act & !is.na(D$casi)))) %>%
+  left_join(cog_min_p, by = "phenotype") %>%
+  mutate(cognitive_relevance = case_when(cog_min_p < 0.01 ~ 2, cog_min_p < 0.05 ~ 1, TRUE ~ 0),
+         coverage = case_when(n_with_molecular >= 60 ~ 2, n_with_molecular >= 30 ~ 1, TRUE ~ 0),
+         score = biological_motivation + measurement_quality + correspondence + cognitive_relevance + coverage,
+         priority = case_when(score >= 8 ~ "primary", score >= 6 ~ "secondary", TRUE ~ "exploratory"))
+hyp09 <- an_nb09_hypotheses()
+stopifnot("every registered target has a phenotype vector" = all(targets09$n_phenotype > 0),
+          "hypothesis ids are unique" = !anyDuplicated(hyp09$hypothesis_id))
+reg09_txt <- c(capture.output(write.csv(targets09 %>% mutate(across(where(is.numeric), ~ signif(.x, 6))), row.names = FALSE)),
+               capture.output(write.csv(hyp09, row.names = FALSE)))
+FROZEN_REG09 <- file.path(ap$frozen_dir, "nb09_hypothesis_registry_20261203.txt")
+if (!file.exists(FROZEN_REG09)) writeLines(reg09_txt, FROZEN_REG09)
+stopifnot("the notebook 09 registry is unchanged since its freeze" = identical(readLines(FROZEN_REG09), reg09_txt))
+REG09_MD5 <- unname(tools::md5sum(FROZEN_REG09))
+claim("12.1", "global magnitude, entorhinal microscopic anatomy, hippocampal subfields and distributed absolute morphology all have a primary-priority target" =
+        all(c("A global magnitude", "B entorhinal", "C hippocampal", "D distributed regional") %in% targets09$investigation[targets09$priority == "primary"]))
+write_csv(targets09, file.path(OUT_DIR, "nb09_target_priorities.csv"))
+write_csv(hyp09, file.path(OUT_DIR, "nb09_registered_hypotheses.csv"))
+targets09 %>% transmute(target_id, investigation, label, bio = biological_motivation, quality = measurement_quality, corresp = correspondence,
+                        cognition = cognitive_relevance, `best outcome (p)` = sprintf("%s (%s)", cog_best_outcome, fmt_p(cog_min_p)),
+                        coverage, `n (with molecular)` = n_with_molecular, score, priority) %>%
+  show_table(caption = sprintf("Notebook 09 target priorities (frozen: %s, MD5 %s).", basename(FROZEN_REG09), REG09_MD5))
+hyp09 %>% count(family, tier, test) %>% show_table(caption = "Registered notebook 09 hypotheses: families (BH within family) and tests. Full list: nb09_registered_hypotheses.csv.")
+```
+
+# 13. Supplementary figures
+
+```{r}
+#| label: fig-s1
+#| fig-width: 7.1
+#| fig-height: 4.2
+lab_m <- function(x) x %>% str_replace("^global\\|brain_weight_g$", "Brain weight") %>% str_replace("^global\\|cerebral_hemisphere_cm3$", "Cerebral hemisphere") %>%
+  str_replace("^mri\\|sub_hippocampus$", "Hippocampus") %>% str_replace("^mri\\|ctx_entorhinal$", "Entorhinal") %>%
+  str_replace("^system\\|", "System: ") %>% str_replace("^micro\\|(\\w+)\\|Grey matter\\|neun_density$", "\\1 NeuN density")
+s1 <- dcor %>% mutate(m = lab_m(measure_id), phenotype = factor(phenotype, nb06_z)) %>%
+  ggplot(aes(phenotype, fct_rev(m), fill = rho)) + geom_tile(colour = "white", linewidth = 0.4) +
+  geom_text(aes(label = sprintf("%+.2f", rho), fontface = if_else(lo > 0 | hi < 0, "bold", "plain")), size = 2.3, family = FIG_FONT) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, limits = c(-0.6, 0.6), oob = squish, name = "Spearman ρ") +
+  labs(x = "Frozen notebook 06 resilience deviation (M2)", y = NULL,
+       title = "Anatomical deviations and cognitive resilience deviations (descriptive)",
+       subtitle = "Both conditioned on Global pTau PS; bold = donor-bootstrap 95% interval excludes 0") +
+  heat_theme + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+save_figure(s1, "figS1_deviation_correlations", 105)
+s1
+```
+
+```{r}
+#| label: fig-s2
+#| fig-width: 7.1
+#| fig-height: 3.6
+s2a <- remote_res %>% filter(kind == "matrix", measure %in% c("neun_density", "neun_cell_area")) %>%
+  mutate(display = factor(display, mdict$display[match(core_pairs$key, mdict$key)]), micro_region = factor(micro_region, AN_CORE_REGIONS),
+         own = core_pairs$key[match(micro_region, core_pairs$region)] == mri_key,
+         measure = recode(measure, neun_density = "NeuN density", neun_cell_area = "NeuN+ cell profile area")) %>%
+  ggplot(aes(micro_region, fct_rev(display), fill = std_estimate)) + geom_tile(colour = "white") +
+  geom_tile(data = ~ filter(.x, own), fill = NA, colour = INK, linewidth = 0.5) +
+  geom_text(aes(label = sprintf("%+.2f", std_estimate)), size = 2, family = FIG_FONT) + facet_wrap(~measure) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, limits = c(-0.5, 0.5), oob = squish, name = "SD/SD") +
+  labs(x = "QNP region (cellular measure)", y = "MRI label", title = "Own (outlined) versus remote micro-macro associations") + heat_theme
+s2b <- sf_res %>% filter(measure == "neun_density") %>% select(compartment, ipsi_std, contra_std) %>% pivot_longer(-compartment) %>%
+  mutate(name = recode(name, ipsi_std = "ipsilateral", contra_std = "contralateral"), compartment = factor(compartment, AN_HIP_SUBFIELDS)) %>%
+  ggplot(aes(compartment, value, colour = name)) + geom_hline(yintercept = 0, colour = MUTED) + geom_point(size = 2, position = position_dodge(0.5)) +
+  scale_colour_manual(values = c(ipsilateral = DIV_POS, contralateral = MUTED), name = NULL) +
+  labs(x = NULL, y = "SD volume per SD NeuN density", title = "Compartment NeuN density → MRI label") + theme(legend.position = "top")
+s2 <- compose(s2a, s2b, ncol = 2, rel_widths = c(1.6, 1))
+save_figure(s2, "figS2_micro_macro_specificity", 92)
+s2
+```
+
+```{r}
+#| label: fig-s3
+#| fig-width: 7.1
+#| fig-height: 7.2
+# Supplementary sensitivity (allometric representation C): moved out of the main figures by the hierarchy revision.
+al <- allo %>% arrange(exponent) %>% mutate(display = factor(display, levels = display))
+s3a <- ggplot(al, aes(exponent, display)) + geom_vline(xintercept = 1, colour = MUTED, linewidth = 0.3, linetype = "22") +
+  geom_linerange(aes(xmin = lo, xmax = hi), colour = MUTED, linewidth = 0.4) + geom_point(size = 1.2, colour = INK2) +
+  labs(x = "allometric exponent (95% CI)", y = NULL, title = "Allometry of each label", subtitle = "ln label ~ ln rest of hemisphere + hemisphere") +
+  theme(axis.text.y = element_text(size = 4.8))
+rc3 <- pa_abs %>% select(key, display, abs = estimate) %>% left_join(pa_rel %>% select(key, rel = estimate, q_rel = q), by = "key") %>%
+  mutate(abs = pct(abs), rel = pct(rel), lab = if_else(q_rel < 0.10, display, NA_character_))
+s3b <- ggplot(rc3, aes(abs, rel)) + geom_hline(yintercept = 0, colour = MUTED, linewidth = 0.3) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_point(aes(colour = q_rel < 0.10), size = 1.4) + geom_text(aes(label = lab), size = 1.8, colour = INK2, hjust = -0.12, na.rm = TRUE, check_overlap = TRUE) +
+  scale_colour_manual(values = c(`TRUE` = DIV_NEG, `FALSE` = "#c9c6bd"), labels = c(`TRUE` = "relative q < 0.10", `FALSE` = "otherwise"), name = NULL) +
+  labs(x = "absolute: % volume per SD Global pTau PS", y = "relative: % per SD", title = "Absolute (primary) vs relative") + theme(legend.position = "bottom")
+rs3 <- cog_sys %>% filter(str_starts(feature, "system_rel")) %>% mutate(f = str_remove(feature, "system_rel\\|"), o = factor(OUT_LAB[outcome], OUT_LAB[COG_OUT])) %>%
+  ggplot(aes(o, f, fill = std_estimate)) + geom_tile(colour = "white") + geom_text(aes(label = sprintf("%+.2f", std_estimate)), size = 2, family = FIG_FONT) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, limits = c(-0.45, 0.45), oob = squish, name = "SD/SD") +
+  labs(x = NULL, y = NULL, title = "Relative system → cognition (beyond M2)") + heat_theme + theme(axis.text.x = element_text(angle = 30, hjust = 1))
+s3 <- compose(s3a, plot_grid(s3b, rs3, ncol = 1, labels = c("B", "C"), label_size = 10, label_fontfamily = FIG_FONT, rel_heights = c(1.2, 1)),
+              ncol = 2, labels = c("A", ""), rel_widths = c(1, 1.25), align = "none")
+save_figure(s3, "figS3_allometric_sensitivity", 182)
+s3
+```
+
+**Figure S3. Supplementary allometric sensitivity (Representation C).** These panels were in the
+main report before the hierarchy revision (former Figures 1C, 2B and the relative rows of 4A).
+The values are unchanged.
+
+# 14. Corrected measurement interface for notebook 09
+
+Notebook 07's integrity table is frozen and keeps its empty, mislabeled MRI column. Notebook 09
+reads anatomy only through the interface built here:
+
+- `anatomical_measurement_interface.csv.gz` is authoritative: one row per released observation
+  (MRI label, QNP measure, donor-level global measure). It carries donor, region, hemisphere,
+  compartment or layer, measure, definition, unit, assay provenance, correspondence quality and the
+  QC flag.
+- `anatomical_measurement_missingness.csv` gives, for every donor × primary measure, why a value is
+  present or absent.
+- `donor_region_integrity_corrected.csv` is the notebook 07 integrity table with the invalid MRI
+  columns removed, `mri_volume_cm3` of the imaged hemisphere added, and the profile-area column
+  renamed.
+- `an_read_integrity()` refuses a corrected table that carries an invalid column. Reading the
+  frozen notebook 07 table through it drops those columns with a warning. `an_assert_interface()`
+  stops on any `mm3` or `soma` column name.
+
+```{r}
+#| label: interface
+lvl_num <- function(l) as.integer(str_sub(AN_LEVELS[l], 1, 1))
+corr_key <- corr %>% filter(qnp_region != "(none)") %>% mutate(lv = lvl_num(level)) %>% group_by(mri_key) %>%
+  slice_min(lv, n = 1, with_ties = FALSE) %>% ungroup() %>% select(mri_key, qnp_region, lv, level, snrna)
+q_level <- function(region, compartment, grain) case_when(
+  grain == "subfield" & compartment %in% c("EC", "TEC") ~ "partial", grain == "subfield" ~ "parent-child",
+  TRUE ~ corr$level[match(region, corr$qnp_region)])
+q_key <- function(region, compartment, grain) case_when(
+  grain == "subfield" & compartment %in% c("EC", "TEC") ~ "ctx_entorhinal", grain == "subfield" ~ "sub_hippocampus",
+  TRUE ~ corr$mri_key[match(region, corr$qnp_region)])
+iface <- bind_rows(
+  mri %>% left_join(mdict %>% select(key, display), by = "key") %>% left_join(corr_key, by = c("key" = "mri_key")) %>%
+    transmute(donor_id, modality = "MRI", measure_id = paste0("mri|", key), region = key, anatomical_label = display, hemisphere,
+              compartment = tissue, layer = NA_character_, measure = "volume", definition = paste(display, "volume of the imaged hemisphere (FreeSurfer-style label)"),
+              unit = "cm3", raw_value = volume_cm3, analysis_value = log_volume, analysis_scale = "ln cm3",
+              assay = "postmortem MRI volumetrics (one hemisphere per donor)", source_file = basename(paths$mri_volumetrics),
+              mri_counterpart = key, qnp_counterpart = qnp_region, snrna_counterpart = snrna,
+              correspondence_level = coalesce(level, "unsupported"), qc_flag, hierarchy = "primary"),
+  micro %>% left_join(mdict_micro %>% select(measure, term), by = "measure") %>%
+    transmute(donor_id, modality = "QNP", measure_id = paste("micro", region, compartment, measure, sep = "|"), region, anatomical_label = region,
+              hemisphere, compartment = if_else(grain == "layer", "grey matter", compartment), layer = if_else(grain == "layer", compartment, NA_character_),
+              measure, definition = coalesce(term, measure), unit = unit_analysis, raw_value = raw_scaled, analysis_value = value,
+              analysis_scale = if_else(measure == "layer_area_share", "fraction", "log10"),
+              assay = paste("QNP HALO image analysis,", source), source_file = basename(paths$qnp_2026),
+              mri_counterpart = q_key(region, compartment, grain), qnp_counterpart = region,
+              snrna_counterpart = corr$snrna[match(region, corr$qnp_region)],
+              correspondence_level = coalesce(q_level(region, compartment, grain), "unsupported"), qc_flag,
+              hierarchy = if_else(measure == "layer_area_share", "primary (laminar geometry proxy; deprecated tab)", "primary")),
+  G %>% filter(!is.na(brain_weight_g) | !is.na(mri_hemisphere)) %>%
+    select(donor_id, mri_hemisphere, brain_weight_g, cerebral_hemisphere_cm3, cortex_hemisphere_cm3, cerebral_wm_hemisphere_cm3) %>%
+    pivot_longer(-c(donor_id, mri_hemisphere), names_to = "m", values_to = "raw_value") %>% filter(!is.na(raw_value)) %>%
+    transmute(donor_id, modality = "donor global", measure_id = paste0("global|", m), region = "whole brain / sampled hemisphere",
+              anatomical_label = recode(m, brain_weight_g = "fresh brain weight", cerebral_hemisphere_cm3 = "sampled cerebral hemisphere",
+                                        cortex_hemisphere_cm3 = "hemisphere cortex", cerebral_wm_hemisphere_cm3 = "hemisphere cerebral WM"),
+              hemisphere = if_else(m == "brain_weight_g", "whole brain", mri_hemisphere), compartment = "donor", layer = NA_character_,
+              measure = if_else(m == "brain_weight_g", "weight", "volume"),
+              definition = AN_HIERARCHY$definition[match(recode(m, brain_weight_g = "fresh brain weight", cerebral_hemisphere_cm3 = "sampled cerebral hemisphere volume",
+                                                              cortex_hemisphere_cm3 = "provider hemisphere totals", cerebral_wm_hemisphere_cm3 = "provider hemisphere totals"), AN_HIERARCHY$family)],
+              unit = if_else(m == "brain_weight_g", "g", "cm3"), raw_value, analysis_value = log(raw_value),
+              analysis_scale = if_else(m == "brain_weight_g", "ln g", "ln cm3"),
+              assay = if_else(m == "brain_weight_g", "donor metadata (provider)", "postmortem MRI volumetrics (derived sum or provider total)"),
+              source_file = if_else(m == "brain_weight_g", basename(paths$donor_metadata), basename(paths$mri_volumetrics)),
+              mri_counterpart = NA_character_, qnp_counterpart = NA_character_, snrna_counterpart = "donor-wide summaries only",
+              correspondence_level = "donor level", qc_flag = FALSE, hierarchy = "primary"))
+an_assert_interface(names(iface))
+stopifnot("interface: one row per donor x measure x hemisphere x compartment x layer" = !anyDuplicated(iface[c("donor_id", "measure_id", "hemisphere", "compartment", "layer")]),
+          "interface units are cm3, g, per mm2, um2, % or fraction" = all(iface$unit %in% c("cm3", "g", unique(mdict_micro$unit_analysis))))
+# missingness of every primary measure for every donor
+prim_ids <- c(paste0("global|", c("brain_weight_g", "cerebral_hemisphere_cm3")), paste0("mri|", c(gm_keys, "tot_cortex", "tot_cerebral_wm")),
+              iface %>% filter(modality == "QNP", is.na(layer), measure %in% c("neun_density", "nuclei_density", "neun_cell_area")) %>% distinct(measure_id) %>% pull())
+obs_status <- iface %>% filter(measure_id %in% prim_ids) %>% group_by(donor_id, measure_id) %>%
+  summarise(n_obs = n(), n_pass = sum(!qc_flag), zero = any(modality == "MRI" & raw_value == 0), .groups = "drop")
+miss <- crossing(donor_id = D$donor_id, measure_id = prim_ids) %>% left_join(obs_status, by = c("donor_id", "measure_id")) %>%
+  mutate(status = case_when(n_pass > 0 ~ "measured", zero %in% TRUE ~ "segmentation failure (0 cm3)", n_obs > 0 ~ "QC excluded (|robust z| > 4)",
+                            str_starts(measure_id, fixed("mri|")) & !D$has_mri[match(donor_id, D$donor_id)] ~ "not imaged (no MRI released)",
+                            str_starts(measure_id, fixed("global|cerebral")) & !D$has_mri[match(donor_id, D$donor_id)] ~ "not imaged (no MRI released)",
+                            TRUE ~ "not released for this donor"),
+         n_obs = coalesce(n_obs, 0L)) %>% select(donor_id, measure_id, status, n_observations = n_obs)
+# corrected integrity table
+it_mri <- tibble(region = names(AN_CORE_MRI), mri_key = unname(AN_CORE_MRI)) %>% crossing(donor_id = D$donor_id) %>%
+  left_join(mri %>% select(donor_id, mri_key = key, mri_hemisphere = hemisphere, mri_volume_cm3 = volume_cm3, mri_ln_volume = log_volume, mri_qc_flag = qc_flag),
+            by = c("donor_id", "mri_key")) %>%
+  mutate(mri_correspondence_level = corr$level[match(paste(region, mri_key), paste(corr$qnp_region, corr$mri_key))])
+it_corr <- it %>% select(-all_of(c("mri_volume_mm3", "mri_roi"))) %>% rename(neun_profile_log10_area_um2 = morph_neun_log10_soma_area) %>%
+  left_join(it_mri, by = c("donor_id", "region"))
+an_assert_interface(names(it_corr))
+it_dict <- read_csv(file.path(ap$nb07_dir, "donor_region_integrity_dictionary.csv"), show_col_types = FALSE) %>%
+  filter(!column %in% names(AN_INVALID_NB07_COLUMNS)) %>%
+  bind_rows(tribble(~column, ~kind,
+    "neun_profile_log10_area_um2", "cellular morphometry (QNP): log10 mean NeuN-positive cell profile area, um2 (2-D segmented object; not soma). Formerly morph_neun_log10_soma_area",
+    "integrity_neun_log10_density", "note: log10 NeuN+ profiles per um2 of section (multiply by 1e6 for per mm2)",
+    "mri_key", "MRI label paired with the core region (rostral middle frontal for DFC: partial; see mri_correspondence_level)",
+    "mri_hemisphere", "the one imaged hemisphere of the donor (Left / Right)",
+    "mri_volume_cm3", "released label volume of the imaged hemisphere, cm3 (no intracranial volume released)",
+    "mri_ln_volume", "natural log of mri_volume_cm3 (NA for a 0 cm3 segmentation failure)",
+    "mri_qc_flag", "|robust z| > 4 within label on the log scale, or 0 cm3",
+    "mri_correspondence_level", "QNP region -> MRI label correspondence (close / parent-child / partial)")) %>%
+  distinct(column, .keep_all = TRUE)
+claim("14", "the corrected integrity table has a non-missing imaged-hemisphere MRI volume for most donor x region rows" = mean(!is.na(it_corr$mri_volume_cm3)) > 0.85,
+      "no column of the corrected interface carries an mm3 or soma name" = isTRUE(an_assert_interface(c(names(iface), names(it_corr)))))
+miss %>% count(measure_family = case_when(str_starts(measure_id, fixed("global|")) ~ "global", str_starts(measure_id, fixed("mri|")) ~ "MRI label",
+                                          str_detect(measure_id, "Grey matter") ~ "QNP grey matter", TRUE ~ "QNP compartment"), status) %>%
+  pivot_wider(names_from = status, values_from = n, values_fill = 0) %>%
+  show_table(caption = "Missingness of the primary measures (donor x measure cells).")
+iface %>% count(modality, correspondence_level, hierarchy) %>% show_table(caption = "Measurement interface: rows by modality, correspondence and hierarchy tier.")
+```
+
+# 15. Exports, provenance and report bundle
+
+```{r}
+#| label: exports
+donor_feat <- D %>% transmute(donor_id, cohort, mri_hemisphere, brain_weight_g, cerebral_hemisphere_cm3, cortex_hemisphere_cm3,
+                              cerebral_wm_hemisphere_cm3, subcortical_gm_cm3, cortical_parcel_sum_cm3, profile_mean_z = profile_mean) %>%
+  bind_cols(map_dfc(setNames(sys$core, paste0("system_abs_", sys$system)), ~ sys_score(Zabs, .x)),
+            map_dfc(setNames(sys$core, paste0("system_rel_", sys$system)), ~ sys_score(Zrel, .x)))
+donor_region <- bind_rows(
+  mri %>% transmute(modality = "MRI", donor_id, region = key, label = provider_label, compartment = tissue, hemisphere, measure = "volume",
+                    raw_value = volume_cm3, unit = "cm3", analysis_value = log_volume, analysis_scale = "ln cm3", qc_flag, source = "sea-ad_cohort_mri_volumetrics.xlsx"),
+  micro %>% transmute(modality = "QNP", donor_id, region, label = region, compartment, hemisphere, measure, raw_value = raw_scaled, unit = unit_analysis,
+                      analysis_value = value, analysis_scale = if_else(measure == "layer_area_share", "fraction", "log10"), qc_flag, source))
+write_csv(donor_feat, file.path(OUT_DIR, "donor_morphology_features.csv"))
+write_csv(donor_region, file.path(OUT_DIR, "donor_region_morphology.csv.gz"))
+write_csv(bind_rows(pa_glob %>% mutate(analysis = "global magnitude"), pa_reg %>% mutate(analysis = "regional screen"),
+                    pa_local %>% mutate(analysis = "local proteinopathy increment"), pa_micro %>% mutate(analysis = "microscopic")),
+          file.path(OUT_DIR, "pathology_anatomy_associations.csv"))
+write_csv(mm_res, file.path(OUT_DIR, "micro_macro_associations.csv"))
+write_csv(remote_res, file.path(OUT_DIR, "micro_macro_remote_specificity.csv"))
+write_csv(sf_res, file.path(OUT_DIR, "micro_macro_subfield_laterality.csv"))
+write_csv(bind_rows(cog_glob %>% mutate(analysis = "global"), cog_sys %>% mutate(analysis = "system"), cog_disc %>% mutate(analysis = "discovery"),
+                    contr_res %>% mutate(analysis = "selective contrast"), sys_micro %>% mutate(analysis = "cellular system")) %>%
+            left_join(prim %>% select(feature, outcome, primary_test = test_id, primary_q = q), by = c("feature", "outcome")),
+          file.path(OUT_DIR, "anatomy_cognition_associations.csv"))
+write_csv(cog_sens, file.path(OUT_DIR, "anatomy_cognition_sensitivity.csv"))
+write_csv(dcor, file.path(OUT_DIR, "anatomy_resilience_deviation_correlations.csv"))
+write_csv(spec_res, file.path(OUT_DIR, "anatomy_domain_specificity.csv"))
+write_csv(sys_models %>% mutate(analysis = "in-sample"), file.path(OUT_DIR, "functional_system_models.csv"))
+write_csv(cv_paired %>% left_join(cv_perf %>% select(outcome, model_b = model, r2_mean, r2_min, r2_max), by = c("outcome", "model_b")),
+          file.path(OUT_DIR, "anatomy_heldout_increments.csv"))
+write_csv(cv_pred, file.path(OUT_DIR, "anatomy_heldout_predictions.csv.gz"))
+write_csv(imap_dfr(folds, ~ tibble(repeat_id = .y, donor_id = names(.x), fold = unname(.x))), file.path(OUT_DIR, "anatomy_fold_assignments.csv"))
+model_registry <- bind_rows(
+  tibble(model_id = "PA_global", analysis = "A", outcome = "ln global magnitude", formula = "age + sex (+ hemisphere) + score (linear; ns 3 df compared)", estimate_type = "full cohort", donors = "all with the measure"),
+  tibble(model_id = "PA_regional_A", analysis = "A", outcome = "ln label volume", formula = "age + sex + hemisphere + Global pTau PS", estimate_type = "full cohort", donors = "MRI donors"),
+  tibble(model_id = "PA_regional_C", analysis = "A", outcome = "ln label volume", formula = "age + sex + hemisphere + ln(rest of hemisphere) + Global pTau PS", estimate_type = "full cohort", donors = "MRI donors"),
+  tibble(model_id = "PA_local", analysis = "A", outcome = "ln label volume", formula = "age + sex + hemisphere + ns(Global pTau PS) + one local term", estimate_type = "full cohort (+ closed-form LOO)", donors = "MRI donors"),
+  tibble(model_id = "PA_micro", analysis = "A", outcome = "log10 QNP measure", formula = "age + sex + Global pTau PS; + local AT8 | ns(PS)", estimate_type = "full cohort", donors = "QNP donors (QC-passed)"),
+  tibble(model_id = c("MM_B0", "MM_B1", "MM_B2", "MM_B3"), analysis = "B", outcome = "ln label volume",
+         formula = c("age + sex + hemisphere + cellular", "B0 + ns(Global pTau PS)", "B1 + local AT8", "B1 + ln(rest of hemisphere)"), estimate_type = "full cohort", donors = "MRI and QNP donors"),
+  tibble(model_id = "COG_M2", analysis = "C/D/E", outcome = "foundational and derived cognition (M0 trajectory outcomes)", formula = "age + sex + education (+ CASI interval) + Global pTau PS + PS² + feature (+ hemisphere; + ln rest for C)", estimate_type = "full cohort", donors = "ACT"),
+  tibble(model_id = unique(cv_pred$model), analysis = "C/E held-out", outcome = "per outcome", formula = paste("M2 reference", if_else(unique(cv_pred$model) == "ref", "", unique(cv_pred$model))),
+         estimate_type = "held-out (5-fold x 10, fold-built outcomes and features)", donors = sprintf("%d ACT with MRI and brain weight", length(elig))))
+write_csv(model_registry, file.path(OUT_DIR, "anatomy_model_registry.csv"))
+# hierarchy revision and corrected interface (added 2026-12-03; earlier exports above are unchanged)
+write_csv(AN_HIERARCHY, file.path(OUT_DIR, "anatomical_measurement_hierarchy.csv"))
+write_csv(an_result_hierarchy(), file.path(OUT_DIR, "anatomical_result_hierarchy.csv"))
+write_csv(lang_hemi, file.path(OUT_DIR, "language_hemisphere_sensitivity.csv"))
+write_csv(iface, file.path(OUT_DIR, "anatomical_measurement_interface.csv.gz"))
+write_csv(miss, file.path(OUT_DIR, "anatomical_measurement_missingness.csv"))
+write_csv(it_corr, file.path(OUT_DIR, "donor_region_integrity_corrected.csv"))
+write_csv(it_dict, file.path(OUT_DIR, "donor_region_integrity_corrected_dictionary.csv"))
+write_csv(CLAIMS, file.path(TAB_DIR, "anatomical_stated_findings.csv"))
+prov <- list(notebook = "08s_seaad_anatomical_supplement", rendered = as.character(Sys.time()),
+             git_head = tryCatch(system2("git", c("-C", PROJECT_ROOT, "rev-parse", "HEAD"), stdout = TRUE), error = function(e) NA),
+             inputs = as.list(setNames(unname(NB08_INPUT_MD5), str_remove(names(NB08_INPUT_MD5), paste0(PROJECT_ROOT, "/")))),
+             helpers = as.list(setNames(unname(HELPER_MD5), basename(names(HELPER_MD5)))),
+             frozen_registry = list(file = basename(FROZEN_REG), md5 = REG_MD5),
+             frozen_registry_nb09 = list(file = basename(FROZEN_REG09), md5 = REG09_MD5),
+             strategy_decision = "2026-12-03: absolute anatomy primary; allometric representation C supplementary sensitivity (subsequent decision, not prespecified); see anatomical_result_hierarchy.csv",
+             frozen_snapshots_verified = c("nb06_foundation_20261202", "nb07_final_20261203"),
+             seed = AN_SEED, cv = list(k = CV_K, repeats = CV_REPEATS, donors = length(elig)), bootstrap = B_BOOT)
+jsonlite::write_json(prov, file.path(OUT_DIR, "nb08_provenance.json"), auto_unbox = TRUE, pretty = TRUE)
+stopifnot("every stated finding holds" = all(CLAIMS$holds))
+saveRDS(list(
+  key = list(inputs = NB08_INPUT_MD5, helper = HELPER_MD5),
+  D = D, mdict = mdict, corr = corr, cov = cov, cov_counts = cov_counts, selection = selection, mri_audit = mri_audit, micro_inv = micro_inv,
+  obs_counts = obs_counts, glob_cor = glob_cor, allo = allo, pa_glob = pa_glob, pa_reg = pa_reg, pa_local = pa_local, pa_micro = pa_micro,
+  mm_res = mm_res, remote_res = remote_res, sf_res = sf_res, prim = prim, cog_glob = cog_glob, cog_sys = cog_sys, cog_disc = cog_disc,
+  cog_sens = cog_sens, dcor = dcor, cv_paired = cv_paired, cv_perf = cv_perf, nested_sel = nested_sel, spec_res = spec_res, contr_res = contr_res,
+  sys_models = sys_models, sys_micro = sys_micro, don_prof = don_prof, nb09 = nb09, inv = inv, sys = sys, primary_tests = primary_tests,
+  claims = CLAIMS, devs_glob = devs %>% filter(measure_id %in% c("global|brain_weight_g", "global|cerebral_hemisphere_cm3", "mri|sub_hippocampus", "mri|ctx_entorhinal",
+                                                                  "micro|HIP|Grey matter|neun_density", "micro|MEC|Grey matter|neun_density")),
+  LV = LVp[, c("sub_hippocampus", "ctx_entorhinal", "ctx_middle_temporal")], neun = sapply(c("HIP", "MEC", "MTG"), function(r) mm_val(r, "neun_density")),
+  elig_n = length(elig), cog_n = cog_n, reg_md5 = REG_MD5, it_audit = it_audit,
+  hierarchy = AN_HIERARCHY, lang_hemi = lang_hemi, targets09 = targets09, hyp09 = hyp09, reg09_md5 = REG09_MD5,
+  miss_summary = miss %>% count(measure_id, status), iface_summary = iface %>% count(modality, correspondence_level, hierarchy),
+  Zabs_core = Zabs[, c("sub_hippocampus", "ctx_entorhinal", "ctx_middle_temporal", "ctx_inferior_temporal", "ctx_temporal_pole")],
+  constants = list(foundational = FOUNDATIONAL, out_lab = OUT_LAB, b_boot = B_BOOT, cv = c(CV_K, CV_REPEATS))
+), file.path(OUT_DIR, "nb08_report_bundle.rds"))
+tibble(file = list.files(OUT_DIR)) %>% mutate(bytes = file.size(file.path(OUT_DIR, file))) %>% show_table(caption = "Exports written to data/derivatives/sea-ad/anatomical_resilience/.")
+```
+
+# 16. Register of stated findings
+
+```{r}
+#| label: claims
+CLAIMS %>% show_table(caption = "Every empirical statement registered with claim(); all must hold for the bundle to be written.")
+```

@@ -1,0 +1,811 @@
+---
+title: "SEA-AD anatomical and cellular substrates of cognitive resilience"
+subtitle: "Notebook 08 — main report: what terminal anatomy adds to pathology, how scales correspond, and which anatomical systems relate to cognition"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(knitr)
+  library(cowplot)
+  library(scales)
+})
+find_root <- function(p = getwd()) {
+  while (!dir.exists(file.path(p, ".git"))) {
+    if (identical(dirname(p), p)) stop("project root not found")
+    p <- dirname(p)
+  }
+  p
+}
+PROJECT_ROOT <- find_root()
+for (f in c("seaad_explore.R", "seaad_resilience.R", "seaad_resilience_plots.R", "seaad_molecular.R", "seaad_anatomy.R")) source(file.path(PROJECT_ROOT, "R", f))
+theme_set(theme_fig())
+ap <- an_paths(PROJECT_ROOT)
+FIG_DIR <- file.path(PROJECT_ROOT, "results", "analysis", "figures", "08_anatomical")
+dir.create(FIG_DIR, recursive = TRUE, showWarnings = FALSE)
+B <- readRDS(file.path(ap$out_dir, "nb08_report_bundle.rds"))
+stopifnot("bundle was built from the current inputs" = identical(unname(tools::md5sum(names(B$key$inputs))), unname(B$key$inputs)),
+          "bundle was built with the current estimator code" =
+            identical(unname(tools::md5sum(names(B$key$helper))), unname(B$key$helper)),
+          "every stated finding of the supplement holds" = all(B$claims$holds))
+invisible(list2env(B[setdiff(names(B), "key")], envir = environment()))
+options(knitr.kable.NA = "–")
+show_table <- function(x, caption = NULL, digits = 2) kable(x, caption = caption, digits = digits, format.args = list(big.mark = ""))
+pct <- function(x) 100 * (exp(x) - 1)       # natural-log volume -> % per SD
+pct10 <- function(x) 100 * (10^x - 1)       # log10 QNP measure -> % per SD
+f2 <- function(x) sprintf("%.2f", x)
+fs <- function(x) sprintf("%+.2f", x)
+fp1 <- function(x) sprintf("%+.1f%%", x)
+fq <- function(p) fmt_p(p)
+OL <- c(casi = "CASI", mem_level = "Memory", exf_level = "Executive", lan_level = "Language", vsp_level = "Visuospatial*",
+        common3_level = "Common (3)")
+MEAS <- c(neun_density = "NeuN density", neun_cell_area = "NeuN+ cell profile area", nuclei_density = "nuclei density",
+          nucleus_area = "nucleus area", neun_pct_area = "NeuN % area", supragranular_share = "supragranular share")
+LEVEL_COL <- c(`1` = "#1c5cab", `2` = "#5b8fd1", `3` = "#9bbbe3", `4` = "#c9c6bd", `5` = "#e6e3dc")
+```
+
+```{r}
+#| label: numbers
+pg <- function(m, col = "estimate", score = "Global pTau PS") pa_glob[[col]][pa_glob$measure_id == m & pa_glob$score == score]
+pgf <- function(m) sprintf("%s [%s, %s]", fp1(pct(pg(m))), fp1(pct(pg(m, "lo"))), fp1(pct(pg(m, "hi"))))
+reg_a <- pa_reg %>% filter(representation == "A absolute"); reg_c <- pa_reg %>% filter(representation == "C relative")
+rg <- function(rep, disp, col = "estimate") pa_reg[[col]][pa_reg$representation == rep & pa_reg$display == disp]
+rgf <- function(rep, disp) sprintf("%s (q %s)", fp1(pct(rg(rep, disp))), fq(rg(rep, disp, "q")))
+pm <- function(u, m, col = "estimate", term = "Global pTau PS") pa_micro[[col]][pa_micro$unit == u & pa_micro$measure == m & pa_micro$term == term]
+pmf <- function(u, m, term = "Global pTau PS") sprintf("%s [%s, %s]", fp1(pct10(pm(u, m, term = term))), fp1(pct10(pm(u, m, "lo", term))), fp1(pct10(pm(u, m, "hi", term))))
+loc_a <- pa_local %>% filter(representation == "A absolute")
+lc <- function(r, t, col = "estimate") loc_a[[col]][loc_a$region == r & loc_a$term == t]
+b1 <- mm_res %>% filter(model == "B1 + ns(Global pTau PS)") %>% mutate(std_lo = lo / outcome_sd, std_hi = hi / outcome_sd)
+mm <- function(r, k, m, col = "std_estimate", model = "B1 + ns(Global pTau PS)") mm_res[[col]][mm_res$region == r & mm_res$key == k & mm_res$measure == m & mm_res$model == model]
+mmf <- function(r, k, m) sprintf("%s (p %s)", fs(mm(r, k, m)), fq(mm(r, k, m, "p")))
+rem <- function(r, m, kind = "own - mean(remote)", col = "std_estimate") remote_res[[col]][remote_res$micro_region == r & remote_res$measure == m & remote_res$kind == kind]
+remf <- function(r, m, kind = "own - mean(remote)") sprintf("%s [%s, %s]", fs(rem(r, m, kind)), fs(rem(r, m, kind, "lo")), fs(rem(r, m, kind, "hi")))
+sf <- function(c, m, col) sf_res[[col]][sf_res$compartment == c & sf_res$measure == m]
+pr <- function(id, col = "std_estimate") prim[[col]][prim$test_id == id]
+prf <- function(id) sprintf("%s (q %s)", fs(pr(id)), fq(pr(id, "q")))
+cogall <- bind_rows(cog_glob, cog_sys)
+cg <- function(f, o, col = "std_estimate") cogall[[col]][cogall$feature == f & cogall$outcome == o]
+cvp <- function(o, m, col = "delta_r2") cv_paired[[col]][cv_paired$outcome == o & cv_paired$model_b == m]
+cvf <- function(o, m) sprintf("%+.3f [%+.3f, %+.3f]", cvp(o, m), cvp(o, m, "lo"), cvp(o, m, "hi"))
+ref_r2 <- function(o) cv_perf$r2_mean[cv_perf$outcome == o & cv_perf$model == "ref"]
+sens <- function(f, o, v, col = "p") cog_sens[[col]][cog_sens$feature == f & cog_sens$outcome == o & cog_sens$variant == v]
+sp <- function(f, t, col = "estimate") spec_res[[col]][spec_res$feature == f & spec_res$term == t]
+spf <- function(f, t) sprintf("%s [%s, %s]", fs(sp(f, t)), fs(sp(f, t, "lo")), fs(sp(f, t, "hi")))
+disc_n <- cog_disc %>% group_by(outcome, family) %>% summarise(k = sum(q < 0.10), m = n(), .groups = "drop")
+dn <- function(o, fam) disc_n$k[disc_n$outcome == o & disc_n$family == fam]
+dtop <- function(o, fam) cog_disc %>% filter(outcome == o, family == fam) %>% slice_min(p, n = 1)
+cc <- cov_counts
+ccn <- function(m, col = "act_with_cognition_and_mri") cc[[col]][cc$modality == m]
+nsel <- function(o) nested_sel %>% filter(outcome == o) %>% slice_max(n, n = 1, with_ties = FALSE)
+```
+
+Notebook 08 asks which anatomical and cellular properties distinguish donors whose cognition
+differs at comparable measured pathology. The reference is the frozen notebook 06 model of
+Global pTau PS (M2), and every cognitive outcome is constructed without pathology (notebook 06
+M0), so pathology enters only on the right-hand side.
+
+All the anatomy here is **terminal**: postmortem MRI volumes, fresh brain weight and 2-D QNP
+histology. A terminal measurement mixes premorbid size, aging, disease-related tissue loss and
+postmortem conditions. Nothing here is atrophy, a rate, or a neuron count.
+
+::: {.callout-note}
+## Scientific hierarchy (revised 2026-12-03)
+
+After the first build of this notebook the research strategy was revised. **Absolute** anatomy is
+primary: regional MRI volumes, fresh brain weight, the hemisphere totals, QNP NeuN density, nucleus
+density, NeuN-positive cell profile area, laminar and subfield morphometry, and prespecified
+combinations of absolute volumes. The allometric **relative** profile was an analytical choice made
+because intracranial volume is not released. It is not part of the governing hypothesis and is now a
+supplementary sensitivity analysis (supplement Figure S3). Regional volumes are not normalized by
+current brain or hemisphere size in the primary analyses. This is a subsequent decision, not an
+originally prespecified analysis; every earlier number and export is preserved unchanged.
+:::
+
+The supplement (`08s_seaad_anatomical_supplement.qmd`) holds the measurement audit, every model,
+the sensitivity analyses and the exports. This report reads its bundle and stops if the bundle is
+stale or if any stated finding no longer holds (`r sum(claims$holds)` of `r nrow(claims)` hold).
+
+## 1. What anatomical information is available?
+
+```{r}
+#| label: fig1
+#| fig-width: 7.1
+#| fig-height: 6.4
+mods <- setdiff(names(cov), c("donor_id", "cohort"))
+covt <- map_dfr(mods, function(m) {
+  x <- cov[[m]]; act <- cov$cohort == "ACT"; cogmri <- act & cov[["ACT cognition (last CASI)"]] & cov[["Postmortem MRI"]]
+  tibble(modality = m, `all donors` = sum(x), `ACT` = sum(x & act), `ACT + cognition + MRI` = sum(x & cogmri))
+}) %>% pivot_longer(-modality, names_to = "cohort", values_to = "n") %>%
+  mutate(modality = factor(modality, levels = rev(mods)), cohort = factor(cohort, levels = c("all donors", "ACT", "ACT + cognition + MRI")),
+         grp = case_when(str_detect(modality, "MRI|brain weight") ~ "macro", str_detect(modality, "QNP") ~ "micro",
+                         str_detect(modality, "cognition|domain") ~ "cognition", TRUE ~ "molecular"))
+pA <- ggplot(covt, aes(cohort, modality, fill = n)) +
+  geom_tile(colour = "white", linewidth = 0.8) + geom_text(aes(label = n, colour = n > 40), size = 2.3, show.legend = FALSE) +
+  scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = INK)) +
+  scale_fill_gradient(low = "#dbe8f8", high = "#0f4a96", limits = c(0, 84), name = "donors") +
+  labs(x = NULL, y = NULL, title = "Donors with each measurement",
+       subtitle = sprintf("MRI: one hemisphere per donor (%d L, %d R); no ICV",
+                          sum(D$mri_hemisphere == "Left", na.rm = TRUE), sum(D$mri_hemisphere == "Right", na.rm = TRUE))) +
+  heat_theme + theme(legend.position = "none", axis.text.x = element_text(size = 6.5))
+cr <- corr %>% mutate(level = str_sub(level_label, 1, 1),
+                      unit = if_else(qnp_region == "(none)", "no QNP region", paste(qnp_region, str_remove(qnp_grain, " \\(.*\\)$"))),
+                      unit = factor(unit, levels = rev(unique(unit))),
+                      lab = sprintf("%s  (%s)", mri_display, ifelse(is.na(donors_mri_and_neun_density), "–", donors_mri_and_neun_density)))
+lev_lab <- c(`1` = "1 close", `2` = "2 parent-child", `3` = "3 partial", `4` = "4 related system", `5` = "5 unsupported")
+pB <- ggplot(cr, aes(y = unit)) +
+  geom_tile(aes(x = 1, fill = level), colour = "white", linewidth = 0.8, width = 1.6) +
+  geom_text(aes(x = 1, label = mri_display), size = 2, colour = INK) +
+  geom_text(aes(x = 2.2, label = ifelse(is.na(donors_mri_and_neun_density), "–", donors_mri_and_neun_density)), size = 2, colour = INK2) +
+  scale_fill_manual(values = LEVEL_COL, labels = lev_lab, name = NULL, drop = FALSE) +
+  scale_x_continuous(breaks = c(1, 2.2), labels = c("closest MRI label", "MRI + NeuN"), limits = c(0.15, 2.6), expand = c(0, 0)) +
+  labs(x = NULL, y = NULL, title = "QNP unit → MRI label correspondence") +
+  heat_theme + theme(axis.text.x = element_text(size = 6), axis.text.y = element_text(size = 6), legend.position = "bottom",
+                     legend.key.size = unit(2.5, "mm"), legend.text = element_text(size = 5.5)) +
+  guides(fill = guide_legend(nrow = 2))
+pv <- tibble(`brain weight` = D$log_bw, `cerebral hemisphere` = D$log_cereb, `hemisphere cortex` = D$log_cortex,
+             `hemisphere WM` = D$log_wm, hippocampus = Zabs_core[, "sub_hippocampus"], entorhinal = Zabs_core[, "ctx_entorhinal"],
+             `middle temporal` = Zabs_core[, "ctx_middle_temporal"], `inferior temporal` = Zabs_core[, "ctx_inferior_temporal"],
+             `temporal pole` = Zabs_core[, "ctx_temporal_pole"], `HIP NeuN dens.` = neun[, "HIP"], `MEC NeuN dens.` = neun[, "MEC"],
+             `MTG NeuN dens.` = neun[, "MTG"])
+pcor <- cor(pv, method = "spearman", use = "pairwise.complete.obs")
+pcd <- as_tibble(pcor, rownames = "a") %>% pivot_longer(-a, names_to = "b", values_to = "rho") %>%
+  mutate(a = factor(a, levels = colnames(pv)), b = factor(b, levels = rev(colnames(pv))))
+pC <- ggplot(pcd, aes(a, b, fill = rho)) + geom_tile(colour = "white", linewidth = 0.5) +
+  geom_text(aes(label = sprintf("%.1f", rho)), size = 1.7, colour = INK) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, midpoint = 0, limits = c(-1, 1), name = "Spearman ρ") +
+  labs(x = NULL, y = NULL, title = "Primary absolute measurements",
+       subtitle = "donor-level Spearman ρ") +
+  heat_theme + theme(axis.text.x = element_text(angle = 45, hjust = 1, size = 5.5), axis.text.y = element_text(size = 5.5),
+                     legend.position = "bottom", legend.key.height = unit(2, "mm"), legend.key.width = unit(6, "mm"))
+fig1 <- compose(plot_grid(pA, pB, ncol = 1, rel_heights = c(1, 1.2), labels = c("A", "B"), label_size = 10, label_fontfamily = FIG_FONT, align = "v", axis = "l"),
+                pC, ncol = 2, rel_widths = c(1.45, 1), labels = c("", "C"), align = "none")
+invisible(save_figure(fig1, "fig1_anatomy_and_coverage", 165))
+fig1
+```
+
+**Figure 1. Anatomical measurements, correspondence and representations.** (A) Donors with each
+measurement in all donors, in ACT donors, and in ACT donors with both cognition and MRI.
+(B) Correspondence between each QNP sampling unit and the closest MRI label. Levels follow the
+notebook 08 correspondence scale: close, parent-child, partial, related, unsupported. (C)
+Spearman correlations among the primary absolute measurements: log global magnitudes, hemisphere-adjusted standardized log
+regional volumes and QNP NeuN density. (The allometric exponents formerly shown here are supplementary,
+Figure S3A.)
+
+**Macroscopic anatomy.**
+
+- The MRI release has one hemisphere per donor: `r sum(D$has_mri)` donors, `r sum(D$has_mri & D$is_act)` of them ACT.
+- Each hemisphere has 75 labels: 33 Desikan–Killiany cortical parcels (banks of the STS absent),
+  33 white-matter parcels, 7 subcortical labels, hemisphere cortex and hemisphere cerebral white matter.
+- The values are in cm³. No intracranial, total-brain, ventricular or CSF volume is released, so
+  premorbid head size cannot be removed.
+- The two global measures are fresh brain weight (`r sum(!is.na(D$brain_weight_g))` donors) and
+  sampled cerebral hemisphere volume (the sum of the disjoint labels). They agree closely
+  (r = `r f2(glob_cor$r[1])`).
+- The notebook 07 integrity table's MRI column is empty in every row (left + right were summed, and
+  one hemisphere is released) and mislabeled as mm³. It is frozen. Notebook 08 rebuilds the MRI
+  table from the release and exports a corrected interface for notebook 09
+  (`anatomical_measurement_interface.csv.gz`, `donor_region_integrity_corrected.csv`), read only
+  through `an_read_integrity()`, which refuses the invalid columns.
+- Global volumes and regional volumes are strongly correlated with each other (panel C): much of
+  the absolute regional variation is donor-wide magnitude.
+
+**Microscopic anatomy.**
+
+- QNP morphometry gives four measures per grey-matter region: NeuN density, NeuN-positive cell
+  profile area, nuclei density and nucleus area. Densities are 2-D section profile densities per
+  mm². The cell area is the segmented NeuN-positive object, not a soma volume.
+- Hippocampal subfields (CA1–4, DG, Sub, EC) and the MEC-block TEC are released per hemisphere,
+  so they can be matched to the imaged hemisphere.
+- The MTG and DFC are released by layer.
+
+**What does not correspond.**
+
+- Only MTG, STG and ITG have a close MRI counterpart.
+- HIP is a parent-child match (the section samples part of the hippocampus).
+- MEC, TEC, DFC and V1C overlap their MRI labels only partly.
+- The QNP TEC annotation is not the anatomical transentorhinal cortex.
+
+**Selection.**
+
+- The `r sum(!D$has_mri)` donors without MRI (all ACT) do not differ materially from the rest.
+- Left- and right-imaged donors do not differ in Global pTau PS (supplement §4.1).
+- The working cognitive cohort is `r cog_n$act` ACT donors; `r cog_n$with_mri` have MRI and
+  `r cog_n$with_bw` have brain weight. The held-out comparisons use the `r elig_n` with all three.
+
+## 2. How does anatomy relate to pathological progression?
+
+```{r}
+#| label: fig2
+#| fig-width: 7.1
+#| fig-height: 7.9
+gd <- bind_rows(D %>% filter(!is.na(brain_weight_g), !is.na(gp)) %>% transmute(gp, v = brain_weight_g, measure = "Fresh brain weight (g)", hemi = "both"),
+                D %>% filter(has_mri, !is.na(gp)) %>% transmute(gp, v = cerebral_hemisphere_cm3, measure = "Sampled cerebral hemisphere (cm³)", hemi = mri_hemisphere))
+pA <- ggplot(gd, aes(gp, v)) +
+  geom_smooth(method = "lm", formula = y ~ splines::ns(x, 3), colour = INK2, fill = "#e6e3dc", linewidth = 0.5) +
+  geom_point(aes(shape = hemi), size = 1.1, colour = DIV_POS, alpha = 0.8) +
+  scale_shape_manual(values = c(both = 16, Left = 1, Right = 16), name = "MRI hemisphere", breaks = c("Left", "Right")) +
+  facet_wrap(~measure, scales = "free_y") +
+  labs(x = "Global pTau PS", y = NULL, title = "Global anatomical magnitude falls with progression",
+       subtitle = sprintf("per SD: brain weight %s, cerebral hemisphere %s (age, sex, hemisphere adjusted)",
+                          pgf("global|brain_weight_g"), pgf("global|cerebral_hemisphere_cm3"))) +
+  theme(legend.position = "bottom", legend.key.size = unit(2.5, "mm"))
+rc <- reg_a %>% mutate(e = pct(estimate), elo = pct(lo), ehi = pct(hi), sig = q < 0.10) %>% arrange(e) %>%
+  mutate(display = factor(display, levels = display))
+LOBE_COL <- c(frontal = "#257de0", parietal = "#7a5aa6", `lateral temporal` = "#f47230", `ventral temporal` = "#f2a600",
+              `medial temporal` = "#c2410c", occipital = "#00b894", cingulate = "#e24d8b", insula = "#8a8984", subcortical = "#3a3a37")
+pB <- ggplot(rc, aes(e, display)) +
+  geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = elo, xmax = ehi), colour = "#c9c6bd", linewidth = 0.35) +
+  geom_point(aes(colour = lobe, shape = sig), size = 1.2) +
+  scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1), labels = c(`TRUE` = "q < 0.10", `FALSE` = "q ≥ 0.10"), name = NULL) +
+  scale_colour_manual(values = LOBE_COL, name = NULL) +
+  labs(x = "% volume per SD Global pTau PS (95% CI)", y = NULL, title = "Absolute regional volume",
+       subtitle = "40 grey-matter labels; age, sex, hemisphere; BH") +
+  theme(axis.text.y = element_text(size = 4.6), legend.position = "right", legend.key.size = unit(2.2, "mm"),
+        legend.text = element_text(size = 5.2)) + guides(colour = guide_legend(ncol = 1), shape = guide_legend(ncol = 1))
+md <- pa_micro %>% filter(compartment == "Grey matter", term == "Global pTau PS", measure %in% names(MEAS)[1:4]) %>%
+  mutate(region = factor(region, levels = c("MEC", "HIP", "MTG", "STG", "DFC", "V1C")), measure = factor(MEAS[measure], levels = MEAS[1:4]),
+         e = pct10(estimate), lab = paste0(sprintf("%+.0f", e), ifelse(q < 0.10, "*", "")))
+pC <- ggplot(md, aes(region, measure, fill = e)) + geom_tile(colour = "white", linewidth = 0.8) +
+  geom_text(aes(label = lab), size = 2.1, colour = INK) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, midpoint = 0, limits = c(-15, 15), breaks = c(-10, 0, 10), oob = squish, name = "% per SD") +
+  labs(x = NULL, y = NULL, title = "QNP measures vs Global pTau PS", subtitle = "grey matter; % per SD; * q < 0.10") +
+  heat_theme + theme(legend.position = "bottom", legend.key.height = unit(2, "mm"), legend.key.width = unit(7, "mm"))
+ld <- loc_a %>% mutate(lab = paste(region, "→", display), e = pct(estimate), elo = pct(lo), ehi = pct(hi),
+                       term = factor(term, levels = c("local AT8 area", "Local pTau PS", "local 6E10 area", "LATE-NC 2-3", "HIP pTDP-43 area")))
+pD <- ggplot(ld, aes(e, lab, colour = term)) +
+  geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = elo, xmax = ehi), position = position_dodge(width = 0.7), linewidth = 0.45) +
+  geom_point(position = position_dodge(width = 0.7), size = 1.1) +
+  scale_colour_manual(values = c("#257de0", "#7a5aa6", "#f47230", "#00b894", "#f2a600"), name = NULL) +
+  labs(x = "% volume per SD of the local term", y = NULL, title = "Local proteinopathy beyond ns(Global pTau PS)",
+       subtitle = sprintf("one term at a time; no term reaches q < 0.10 (BH over %d)", nrow(loc_a))) +
+  theme(legend.position = "bottom", legend.key.size = unit(2.5, "mm"), legend.text = element_text(size = 5.5)) +
+  guides(colour = guide_legend(nrow = 2))
+fig2 <- compose(pA, plot_grid(pB, pC, ncol = 2, rel_widths = c(1.25, 1), labels = c("B", "C"), label_size = 10, label_fontfamily = FIG_FONT),
+                pD, ncol = 1, labels = c("A", "", "D"), rel_heights = c(0.85, 1.25, 1.05), align = "none")
+invisible(save_figure(fig2, "fig2_pathology_and_anatomy", 200))
+fig2
+```
+
+**Figure 2. Pathology and terminal anatomy.** (A) Fresh brain weight and sampled cerebral
+hemisphere volume against Global pTau PS. The line is a 3-df natural spline. (B) Effect of one SD
+of Global pTau PS on the absolute volume of each grey-matter label (filled: q < 0.10). The
+relative (allometric) comparison is supplementary (Figure S3B). (C) QNP grey-matter measures against Global pTau PS. (D) The increment of each
+local proteinopathy term over age, sex, hemisphere and ns(Global pTau PS).
+
+**Global magnitude.**
+
+- Per SD of Global pTau PS, brain weight changes by `r pgf("global|brain_weight_g")` and cerebral
+  hemisphere volume by `r pgf("global|cerebral_hemisphere_cm3")`.
+- Hemisphere cortex falls more (`r pgf("global|cortex_hemisphere_cm3")`) than hemisphere white matter
+  (`r pgf("global|cerebral_wm_hemisphere_cm3")`).
+- The relation is non-linear: spline vs linear p `r fq(pg("global|cerebral_hemisphere_cm3", "nonlin_p"))` for the hemisphere.
+- These are cross-sectional terminal differences. They are consistent with disease-related tissue
+  loss but also contain premorbid size.
+
+**Regional absolute volume.**
+
+- `r sum(reg_a$estimate < 0)` of 40 labels are smaller at higher Global pTau PS, and
+  `r sum(reg_a$q < 0.10)` reach q < 0.10.
+- The largest effects are temporal: inferior temporal `r rgf("A absolute", "Inferior Temporal")`,
+  fusiform `r rgf("A absolute", "Fusiform")`, middle temporal `r rgf("A absolute", "Middle Temporal")`,
+  temporal pole `r rgf("A absolute", "Temporal Pole")`.
+- Hippocampus: `r rgf("A absolute", "Hippocampus")`.
+
+- Entorhinal: `r rgf("A absolute", "Entorhinal")`.
+
+*Supplementary allometric sensitivity (Figure S3B).* Relative to the rest of the sampled
+hemisphere, `r sum(reg_c$q < 0.10)` labels reach q < 0.10 (the temporal labels and putamen smaller,
+lingual larger); the hippocampus (`r fp1(pct(rg("C relative", "Hippocampus")))`) and entorhinal
+cortex (`r fp1(pct(rg("C relative", "Entorhinal")))`) do not. This describes how regional and global
+volume co-vary; it is not used as the primary anatomical phenotype.
+
+**Local proteinopathy adds nothing reliable to the progression score.**
+
+- No local term reaches q < 0.10 for any label (BH over `r nrow(loc_a)`). Hippocampal and entorhinal
+  AT8, LATE-NC and HIP pTDP-43 are all near zero.
+- Two nominal effects run in the positive direction:
+  - STG AT8 → superior temporal `r fp1(pct(lc("STG", "local AT8 area")))` (p `r fq(lc("STG", "local AT8 area", "p"))`);
+  - V1C Local pTau PS → pericalcarine `r fp1(pct(lc("V1C", "Local pTau PS")))` (p `r fq(lc("V1C", "Local pTau PS", "p"))`).
+
+  Neither is interpretable as preservation by tau. With Global pTau PS in the model, a local term
+  mainly measures where tau sits relative to the global stage.
+
+**Microscopic measures.**
+
+- Nuclei density rises with progression in every MTL and neocortical region. HIP:
+  `r pmf("HIP grey matter", "nuclei_density")`; MEC: `r pmf("MEC grey matter", "nuclei_density")`.
+  This fits gliosis and tissue compaction, but the release cannot separate them.
+- NeuN density does not fall with Global pTau PS. HIP: `r pmf("HIP grey matter", "neun_density")`;
+  MEC: `r pmf("MEC grey matter", "neun_density")`.
+- Given progression, local AT8 relates nominally to smaller nucleus area in HIP and MEC (supplement §6.4).
+
+**Variation beyond pathology.** Most of the anatomical variance is not explained by pathology. The
+pathology-conditioned deviations (`anatomical_deviations.csv`) carry that remaining variation
+forward. A positive volume deviation is terminal preservation, not slower atrophy.
+
+## 3. Do cellular and macroscopic measures correspond?
+
+```{r}
+#| label: fig3
+#| fig-width: 7.1
+#| fig-height: 7.6
+b1d <- b1 %>% filter(measure %in% names(MEAS)[1:4]) %>%
+  left_join(corr %>% distinct(qnp_region, mri_key, .keep_all = TRUE) %>% transmute(region = qnp_region, key = mri_key, level = str_sub(level_label, 1, 1)), by = c("region", "key")) %>%
+  mutate(pair = paste(region, "→", display), measure = factor(MEAS[measure], levels = MEAS[1:4]),
+         level = coalesce(level.y, as.character(level.x)), sig = p < 0.05)
+ord <- b1d %>% filter(measure == "NeuN density") %>% arrange(std_estimate) %>% pull(pair)
+b1d <- b1d %>% mutate(pair = factor(pair, levels = unique(c(ord, setdiff(unique(pair), ord)))))
+pA <- ggplot(b1d, aes(std_estimate, pair)) +
+  geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = std_lo, xmax = std_hi), colour = MUTED, linewidth = 0.4) +
+  geom_point(aes(fill = sig), shape = 21, size = 1.5, stroke = 0.25, colour = "white") +
+  scale_fill_manual(values = c(`TRUE` = DIV_POS, `FALSE` = "#c9c6bd"), labels = c(`TRUE` = "p < 0.05", `FALSE` = "p ≥ 0.05"), name = NULL) +
+  facet_wrap(~measure, nrow = 1) + scale_x_continuous(breaks = c(-0.3, 0, 0.3)) +
+  labs(x = "SD volume per SD of the cellular measure (95% CI)", y = NULL,
+       title = "Cellular measure → MRI volume of the corresponding label",
+       subtitle = "age + sex + hemisphere + ns(Global pTau PS); one measure at a time; no cell-count products") +
+  theme(legend.position = "bottom", axis.text.y = element_text(size = 5.5), strip.text = element_text(size = 6.5))
+rm <- remote_res %>% filter(measure == "neun_density", kind == "matrix") %>%
+  mutate(own = paste(micro_region, mri_key) %in% paste(c("DFC", "HIP", "MEC", "MTG", "STG", "V1C"),
+                                                       c("ctx_rostral_middle_frontal", "sub_hippocampus", "ctx_entorhinal", "ctx_middle_temporal", "ctx_superior_temporal", "ctx_pericalcarine")),
+         micro_region = factor(micro_region, levels = c("MEC", "HIP", "MTG", "STG", "DFC", "V1C")),
+         display = factor(display, levels = c("Entorhinal", "Hippocampus", "Middle Temporal", "Superior Temporal", "Rostral Middle Frontal", "Pericalcarine")))
+pB <- ggplot(rm, aes(display, micro_region, fill = std_estimate)) + geom_tile(colour = "white", linewidth = 0.8) +
+  geom_tile(data = rm %>% filter(own), colour = INK, fill = NA, linewidth = 0.5) +
+  geom_text(aes(label = sprintf("%.2f", std_estimate)), size = 2, colour = INK) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, midpoint = 0, limits = c(-0.4, 0.4), oob = squish, name = "SD/SD") +
+  labs(x = NULL, y = NULL, title = "NeuN density (rows) vs MRI labels",
+       subtitle = sprintf("outlined = corresponding pair; pooled own %s", remf("pooled (6 core pairs)", "neun_density", "pooled own"))) +
+  heat_theme + theme(axis.text.x = element_text(angle = 35, hjust = 1, size = 5.5), legend.position = "right", legend.key.width = unit(2, "mm"))
+dv <- devs_glob %>% filter((measure_id == "mri|ctx_entorhinal" & representation == "A absolute" & !str_detect(reference, "AT8|rest")) |
+                             (measure_id == "micro|MEC|Grey matter|neun_density" & !str_detect(reference, "AT8"))) %>%
+  select(donor_id, measure_id, deviation_std) %>% pivot_wider(names_from = measure_id, values_from = deviation_std) %>%
+  rename(ec = `mri|ctx_entorhinal`, neun = `micro|MEC|Grey matter|neun_density`) %>% filter(!is.na(ec), !is.na(neun)) %>%
+  left_join(don_prof %>% select(donor_id, selection), by = "donor_id") %>%
+  mutate(named = selection == "named in the brief", lab = if_else(named %in% TRUE, donor_id, NA_character_),
+         hj = if_else(donor_id == "H20.33.024", 1.12, -0.12))
+r_dv <- cor(dv$ec, dv$neun, method = "spearman")
+pC <- ggplot(dv, aes(neun, ec)) +
+  geom_hline(yintercept = 0, colour = MUTED, linewidth = 0.3) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_point(colour = "#9bbbe3", size = 1.2) +
+  geom_point(data = dv %>% filter(named %in% TRUE), colour = DIV_NEG, size = 1.6) +
+  geom_text(aes(label = lab, hjust = hj), size = 1.9, colour = DIV_NEG, na.rm = TRUE) +
+  labs(x = "MEC NeuN density deviation (SD)", y = "entorhinal volume deviation (SD)", title = "Pathology-conditioned deviations",
+       subtitle = sprintf("n %d; Spearman %.2f; named donors in orange", nrow(dv), r_dv))
+sfd <- sf_res %>% filter(measure %in% c("neun_density", "nuclei_density", "neun_cell_area")) %>%
+  select(compartment, measure, ipsilateral = ipsi_std, contralateral = contra_std) %>%
+  pivot_longer(c(ipsilateral, contralateral), names_to = "side", values_to = "std") %>%
+  mutate(measure = factor(MEAS[measure], levels = MEAS[c(1, 3, 2)]), compartment = factor(compartment, levels = rev(c("EC", "TEC", "Sub", "CA1", "CA2", "CA3", "CA4", "DG"))))
+pD <- ggplot(sfd, aes(std, compartment)) +
+  geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_line(aes(group = compartment), colour = "#c9c6bd", linewidth = 0.5) +
+  geom_point(aes(shape = side), size = 1.5, colour = DIV_POS, fill = "white", stroke = 0.5) +
+  scale_shape_manual(values = c(ipsilateral = 16, contralateral = 21), name = "vs imaged hemisphere") +
+  facet_wrap(~measure, nrow = 1) +
+  labs(x = "SD volume per SD (EC, TEC → entorhinal; others → hippocampus)", y = NULL, title = "Subfields: ipsilateral vs contralateral") +
+  theme(legend.position = "bottom", strip.text = element_text(size = 6.5))
+fig3 <- compose(pA, plot_grid(pB, pC, ncol = 2, rel_widths = c(1.15, 1), labels = c("B", "C"), label_size = 10, label_fontfamily = FIG_FONT),
+                pD, ncol = 1, labels = c("A", "", "D"), rel_heights = c(1.45, 1, 0.85), align = "none")
+invisible(save_figure(fig3, "fig3_cellular_anatomical_correspondence", 193))
+fig3
+```
+
+**Figure 3. Cellular and macroscopic correspondence.** (A) Standardized association of each QNP
+measure with the MRI volume of its corresponding label, beyond progression. (B) NeuN density of
+each core region against all six core labels. The outlined tiles are the corresponding pairs.
+(C) Entorhinal volume deviation against MEC NeuN density deviation, both conditioned on
+progression. (D) Hippocampal and entorhinal subfields measured in the imaged hemisphere
+(ipsilateral) and in the other hemisphere (contralateral).
+
+The density and the volume are analysed together but never multiplied. A 2-D profile density in
+one section is not volumetric, not representative of the whole structure, and not
+shrinkage-matched to a fixed-tissue MRI volume.
+
+**The clearest correspondence is entorhinal.**
+
+- MEC NeuN density relates to entorhinal volume `r mmf("MEC", "ctx_entorhinal", "neun_density")`.
+- It holds after adding local AT8 (`r fs(mm("MEC", "ctx_entorhinal", "neun_density", model = "B2 + local AT8 area"))`)
+  and in the relative representation (`r fs(mm("MEC", "ctx_entorhinal", "neun_density", model = "B3 + rest of hemisphere (relative)"))`).
+- The EC compartment of the hippocampal section and the TEC agree:
+  - EC: ipsilateral `r fs(sf("EC", "neun_density", "ipsi_std"))`, contralateral `r fs(sf("EC", "neun_density", "contra_std"))`;
+  - TEC: ipsilateral `r fs(sf("TEC", "neun_density", "ipsi_std"))`, contralateral `r fs(sf("TEC", "neun_density", "contra_std"))`.
+
+**Frontal and temporal correspondences are weaker.**
+
+- DFC NeuN density relates to rostral middle frontal volume `r mmf("DFC", "ctx_rostral_middle_frontal", "neun_density")`
+  and to superior frontal volume `r mmf("DFC", "ctx_superior_frontal", "neun_density")`.
+- MTG NeuN-positive cell profile area relates to middle temporal volume `r mmf("MTG", "ctx_middle_temporal", "neun_cell_area")`.
+
+**The hippocampus runs the other way.**
+
+- Higher HIP nuclei density goes with a *smaller* hippocampus: `r mmf("HIP", "sub_hippocampus", "nuclei_density")`.
+- The same holds for CA1 (ipsilateral `r fs(sf("CA1", "nuclei_density", "ipsi_std"))`) and Sub
+  (`r fs(sf("Sub", "nuclei_density", "ipsi_std"))`).
+- Larger CA1 NeuN-positive profiles also go with a smaller hippocampus (`r fs(sf("CA1", "neun_cell_area", "ipsi_std"))`).
+- HIP NeuN density is unrelated to hippocampal volume.
+
+Together with Figure 2C, this fits tissue compaction and gliosis in a shrinking hippocampus more
+than neuronal preservation, but the data cannot distinguish them.
+
+**Most of the agreement is shared across regions.**
+
+- Pooled over the six core pairs, the own-region NeuN density effect is
+  `r remf("pooled (6 core pairs)", "neun_density", "pooled own")`.
+- But NeuN density relates almost as strongly to remote labels (panel B). Own minus remote:
+  - MEC `r remf("MEC", "neun_density")`;
+  - HIP `r remf("HIP", "neun_density")`.
+- So most of the micro–macro agreement is a donor-wide component (tissue quality, fixation, or
+  global preservation), not anatomical specificity.
+- Only MEC and HIP nuclei density differ from their remote associations, in opposite directions:
+  - MEC `r remf("MEC", "nuclei_density")`;
+  - HIP `r remf("HIP", "nuclei_density")`.
+
+**Laterality.** Ipsilateral and contralateral subfield measures correlate (r
+`r f2(min(sf_res$r_ipsi_contra))`–`r f2(max(sf_res$r_ipsi_contra))`), and the associations
+mostly agree. `r sum(sf_res$diff_lo > 0 | sf_res$diff_hi < 0)` of 32 ipsilateral − contralateral
+differences exclude zero: DG NeuN density, EC and TEC nuclei density, and CA3 NeuN-positive cell
+profile area. In every one the *contralateral* association is the more positive. So matching the
+histology to the imaged hemisphere does not sharpen the correspondence; the shared signal is
+bilateral, or donor-wide.
+
+## 4. Which anatomical properties relate to cognition beyond pathology?
+
+```{r}
+#| label: fig4
+#| fig-width: 7.1
+#| fig-height: 9.4
+feat_lab <- c(`global|brain_weight_g` = "Fresh brain weight", `global|cerebral_hemisphere_cm3` = "Cerebral hemisphere",
+              `global|cortex_hemisphere_cm3` = "Hemisphere cortex", `global|cerebral_wm_hemisphere_cm3` = "Hemisphere WM",
+              `global|profile_mean` = "Mean regional profile",
+              `system|MTL` = "MTL system", `system|frontal` = "Frontal system", `system|lateral_temporal` = "Lateral temporal system",
+              `system|posterior` = "Posterior system", `system_rel|MTL` = "MTL (relative)", `system_rel|frontal` = "Frontal (relative)",
+              `system_rel|lateral_temporal` = "Lateral temporal (relative)", `system_rel|posterior` = "Posterior (relative)")
+hd <- cogall %>% filter(feature %in% names(feat_lab), !feature %in% c("global|cortex_hemisphere_cm3", "global|cerebral_wm_hemisphere_cm3"),
+                        !str_starts(feature, "system_rel"), outcome %in% names(OL)) %>%
+  left_join(prim %>% select(feature, outcome, test_id), by = c("feature", "outcome")) %>%
+  mutate(f = factor(feat_lab[feature], levels = rev(feat_lab[!str_starts(names(feat_lab), "system_rel")])), o = factor(OL[outcome], levels = OL),
+         lab = paste0(sprintf("%.2f", std_estimate), ifelse(p < 0.05, "*", "")))
+pA <- ggplot(hd, aes(o, f, fill = std_estimate)) + geom_tile(colour = "white", linewidth = 0.8) +
+  geom_tile(data = hd %>% filter(!is.na(test_id)), colour = INK, fill = NA, linewidth = 0.6) +
+  geom_text(aes(label = lab), size = 1.8, colour = INK) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, midpoint = 0, limits = c(-0.45, 0.45), oob = squish, name = "SD/SD") +
+  labs(x = NULL, y = NULL, title = "Anatomy → cognition beyond M2",
+       subtitle = "SD/SD; * p < 0.05; box = registered primary test") +
+  heat_theme + theme(legend.position = "none", axis.text.x = element_text(angle = 35, hjust = 1, size = 6), axis.text.y = element_text(size = 6))
+own_sys <- c(mem_level = "+ system MTL", exf_level = "+ system frontal", lan_level = "+ system lateral_temporal", vsp_level = "+ system posterior")
+cvd <- cv_paired %>% filter(model_b %in% c("+ brain weight", "+ cerebral hemisphere", "+ ridge, 40 labels", "+ nested best label", "+ four system summaries (joint)") |
+                              model_b == own_sys[outcome]) %>%
+  mutate(m = if_else(str_starts(model_b, "\\+ system "), "+ own-domain system (1 df)", model_b),
+         m = factor(m, levels = rev(c("+ brain weight", "+ cerebral hemisphere", "+ own-domain system (1 df)", "+ four system summaries (joint)", "+ ridge, 40 labels", "+ nested best label"))),
+         o = factor(OL[outcome], levels = OL), all_better = share_better == 1)
+pB <- ggplot(cvd, aes(delta_r2, m)) +
+  geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = lo, xmax = hi), colour = MUTED, linewidth = 0.45) +
+  geom_point(aes(fill = all_better), shape = 21, size = 1.7, stroke = 0.25, colour = "white") +
+  scale_fill_manual(values = c(`TRUE` = DIV_POS, `FALSE` = "#8a8984"), labels = c(`TRUE` = "better in 10/10 repeats", `FALSE` = "otherwise"), name = NULL) +
+  facet_wrap(~o, nrow = 1) + scale_x_continuous(breaks = c(-0.2, 0, 0.2)) +
+  labs(x = "held-out ΔR² vs M2 reference (donor-bootstrap 95%)", y = NULL,
+       title = sprintf("Held-out increments (%d donors, identical 5-fold × 10 folds, fold-built outcomes)", elig_n)) +
+  theme(legend.position = "bottom", strip.text = element_text(size = 6.5))
+spec_feats_own <- spec_res %>% distinct(feature, own) %>% deframe()
+sd_lab <- c(`system|MTL` = "MTL system", `mri|sub_hippocampus` = "Hippocampus", `mri|ctx_entorhinal` = "Entorhinal",
+            `micro|HIP|Grey matter|neun_density` = "HIP NeuN density", `system_rel|MTL` = "MTL (relative)",
+            `global|brain_weight_g` = "Fresh brain weight", `global|cerebral_hemisphere_cm3` = "Cerebral hemisphere",
+            `system|frontal` = "Frontal system", `system|lateral_temporal` = "Lateral temporal system", `system|posterior` = "Posterior system")
+sd_lab <- sd_lab[names(sd_lab) != "system_rel|MTL"]
+sd2 <- spec_res %>% filter(str_detect(term, " - mean"), feature %in% names(sd_lab)) %>%
+  mutate(f = factor(paste(sd_lab[feature], "→", OL[own]), levels = rev(paste(sd_lab[names(sd_lab)], "→", OL[spec_feats_own[names(sd_lab)]]))))
+pC <- ggplot(sd2, aes(estimate, f)) +
+  geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_linerange(aes(xmin = lo, xmax = hi), colour = MUTED, linewidth = 0.45) + geom_point(size = 1.6, colour = INK2) +
+  labs(x = "own domain − mean(other domains), SD/SD", y = NULL, title = "Domain specificity",
+       subtitle = "paired donor bootstrap 95%") +
+  theme(axis.text.y = element_text(size = 6))
+dcols <- c(casi_z = "CASI", mem_z = "Memory", exf_z = "Executive", lan_z = "Language",
+           excess_tau_MEC = "excess MEC tau", excess_tau_HIP = "excess HIP tau",
+           global_brain_weight_g = "brain weight", mri_sub_hippocampus = "hippocampus", mri_ctx_entorhinal = "entorhinal",
+           `micro_HIP_Grey matter_neun_density` = "HIP NeuN dens.", `micro_MEC_Grey matter_neun_density` = "MEC NeuN dens.")
+dsel <- c(`named in the brief` = "named", `registry tier A+` = "A+", `registry tier A-` = "A−", `registry tier C` = "C")
+dpd <- don_prof %>% mutate(row = sprintf("%s  %s", donor_id, dsel[selection]), sel_o = match(selection, names(dsel))) %>%
+  arrange(sel_o, desc(casi_z)) %>% mutate(row = factor(row, levels = rev(unique(row)))) %>%
+  select(row, all_of(names(dcols))) %>% pivot_longer(-row, names_to = "v", values_to = "z") %>%
+  mutate(v = factor(dcols[v], levels = dcols),
+         block = case_when(v %in% dcols[1:4] ~ "cognition (NB06 M2 z)", v %in% dcols[5:6] ~ "regional tau | global", TRUE ~ "anatomy | pathology"),
+         block = factor(block, levels = c("cognition (NB06 M2 z)", "regional tau | global", "anatomy | pathology")))
+pD <- ggplot(dpd, aes(v, row, fill = z)) + geom_tile(colour = "white", linewidth = 0.5) +
+  geom_text(data = dpd %>% filter(is.na(z)), label = "·", size = 2, colour = MUTED) +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, midpoint = 0, limits = c(-2.5, 2.5), oob = squish, na.value = "white", name = "SD") +
+  facet_grid(~block, scales = "free_x", space = "free_x") +
+  labs(x = NULL, y = NULL, title = "Informative donors (fixed selection rule)", subtitle = "deviations conditioned on ns(Global pTau PS); blank = not measured") +
+  heat_theme + theme(axis.text.x = element_text(angle = 40, hjust = 1, size = 5.5), axis.text.y = element_text(size = 5.2),
+                     legend.position = "right", legend.key.width = unit(2, "mm"), strip.text = element_text(size = 6))
+fig4 <- compose(plot_grid(pA, pC, ncol = 2, rel_widths = c(1, 1.05), labels = c("A", "C"), label_size = 10, label_fontfamily = FIG_FONT),
+                pB, pD, ncol = 1, labels = c("", "B", "D"), rel_heights = c(1.05, 0.85, 1.35), align = "none")
+invisible(save_figure(fig4, "fig4_anatomical_substrates_of_cognition", 238))
+fig4
+```
+
+**Figure 4. Anatomical substrates of cognition.** (A) Standardized association of global and
+system anatomy with each outcome, added to the M2 reference (age, sex, education, Global pTau PS
+and its square, plus the CASI interval for CASI). Visuospatial* has limited coverage. (B) Held-out
+ΔR² over the reference for the same donors and folds. Relative (allometric) system scores are
+supplementary (Figure S3C). (C) Domain specificity: the feature's coefficient for its own
+domain minus the mean of its coefficients for the other domains. (D) The informative donors: cognition, regional tau beyond the
+global stage, and pathology-conditioned anatomy.
+
+### Registered primary tests
+
+The systems and the eight primary tests were frozen before any anatomy–cognition association
+(`results/frozen/nb08_anatomical_registry_20261203.txt`, MD5-checked on every render).
+
+```{r}
+#| label: primary-table
+prim %>% transmute(test = test_id, feature = feat_lab[feature], outcome = OL[outcome], n,
+                   `std effect [95%]` = sprintf("%+.2f [%+.2f, %+.2f]", std_estimate, lo / outcome_sd, hi / outcome_sd),
+                   `bootstrap 95% (raw)` = sprintf("[%+.2f, %+.2f]", boot_lo, boot_hi), `partial R²` = partial_r2, p = fq(p), q = fq(q),
+                   `most influential` = loo_most_influential) %>%
+  show_table(caption = "Registered primary tests: standardized effect (SD outcome per SD anatomy) added to the M2 reference; BH over the eight.")
+```
+
+**Global magnitude relates to cognition at comparable pathology.**
+
+- Brain weight → CASI `r prf("G1")`; → common three-domain level `r prf("G2")`.
+- Cerebral hemisphere → CASI `r prf("G3")`; → common level `r prf("G4")`.
+- Brain weight relates most to executive function (`r fs(cg("global|brain_weight_g", "exf_level"))`) and least to memory
+  (`r fs(cg("global|brain_weight_g", "mem_level"))`).
+- Held out, brain weight improves executive prediction by `r cvf("exf_level", "+ brain weight")` and
+  common-level prediction by `r cvf("common3_level", "+ brain weight")`, better in every repeat. It does
+  not improve CASI (`r cvf("casi", "+ brain weight")`); cerebral hemisphere volume does
+  (`r cvf("casi", "+ cerebral hemisphere")`, better in every repeat).
+- Brain weight → CASI is sensitive:
+  - without the severe-pathology donors, p `r fq(sens("global|brain_weight_g", "casi", "without severely affected donors"))`;
+  - with the overall Global PS reference, p `r fq(sens("global|brain_weight_g", "casi", "overall Global PS + square"))`.
+- Brain weight is terminal. Its premorbid and disease-related parts cannot be separated without
+  intracranial volume or antemortem imaging.
+
+**Hypothesis-driven systems, each against its own domain.**
+
+- MTL → memory `r prf("S1")`.
+- Frontal → executive `r prf("S2")`.
+- Lateral temporal → language `r prf("S3")`.
+- Posterior → visuospatial `r prf("S4")`.
+
+None of them is specific:
+
+- The MTL system relates as strongly to language (`r fs(cg("system|MTL", "lan_level"))`) and CASI
+  (`r fs(cg("system|MTL", "casi"))`) as to memory. Its memory-minus-others contrast is
+  `r spf("system|MTL", "mem_level - mean(exf_level, lan_level)")`.
+- No own-minus-others contrast excludes zero (panel C). Brain weight's memory contrast is
+  `r spf("global|brain_weight_g", "mem_level - mean(exf_level, lan_level)")`.
+- The frontal → executive association disappears once brain weight is in the model
+  (supplement §8.5). The lateral temporal → language association survives it.
+- Lateral temporal → language is larger in left-imaged donors (`r fs(lang_hemi$std[lang_hemi$feature == "system|lateral_temporal" & lang_hemi$hemisphere %in% "Left"])`,
+  n `r lang_hemi$n[lang_hemi$feature == "system|lateral_temporal" & lang_hemi$hemisphere %in% "Left"]`) than in right-imaged
+  donors (`r fs(lang_hemi$std[lang_hemi$feature == "system|lateral_temporal" & lang_hemi$hemisphere %in% "Right"])`), but the
+  interaction interval is wide (`r with(lang_hemi %>% filter(feature == "system|lateral_temporal", str_detect(term, "interaction")), sprintf("%+.2f [%+.2f, %+.2f]", std, lo, hi))`;
+  restricted sensitivity, supplement §8.8).
+- *Supplementary allometric sensitivity:* relative system scores, which remove the global
+  component, are weak for every outcome (Figure S3C).
+
+Held out (`r elig_n` donors):
+
+- MTL → memory adds `r cvf("mem_level", "+ system MTL")`.
+- Lateral temporal → language adds `r cvf("lan_level", "+ system lateral_temporal")`.
+- The four systems jointly add `r cvf("common3_level", "+ four system summaries (joint)")` to the common level.
+
+**Discovery screen of 40 labels per outcome.** BH within outcome × family.
+
+- For CASI, `r dn("casi", "label A absolute")` absolute labels reach q < 0.10. The temporal pole leads
+  (`r fs(dtop("casi", "label A absolute")$std_estimate)`, q `r fq(dtop("casi", "label A absolute")$q)`) and is also
+  the only relative hit (q `r fq(dtop("casi", "label C relative")$q)`).
+- For memory, `r dn("mem_level", "label A absolute")` absolute labels reach q < 0.10: temporal pole,
+  middle temporal, putamen, transverse temporal, hippocampus and others. No relative label does.
+- Memory's microscopic compartment leads with q < 0.10 are CA1 nuclei density (negative), CA1
+  nucleus area, HIP-section EC NeuN density, and Sub nuclei and NeuN density.
+- Held out:
+  - A ridge over all 40 labels improves CASI by `r cvf("casi", "+ ridge, 40 labels")` and memory by
+    `r cvf("mem_level", "+ ridge, 40 labels")`.
+  - The full single-label selection procedure, evaluated nested, overfits memory
+    (`r cvf("mem_level", "+ nested best label")`).
+  - For CASI it picks the temporal pole in `r nsel("casi")$n` of 50 folds and adds `r cvf("casi", "+ nested best label")`.
+
+The anatomical information is broad: many temporal labels carry a little of it, and one
+selected label generalizes worse than a penalized combination.
+
+```{r}
+#| label: heldout-table
+cv_paired %>% filter(model_b %in% c("+ brain weight", "+ cerebral hemisphere", "+ ridge, 40 labels", "+ nested best label", "+ four system summaries (joint)") |
+                       model_b == own_sys[outcome] | model_b %in% c("+ hippocampus", "+ HIP NeuN density", "+ MEC NeuN density")) %>%
+  left_join(cv_perf %>% select(outcome, model_b = model, r2 = r2_mean), by = c("outcome", "model_b")) %>%
+  mutate(outcome = factor(OL[outcome], levels = OL)) %>% arrange(outcome) %>%
+  transmute(outcome, model = model_b, `reference R²` = map_dbl(names(OL)[as.integer(outcome)], ref_r2), `held-out R²` = r2,
+            `ΔR² [95%]` = sprintf("%+.3f [%+.3f, %+.3f]", delta_r2, lo, hi), `repeats better` = sprintf("%.0f/10", 10 * share_better)) %>%
+  show_table(caption = "Held-out increments over the M2 reference (same donors and folds; every transformation refit in training folds). Negative values are kept.", digits = 3)
+```
+
+**Microscopic measures do not add held-out information.** Held-out ΔR² for memory:
+
+- HIP NeuN density `r cvf("mem_level", "+ HIP NeuN density")`;
+- MEC NeuN density `r cvf("mem_level", "+ MEC NeuN density")`.
+
+## 5. Informative donors
+
+The selection rule was fixed in advance: the six named donors, plus every donor in the frozen
+notebook 06 tiers A+, A− and C (`r nrow(don_prof)` donors). No donor was added or replaced for its
+multimodal pattern.
+
+```{r}
+#| label: donor-table
+don_prof %>% transmute(donor = donor_id, selection = dsel[selection], tier = str_extract(followup_tier, "^[A-C][+-]?"),
+                       `MRI hemi` = mri_hemisphere, `Global pTau PS` = gp, `excess MEC tau` = excess_tau_MEC, `excess HIP tau` = excess_tau_HIP,
+                       `brain wt` = global_brain_weight_g, hippocampus = mri_sub_hippocampus, entorhinal = mri_ctx_entorhinal,
+                       `MEC NeuN` = `micro_MEC_Grey matter_neun_density`, CASI = casi_z, memory = mem_z, pattern = mtl_pattern) %>%
+  show_table(caption = "Informative donors: excess regional tau and anatomical deviations (SD, conditioned on ns(Global pTau PS)); cognition = frozen NB06 M2 z.", digits = 1)
+dp <- function(d, col) don_prof[[col]][don_prof$donor_id == d]
+```
+
+**The named donors.**
+
+- **H21.33.035 and H21.33.039** keep their entorhinal mismatch. Both have similar Global pTau PS
+  (`r f2(dp("H21.33.035", "gp"))` and `r f2(dp("H21.33.039", "gp"))`).
+  - 039 has more excess MEC tau (`r fs(dp("H21.33.039", "excess_tau_MEC"))` vs `r fs(dp("H21.33.035", "excess_tau_MEC"))`).
+  - 035 (A+) has MEC NeuN density above expectation (`r fs(dp("H21.33.035", "micro_MEC_Grey matter_neun_density"))`)
+    an expected hippocampal volume and a larger entorhinal cortex than expected
+    (`r fs(dp("H21.33.035", "mri_ctx_entorhinal"))`).
+  - 039 has lower MEC NeuN density (`r fs(dp("H21.33.039", "micro_MEC_Grey matter_neun_density"))`) and no MRI.
+  - So the pair still cannot be compared on MRI.
+- **H20.33.024** (memory preserved) has low regional tau for its global stage, so its MTL
+  preservation is a low-regional-pathology pattern, not preserved anatomy despite tau.
+- **H21.33.036** has the same pattern.
+- **H21.33.010** (A+, memory spared) has a *smaller* hippocampus and entorhinal cortex than
+  expected (`r fs(dp("H21.33.010", "mri_sub_hippocampus"))`, `r fs(dp("H21.33.010", "mri_ctx_entorhinal"))`).
+  Its preserved memory is not explained by MTL volume.
+- **H21.33.027** (A−, memory vulnerable) has substantial regional tau and a small hippocampus
+  (`r fs(dp("H21.33.027", "mri_sub_hippocampus"))`), but its entorhinal cortex is larger than
+  expected (`r fs(dp("H21.33.027", "mri_ctx_entorhinal"))`). Entorhinal volume does not track its
+  poor memory.
+
+**The registry tiers.** Neither tier lines up cleanly with anatomy:
+
+- the six A+ donors split evenly between expected, reduced and preserved MTL volume for their
+  pathology;
+- the A− donors range from a hippocampus `r fs(dp("H21.33.008", "mri_sub_hippocampus"))` SD
+  smaller than expected (H21.33.008) to `r fs(dp("H20.33.028", "mri_sub_hippocampus"))` SD larger
+  (H20.33.028).
+
+Anatomy does not single out the resilient donors. Individual cases remain useful for targeted
+follow-up.
+
+## 6. Hypotheses for notebook 09
+
+Notebook 09 will model anatomy as the outcome of pathology, molecular state and composition. The
+original registry (below) links each anatomical phenotype to what notebook 08 observed. With the
+hierarchy revision it was superseded by a prioritized target list and registered hypotheses,
+frozen before any notebook 09 association (`results/frozen/nb09_hypothesis_registry_20261203.txt`,
+MD5 `r reg09_md5`). Priority combines biological motivation, measurement quality, correspondence,
+notebook 08 cognitive relevance and coverage; allometric significance plays no role.
+
+```{r}
+#| label: nb09
+inv %>% transmute(id, investigation, `anatomical measures` = anatomical_measures, `molecular measures` = molecular_measures, donors = n_donors) %>%
+  show_table(caption = "Notebook 09 investigations (nb09_investigations.csv); per-phenotype detail in nb09_hypothesis_registry.csv.")
+targets09 %>% transmute(target = target_id, investigation, phenotype = label, score, priority, `n with molecular` = n_with_molecular,
+                        `molecular counterpart` = molecular_counterpart) %>%
+  show_table(caption = "Revised notebook 09 targets (nb09_target_priorities.csv): score = sum of five 0-2 criteria; primary >= 8.")
+hyp09 %>% count(family, test) %>% show_table(caption = "Registered notebook 09 hypotheses by family (nb09_registered_hypotheses.csv).")
+```
+
+## 7. Synthesis
+
+**What anatomical and cellular measurements are available?**
+
+- Postmortem MRI: one hemisphere of 75 labels in cm³, for `r sum(D$has_mri)` donors
+  (`r ccn("Postmortem MRI")` ACT donors with cognition). There is no intracranial or total-brain volume.
+- Fresh brain weight for `r sum(!is.na(D$brain_weight_g))` donors.
+- 2-D QNP morphometry in nine regions: NeuN density, NeuN-positive cell profile area, nuclei
+  density and nucleus area. It is released per hemisphere for the hippocampal and entorhinal
+  subfields and per layer for MTG and DFC.
+- No anatomical measurement is longitudinal. None is a neuron count or a soma size.
+
+**Which show meaningful variation beyond pathological progression?** All of them. Progression
+explains only part of the variation:
+
+- Global pTau PS lowers global volume by a few percent per SD.
+- It lowers temporal volumes most, and the temporal cortex is also smaller relative to the
+  hemisphere.
+- It is not associated with NeuN density.
+
+**Does local proteinopathy improve the characterization of regional anatomy?** No, once Global
+pTau PS is modelled. No local AT8, Local pTau PS, 6E10, LATE-NC or pTDP-43 term reaches q < 0.10
+for any label.
+
+**How do microscopic tissue properties relate to macroscopic morphology?**
+
+- Mostly through a shared donor-wide component. NeuN density relates to many labels about equally.
+- The specific correspondences are entorhinal:
+  - MEC, EC and TEC NeuN density go with a larger entorhinal cortex, in both hemispheres;
+  - MEC nuclei density relates more to entorhinal volume than to the remote labels.
+- The hippocampus shows the opposite pattern: higher nuclei density and larger CA1 NeuN-positive
+  profiles go with a smaller hippocampus. This fits compaction or gliosis, not neuronal preservation.
+
+**Does global anatomical magnitude relate to common cognitive preservation?** Yes, at modest size:
+
+- in-sample, the registered tests reach q < 0.05 for CASI and the common level;
+- held out, brain weight improves executive and common-level prediction in every repeat, although
+  the donor-bootstrap intervals include zero, and does not improve CASI;
+- the effect is weakest for memory.
+
+It cannot be decided whether this is premorbid size (reserve) or disease-related loss that
+progression does not capture.
+
+**Does selective regional morphology relate to particular cognitive functions?** Not
+demonstrably:
+
+- Each hypothesized system relates to its own domain, but equally to the other domains.
+- No specificity contrast excludes zero.
+- In the supplementary allometric sensitivity, relative profiles carry little information.
+- The temporal lobe (temporal pole, middle and inferior temporal, hippocampus) carries most of the
+  regional signal, for CASI and memory together.
+
+**Which anatomical systems and donors warrant further investigation?**
+
+- The entorhinal cortex: cellular density and volume correspond, and MTL volume relates to
+  cognition.
+- Temporal-pole and lateral temporal volume, as broad correlates of cognition.
+- The hippocampal nuclei-density / volume inversion.
+- Brain weight, as the executive-related global correlate.
+- Donors H21.33.035 / H21.33.039 (entorhinal mismatch; 039 needs MRI), H21.33.010 (resilient
+  despite reduced MTL volume) and H21.33.027.
+
+**What should enter notebook 09?** The `r nrow(nb09)` phenotypes in `nb09_hypothesis_registry.csv`
+and the four investigations above:
+
+- Sub-CA1 / DG shares against hippocampal integrity;
+- EC IT composition against entorhinal integrity;
+- neuronal transcript yield against cell profile area and density;
+- neuronal programmes against regional preservation.
+
+The revised registry prioritizes global magnitude, entorhinal microscopic anatomy, hippocampal
+subfields and distributed absolute temporal morphology. Notebook 09 models the actual (absolute)
+anatomical measurement as the outcome of a joint adjusted regression; the pathology-conditioned
+deviations are descriptive phenotypes and secondary targets.
+
+**Which questions require the pending donor imaging?**
+
+- Premorbid size versus terminal loss: this needs intracranial volume or antemortem imaging.
+- Rates of atrophy and their timing relative to cognitive decline.
+- Bilateral MRI. Only one hemisphere is released, so ipsilateral/contralateral comparisons rest
+  on histology alone.
+- Tissue deformation and shrinkage between MRI and histology, which a registered density-to-volume
+  analysis would need.
+- MRI for H21.33.039 and the other donors without it.
+
+The helpers in `R/seaad_anatomy.R` (`an_expected_fit()` / `an_expected_apply()`,
+`an_relative_fit()` / `an_relative_apply()`, `an_habs_fit()` / `an_habs_apply()`) take new
+volumes in the same long format and apply the frozen reference models unchanged.
+
+**Limits.**
+
+- Every anatomy–cognition estimate is cross-sectional, terminal and in a cohort of about 64.
+- In-sample effects of 0.2–0.35 SD are compatible with held-out gains near zero for several
+  outcomes.
+- No association here is causal or mediational.
+- The allometric analyses are kept as supplementary sensitivity analyses; regional morphology is
+  not required to explain cognition beyond overall brain size.
+- Morphology does not outperform molecular measurements; it adds a modest global and temporal
+  component to the progression reference.
