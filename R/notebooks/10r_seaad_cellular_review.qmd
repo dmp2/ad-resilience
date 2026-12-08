@@ -1,0 +1,1351 @@
+---
+title: "SEA-AD cellular specialization — review supplement"
+subtitle: "Notebook 10, Stages 10A–10B: bounded verification of the registered analysis, and reverse-translational discovery over integrated donor profiles"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    fig-align: center
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+**Status.** This is a review document for the first scientific stopping point of notebook 10. Notebook 10
+is not frozen. Nothing here is registered, and nothing here changes a registered result. Two kinds of
+result appear, labelled throughout:
+
+- **Verification (Stage 10A)** re-examines registered notebook 10 results: their construction, their
+  sensitivity to single donors and subgroups, and alternative representations.
+- **Discovery (Stage 10B)** starts from integrated donor observations. Every association in it was chosen
+  after looking at the data. It nominates hypotheses; it does not test them.
+
+The registered notebook 10 analysis (`10s` → `10`, registry `nb10_hypothesis_registry_20261205.txt`,
+36 stated findings) was snapshotted on 2026-12-07 to `results/frozen/nb10_registered_20261207/`
+(preservation snapshot, not the freeze). This document rebuilds the registered objects by running the
+registered supplement's own code, read-only, and checks the snapshot before and after.
+
+Render from `R/notebooks/` after `10s`: `~/.local/bin/quarto render 10r_seaad_cellular_review.qmd`.
+
+```{r}
+#| label: setup
+suppressPackageStartupMessages({
+  library(tidyverse); library(readxl); library(knitr); library(cowplot); library(scales); library(parallel)
+})
+find_root <- function(p = getwd()) {
+  while (!dir.exists(file.path(p, ".git"))) { if (identical(dirname(p), p)) stop("project root not found"); p <- dirname(p) }
+  p
+}
+PROJECT_ROOT <- find_root()
+crp <- function(...) file.path(PROJECT_ROOT, ...)
+source(crp("R", "seaad_cellular_review.R"))
+RP <- cr_paths(PROJECT_ROOT)
+for (d in c(RP$fig_dir, RP$tab_dir, RP$out_dir, RP$cache_dir)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+
+# 1. the registered state is intact (preservation snapshot of 2026-12-07)
+# The interface document (docs/cellular_specialization.md) is extended by the later stages; for that one entry the
+# registered version is the stored copy in the snapshot. Every other entry must equal its live file.
+SNAP_LIVING <- "docs/cellular_specialization.md"
+snap_check <- function() {
+  m <- read_table(file.path(RP$snapshot, "MD5SUMS.txt"), col_names = c("md5", "file"), show_col_types = FALSE)
+  m %>% mutate(current = unname(tools::md5sum(if_else(file %in% SNAP_LIVING, file.path(RP$snapshot, file), crp(file)))),
+               unchanged = md5 == current)
+}
+snap_before <- snap_check()
+stopifnot("the registered notebook 10 code, reports and outputs equal the 2026-12-07 snapshot" = all(snap_before$unchanged))
+
+# 2. rebuild the registered objects by running the registered supplement's code up to its figure chunk
+REG_QMD <- crp("R", "notebooks", "10s_seaad_cellular_specialization_supplement.qmd")
+reg_code <- cr_registered_code(REG_QMD, "supp-figures")
+invisible(capture.output(suppressMessages(eval(parse(text = reg_code), envir = globalenv()))))
+REG_CLAIMS <- CLAIMS
+stopifnot("every registered stated finding still holds" = nrow(REG_CLAIMS) == 36L && all(REG_CLAIMS$holds))
+source(crp("R", "seaad_cellular_review.R"))   # re-source after the registered code (it does not redefine cr_*)
+
+# review-local machinery (the registered cached(), claim() and output directories are left untouched)
+REVIEW_HELPER <- crp("R", "seaad_cellular_review.R")
+REVIEW_INPUTS <- c(NB10_INPUTS, REG_QMD, file.path(RP$snapshot, "MD5SUMS.txt"))
+REVIEW_KEY <- paste(c(unname(tools::md5sum(REVIEW_INPUTS)), unname(tools::md5sum(c(HELPERS, REVIEW_HELPER)))), collapse = "|")
+rcached <- function(name, expr, params = "") {
+  f <- file.path(RP$cache_dir, paste0(name, ".rds"))
+  key <- paste(REVIEW_KEY, params, paste(deparse(substitute(expr)), collapse = "\n"), sep = "#")
+  if (file.exists(f)) { x <- readRDS(f); if (identical(x$key, key)) return(x$value) }
+  v <- force(expr); saveRDS(list(key = key, value = v), f); v
+}
+RCLAIMS <- tibble(stage = character(), section = character(), claim = character(), holds = logical())
+rclaim <- function(stage, section, ...) {
+  x <- list(...)
+  for (nm in names(x)) RCLAIMS <<- bind_rows(RCLAIMS, tibble(stage = stage, section = section, claim = nm, holds = isTRUE(x[[nm]])))
+  invisible(all(vapply(x, isTRUE, logical(1))))
+}
+theme_set(theme_fig())
+sv_fig <- function(p, name, w, h) { ggsave(file.path(RP$fig_dir, paste0(name, ".png")), p, width = w, height = h, units = "mm", dpi = 300, bg = "white")
+  ggsave(file.path(RP$fig_dir, paste0(name, ".pdf")), p, width = w, height = h, units = "mm", device = cairo_pdf); invisible(p) }
+fpct <- function(e, l, h) sprintf("%+.1f%% [%+.1f, %+.1f]", pct10(e), pct10(l), pct10(h))
+f2 <- function(x) sprintf("%+.2f", x)
+fci <- function(e, l, h, d = 2) sprintf(paste0("%+.", d, "f [%+.", d, "f, %+.", d, "f]"), e, l, h)
+act <- D$is_act
+Xs <- cbind(age = D$age, male = D$male)
+Xm2 <- cbind(Xs, gp = D$gp, gp2 = D$gp^2)                          # biology: age, sex, M2 form of Global pTau PS
+Xcog <- cbind(Xs, educ = D$education, gp = D$gp, gp2 = D$gp^2)     # cognition: + education (notebook 10 F-G)
+reg <- read_csv(file.path(ap$nb06_dir, "donor_resilience_registry.csv"), show_col_types = FALSE)
+reg <- reg[match(ids, reg$donor_id), ]
+stopifnot(identical(reg$donor_id, ids))
+```
+
+# 1. Inputs and the registered state
+
+```{r}
+#| label: inputs
+manifest <- tibble(file = str_remove(c(REVIEW_INPUTS, HELPERS, REVIEW_HELPER), paste0("^", PROJECT_ROOT, "/")),
+                   role = c(rep("input (notebook 10 inputs, registered supplement, snapshot manifest)", length(REVIEW_INPUTS)),
+                            rep("registered helper", length(HELPERS)), "review helper"),
+                   md5 = unname(tools::md5sum(c(REVIEW_INPUTS, HELPERS, REVIEW_HELPER))),
+                   bytes = file.size(c(REVIEW_INPUTS, HELPERS, REVIEW_HELPER)))
+manifest %>% count(role) %>% show_table(caption = sprintf("Input manifest: %d files with MD5 (exported as review_input_manifest.csv). The registered snapshot lists %d files, all unchanged.",
+                                                          nrow(manifest), nrow(snap_before)))
+tibble(check = c("frozen notebook 06-09 snapshots (checked by the registered code)", "registered notebook 10 stated findings",
+                 "registered notebook 10 files vs 2026-12-07 snapshot"),
+       result = c(sprintf("%d files unchanged", sum(foundation$unchanged)), sprintf("%d of %d hold", sum(REG_CLAIMS$holds), nrow(REG_CLAIMS)),
+                  sprintf("%d of %d unchanged", sum(snap_before$unchanged), nrow(snap_before)))) %>%
+  show_table(caption = "Foundation checks.")
+```
+
+# 2. Stage 10A — bounded verification of the registered findings
+
+Five registered results are re-examined, in the order the amendment prioritizes. Each check asks one
+question about construction, influence or representation. None re-tests a hypothesis with new data: the
+donors are the same 84.
+
+## 2.1 The AT8 × EC IT selective yield product term (registered F-D)
+
+Registered: in the joint MEC model, MEC NeuN+ density rises more steeply with EC IT selective yield where
+MEC AT8 area is higher (+24.7% per SD × SD, q 0.039). The check varies the representation of each factor and
+the reference, then asks how much single donors and the severely affected subgroup carry.
+
+```{r}
+#| label: v-at8
+y_d <- QNm[, d_out[["density"]]]; sel_ec <- selv("EC IT", "MEC"); abs_ec <- selv("EC IT", "MEC", "absolute"); sh_mec <- shv("MEC")
+RG <- cr_regional(D)
+reg_fd <- fd %>% filter(predictor == "MEC AT8 x EC IT selective yield", outcome == d_out[["density"]])
+lofo_ec <- rcached("lofo_ec", cr_lofo_selective(ll, "EC IT", "MEC", ids))
+X0_lp <- X0d; X0_lp[, "at8"] <- D$lp_MEC
+X0_lro <- cbind(age = D$age, male = D$male, an_pbasis(RG$LRO[, "MEC"], "ns3"), at8 = AT8)
+# influence of single donors on the product term (dfbeta, registered design)
+okd <- complete.cases(y_d, X0d, Fd, AT8, sel_ec)
+Xi <- cbind(1, X0d[okd, ], scale(Fd[okd, ]), pr = ba_z(AT8[okd]) * ba_z(sel_ec[okd]))
+fi <- lm(y_d[okd] ~ 0 + Xi); dfb <- dfbeta(fi)[, ncol(Xi)]
+infl <- tibble(donor_id = ids[okd], dfbeta = dfb) %>% arrange(desc(abs(dfbeta))) %>% mutate(rank = row_number())
+top1 <- infl$donor_id[1]
+fl <- cr_freedman_lane(y_d[okd], cbind(1, X0d[okd, ], scale(Fd[okd, ])), Xi[, "pr"], B = 5000)
+hc3 <- cr_hc3_t(y_d[okd], Xi)
+v_at8 <- bind_rows(
+  reg_fd %>% mutate(variant = "registered (as reported)"),
+  fd_int_one(y_d, X0d, Fd, AT8, sel_ec) %>% mutate(variant = "reproduced"),
+  fd_int_one(y_d, X0d, Fd, AT8, lofo_ec) %>% mutate(variant = "selective yield: leave-focal-out library component"),
+  fd_int_one(y_d, X0d, Fd, AT8, abs_ec) %>% mutate(variant = "absolute EC IT yield in place of selective"),
+  fd_int_one(y_d, X0d, Fd, AT8, sh_mec) %>% mutate(variant = "MEC shared yield in place of selective"),
+  fd_int_one(y_d, X0_lp, Fd, D$lp_MEC, sel_ec) %>% mutate(variant = "MEC Local pTau PS in place of AT8 area"),
+  fd_int_one(y_d, X0_lro, Fd, AT8, sel_ec) %>% mutate(variant = "reference = s(other regions' Local pTau PS)"),
+  fd_int_one(cr_rin(y_d), X0d, Fd, cr_rin(AT8), cr_rin(sel_ec)) %>% mutate(variant = "rank-inverse-normal outcome and factors"),
+  fd_int_one(y_d, X0d, Fd, AT8, selv("Sst", "MEC")) %>% mutate(variant = "Sst (MEC) selective yield in place of EC IT"),
+  fd_int_one(y_d, X0d, Fd, AT8, selv("Pvalb", "MEC")) %>% mutate(variant = "Pvalb (MEC) selective yield in place of EC IT"),
+  fd_int_one(y_d, X0d, Fd, AT8, sel_ec, set = ids != top1) %>% mutate(variant = paste("without the most influential donor,", top1)),
+  fd_int_one(y_d, X0d, Fd, AT8, sel_ec, set = !D$severe) %>% mutate(variant = "without the 11 severely affected donors"),
+  fd_int_one(y_d, X0d, Fd, AT8, sel_ec, set = !D$severe & ids != top1) %>% mutate(variant = paste("without both", top1, "and the severely affected donors")),
+  fd_int_one(QNm[, "micro|MEC|Grey matter|nuclei_density"], X0d, Fd, AT8, sel_ec) %>% mutate(variant = "outcome: MEC nucleus (haematoxylin) density"),
+  fd_int_one(QNm[, "micro|MEC|TEC|neun_density"], X0d, Fd, AT8, sel_ec) %>% mutate(variant = "outcome: TEC NeuN+ density (same block)"))
+v_at8 %>% transmute(variant, n, `% per SD x SD` = fpct(estimate, lo, hi), p) %>%
+  show_table(caption = sprintf("MEC NeuN+ density: the AT8 x EC IT selective yield product term under alternative constructions. Registered design unless stated. Freedman-Lane permutation p = %.4f (5000 permutations); HC3 t = %.2f (OLS t = %.2f).",
+                               fl[["p"]], hc3, fl[["t"]]))
+i19 <- which(ids == top1)
+nd_cols <- grep("neun_density$", colnames(QNm), value = TRUE)
+top1_neun <- tibble(measure = nd_cols, z = sapply(nd_cols, function(o) (QNm[i19, o] - mean(QNm[, o], na.rm = TRUE)) / sd(QNm[, o], na.rm = TRUE))) %>% filter(!is.na(z))
+sev_t3 <- fd_simple %>% filter(at8_tertile == 3)
+g3 <- rep(NA_integer_, length(ids)); okt <- complete.cases(y_d, sel_ec, AT8); g3[okt] <- ntile(AT8[okt], 3)
+t3_ns <- an_effect(ifelse(g3 == 3 & !D$severe, y_d, NA), cbind(age = D$age, male = D$male, gp = D$gp), sel_ec, ids, boot = FALSE)
+infl %>% slice(1:5) %>% left_join(tibble(donor_id = ids, gp = D$gp, at8 = AT8, selective = sel_ec, neun_density = y_d, severe = D$severe), by = "donor_id") %>%
+  mutate(dfbeta_points = pct10(dfbeta)) %>% select(rank, donor_id, dfbeta_points, gp, at8, selective, neun_density, severe) %>%
+  show_table(caption = "The five donors with the largest influence (dfbeta, in percentage points of the registered +24.7%) on the product term.")
+rclaim("10A", "2.1",
+       "the registered product term is reproduced exactly" = abs(v_at8$estimate[2] - reg_fd$estimate) < 1e-10,
+       "one donor (the cohort's lowest MEC AT8) carries the largest share of the product term" = top1 == ids[which.min(AT8)],
+       "without that donor the product term's 95% interval includes 0" = with(v_at8 %>% filter(str_starts(variant, "without the most influential")), lo < 0),
+       "with HC3 standard errors the product term is not significant at 0.05 (|t| < 1.96)" = abs(hc3) < 1.96,
+       "without the severely affected donors the top-AT8-tertile simple slope has p > 0.05" = t3_ns$p > 0.05,
+       "the product term is not specific to EC IT (Sst and Pvalb selective yields give p < 0.05)" =
+         all(v_at8$p[str_detect(v_at8$variant, "^(Sst|Pvalb)")] < 0.05),
+       "the product term does not reach the nucleus (haematoxylin) density of the same region (p > 0.05)" = v_at8$p[str_detect(v_at8$variant, "nucleus \\(haem")] > 0.05)
+```
+
+```{r}
+#| label: fig-v-at8
+#| fig-width: 7.1
+#| fig-height: 3
+dd <- tibble(donor_id = ids, sel = sel_ec, y = y_d, at8 = AT8, severe = D$severe, g = g3) %>% filter(!is.na(g)) %>%
+  mutate(tert = factor(c("lowest", "middle", "highest")[g], c("lowest", "middle", "highest")), lab = if_else(donor_id == top1, donor_id, NA_character_),
+         who = case_when(donor_id == top1 ~ "most influential donor", severe ~ "severely affected", TRUE ~ "other"))
+pA <- ggplot(dd, aes(sel, y)) + geom_smooth(method = "lm", se = FALSE, colour = MUTED, linewidth = 0.4) +
+  geom_smooth(data = dd %>% filter(who == "other"), method = "lm", se = FALSE, colour = DIV_POS, linewidth = 0.5, linetype = 2) +
+  geom_point(aes(colour = who, shape = who), size = 1.6) + geom_text(aes(label = lab), size = 2.3, vjust = -0.9, hjust = 0.9, colour = INK, na.rm = TRUE) +
+  facet_wrap(~ tert, nrow = 1, labeller = labeller(tert = function(x) paste(x, "MEC AT8 tertile"))) +
+  scale_colour_manual(values = c(other = DIV_POS, `severely affected` = DIV_NEG, `most influential donor` = INK), name = NULL) +
+  scale_shape_manual(values = c(other = 16, `severely affected` = 17, `most influential donor` = 15), name = NULL) +
+  labs(x = "EC IT selective yield (log2, relative to its library)", y = "MEC NeuN+ density (log10)",
+       title = "A low-pathology leverage donor and the severely affected subgroup",
+       subtitle = "Grey: all donors in the tertile; dashed blue: without the severely affected and the most influential donor") +
+  theme(legend.position = "bottom")
+pB <- ggplot(top1_neun %>% mutate(measure = str_remove(str_remove(measure, "^micro\\|"), "\\|neun_density$") %>% str_replace("\\|Grey matter", "") %>% str_replace("\\|", " ")),
+             aes(z, reorder(measure, z))) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) + geom_segment(aes(x = 0, xend = z, yend = measure), colour = MUTED, linewidth = 0.3) +
+  geom_point(colour = INK, size = 1.6) + labs(x = "z (cohort)", y = NULL, title = paste(top1, "\nNeuN+ density")) +
+  theme(plot.title = element_text(size = rel(0.95)))
+fig_v1 <- plot_grid(pA, pB, nrow = 1, rel_widths = c(3.2, 1), labels = c("A", "B"), label_size = 9)
+sv_fig(fig_v1, "figR1_at8_product_term", 180, 78)
+fig_v1
+```
+
+**Verification result.** The registered product term reproduces exactly. Its significance under OLS
+standard errors does not survive the checks that ask what carries it:
+
+- **One low-pathology donor.** `r top1` has the cohort's lowest MEC AT8 area and its lowest Global pTau
+  PS (`r sprintf("%.2f", D$gp[i19])`). It combines high EC IT selective yield with very low MEC NeuN+
+  density. That single donor accounts for `r sprintf("%.1f", pct10(infl$dfbeta[1]))` points of the
+  `r sprintf("%.1f", pct10(reg_fd$estimate))`% estimate; without it the term is
+  `r with(v_at8 %>% filter(str_starts(variant, "without the most influential")), fpct(estimate, lo, hi))`.
+- **Its low NeuN+ density is donor-wide.** It is `r sprintf("%+.1f", top1_neun$z[str_detect(top1_neun$measure, "DFC")])` SD
+  in DFC and `r sprintf("%+.1f", top1_neun$z[str_detect(top1_neun$measure, "MEC\\|Grey")])` SD in MEC, at no measurable
+  pathology. Its neuronal selective yields are high in every region (§2.2).
+- **The severely affected subgroup at high AT8.** The registered top-tertile slope
+  (`r fpct(sev_t3$estimate, sev_t3$boot_lo, sev_t3$boot_hi)`) contains `r sev_t3$severe_in_tertile` severely affected
+  donors. Without them it is `r sprintf("%+.1f%%, p %s", pct10(t3_ns$estimate), fmt_p(t3_ns$p))`.
+- **Heteroscedasticity.** Under HC3 standard errors t = `r sprintf("%.2f", hc3)`. The residual permutation
+  (p `r sprintf("%.3f", fl[["p"]])`) does not address leverage, because the product's design point stays
+  with its donor.
+- **Specificity.** The same term appears with Sst and Pvalb selective yields, so it is not specific to EC IT.
+  It also appears with MEC Local pTau PS in place of AT8, and with a reference that excludes MEC.
+
+**Verdict.** The registered statement stands as computed, but it is not a graded modification of the
+yield–density relation by local tau. Read it as the conjunction of one donor-wide NeuN-low donor and the
+severely affected subgroup. Downgrade it from "the one surviving product term" to
+"carried by two identifiable donor groups".
+
+## 2.2 Construction of selective yield
+
+In each region, `y_lp = μ_p + L_l + S_lp` assigns everything common to a library to `L`. Three questions:
+
+- Does the focal population's own contribution to `L` matter?
+- What is `S` measured against?
+- Is `S` really population-specific?
+
+```{r}
+#| label: v-selective
+fb_sel_rows <- fb_rows %>% filter(property == "selective_yield")
+contrast_ng <- function(region, pop) {
+  a <- dr %>% filter(brain_region == region) %>% group_by(donor_id) %>%
+    summarise(ng = absolute[population == pop][1] - mean(absolute[population %in% CS_GLIAL]), .groups = "drop")
+  a$ng[match(ids, a$donor_id)]
+}
+plan_dr <- smp %>% group_by(donor_id, brain_region) %>% summarise(pn = mean(planned_neun, na.rm = TRUE), .groups = "drop")
+v_sel <- rcached("v_selective", pmap_dfr(fb_sel_rows, function(hypothesis_id, population, region, ...) {
+  s <- selv(population, region); lf <- cr_lofo_selective(ll, population, region, ids); ng <- contrast_ng(region, population)
+  pn <- plan_dr %>% filter(brain_region == region); pn <- pn$pn[match(ids, pn$donor_id)]
+  rs <- function(u, v) cor(u, v, use = "pair", method = "spearman")
+  e0 <- fb_one(s); e1 <- fb_one(lf)
+  tibble(hypothesis_id, population, region, n = sum(!is.na(s)), rho_leave_focal_out = rs(s, lf),
+         rho_vs_population_minus_glia = rs(s, ng), rho_vs_absolute = rs(s, selv(population, region, "absolute")), rho_vs_shared = rs(s, shv(region)),
+         rho_vs_planned_neun = rs(s, pn), slope_registered = e0$estimate, p_registered = e0$p, slope_leave_focal_out = e1$estimate, p_leave_focal_out = e1$p)
+}))
+v_sel %>% show_table(caption = "Selective yield (registered F-B rows): agreement with a leave-focal-out construction and with the population's absolute yield minus the mean absolute yield of the four glial lineages of the same libraries; slope per SD Global pTau PS, registered vs leave-focal-out.", digits = 3)
+sw <- dr %>% filter(brain_region %in% c("MEC", "MTG", "DFC", "STG", "HIP")) %>% mutate(k = paste(brain_region, population, sep = "|")) %>%
+  select(donor_id, k, selective) %>% pivot_wider(names_from = k, values_from = selective)
+scm <- cor(sw[-1], use = "pair", method = "spearman"); nk <- colnames(scm); cls <- if_else(word(nk, 2, sep = "\\|") %in% CS_GLIAL, "glial", "neuronal")
+up <- which(upper.tri(scm), arr.ind = TRUE)
+coh <- tibble(r = scm[up], a = cls[up[, 1]], b = cls[up[, 2]], same = word(nk[up[, 1]], 1, sep = "\\|") == word(nk[up[, 2]], 1, sep = "\\|")) %>%
+  mutate(pair = paste(pmin(a, b), "-", pmax(a, b)), regions = if_else(same, "same region", "different regions")) %>%
+  group_by(pair, regions) %>% summarise(pairs = n(), median_rho = median(r, na.rm = TRUE), .groups = "drop")
+coh %>% show_table(caption = "Across donors: median Spearman correlation of selective yields between populations (five regions, 11 lineages).")
+rclaim("10A", "2.2",
+       "the leave-focal-out construction reproduces every registered selective yield (rho >= 0.99)" = min(v_sel$rho_leave_focal_out) >= 0.99,
+       "neuronal selective yield is (rho > 0.9) the population's yield minus the mean glial yield of its libraries" =
+         all(v_sel$rho_vs_population_minus_glia[v_sel$population %in% c("EC IT", "Sst", "Pvalb", "L2/3 IT", "Sub-CA1", "DG")] > 0.9),
+       "neuronal selective yields co-vary across populations and regions (median rho > 0.2)" = all(coh$median_rho[coh$pair == "neuronal - neuronal"] > 0.2),
+       "neuronal and glial selective yields are anti-correlated (median rho < -0.25)" = all(coh$median_rho[coh$pair == "glial - neuronal"] < -0.25))
+```
+
+**Verification result.** The construction is numerically stable: leaving the focal population out of `L`
+changes nothing material. Its meaning is narrower than "population-specific":
+
+- **Measured against glia.** A neuronal population's selective yield is, to ρ > 0.9, its yield minus the
+  mean yield of the glial lineages captured in the same libraries.
+- **Shared across neurons.** Neuronal selective yields co-vary across populations and regions, and oppose
+  glial ones.
+
+Part of every "selective" neuronal result is therefore a donor-wide **neuron–glia yield balance**, shared
+across neuronal populations. Notebook 10's F-B statements ("selective decline of Sst, Pvalb, L2/3 IT") are
+correct as computed. They should be read as "neuronal yield falls relative to glial yield in the same
+libraries", not as population-specific decline.
+
+## 2.3 MTG L2/3 IT supertype specialization (registered F-A)
+
+Registered: L2/3 IT supertypes in MTG differ in their yield slope (q < 0.001). The highest-yield supertypes
+fall most (ρ −0.87 between reference yield and slope). Both quantities come from the same donors, so
+regression to the mean could manufacture a negative correlation. Here each split estimates the reference
+yield from one half of the donors and the slope from the other half.
+
+```{r}
+#| label: v-mtg
+d_l23 <- st_rows %>% filter(population == "L2/3 IT", brain_region == "MTG")
+dons_l23 <- unique(d_l23$donor_id)
+split_half <- rcached("split_half_l23", unlist(parallel::mclapply(1:200, function(i) {
+  set.seed(CR_SEED + i); a <- sample(dons_l23, length(dons_l23) %/% 2)
+  A1 <- cs_supertype_model(d_l23 %>% filter(donor_id %in% a), "yield", ZREF)$per; B1 <- cs_supertype_model(d_l23 %>% filter(!donor_id %in% a), "yield", ZREF)$per
+  x <- inner_join(A1 %>% select(supertype, ref = ref_mean), B1 %>% select(supertype, slope), by = "supertype"); cor(x$ref, x$slope, method = "spearman")
+}, mc.cores = N_CORES)))
+ols_st <- function(dd) map_dfr(unique(d_l23$supertype), function(s) { x <- dd %>% filter(supertype == s)
+  X <- cbind(1, x$zgp - ZREF, x$age - mean(D$age), x$male - mean(D$male), x$log_reads - mean(x$log_reads)); b <- lm.fit(X, x$yield)$coefficients
+  tibble(supertype = s, ref = b[1], slope = b[2]) })
+ols_full <- ols_st(d_l23)
+m_reg <- cs_supertype_model(d_l23, "yield", ZREF); m_ns <- cs_supertype_model(d_l23 %>% filter(!severe), "yield", ZREF)
+v_mtg <- tibble(check = c("registered REML model, all donors", "registered REML model, without severely affected donors",
+                          "REML split-half (reference in one half, slope in the other; 200 splits): median",
+                          "separate OLS per supertype (no donor effect), all donors"),
+                rho = c(cor(m_reg$per$ref_mean, m_reg$per$slope, method = "spearman"), cor(m_ns$per$ref_mean, m_ns$per$slope, method = "spearman"),
+                        median(split_half), cor(ols_full$ref, ols_full$slope, method = "spearman")),
+                detail = c(sprintf("F = %.2f, p = %s", m_reg$het$F, fmt_p(m_reg$het$p)), sprintf("F = %.2f, p = %s", m_ns$het$F, fmt_p(m_ns$het$p)),
+                           sprintf("2.5-97.5%%: %.2f to %.2f; %.0f%% of splits < 0", quantile(split_half, 0.025), quantile(split_half, 0.975), 100 * mean(split_half < 0)),
+                           sprintf("slopes %.3f to %.3f", min(ols_full$slope), max(ols_full$slope))))
+v_mtg %>% show_table(caption = "MTG L2/3 IT: reference yield vs yield slope across the 10 modelled supertypes (Spearman), and the registered heterogeneity test.")
+rclaim("10A", "2.3",
+       "supertype slope heterogeneity holds without the severely affected donors (p < 0.05)" = m_ns$het$p < 0.05,
+       "the reference-yield vs slope correlation is negative in more than 95% of split-half estimates" = mean(split_half < 0) > 0.95,
+       "a per-supertype OLS without a donor effect gives a weaker correlation than the REML model" = abs(cor(ols_full$ref, ols_full$slope, method = "spearman")) < abs(v_mtg$rho[1]))
+```
+
+**Verification result.** The specialization finding holds. Its heterogeneity survives removing the severely
+affected donors, and the reference-yield ordering of slopes survives the split-half separation, so it is not
+regression to the mean. One qualification: without the donor random effect, which compares supertypes within
+the same donors, the correlation weakens to `r f2(v_mtg$rho[4])`. Sparsely measured supertypes are
+measured in different donors, so between-donor slopes mix supertype differences with which donors were
+measured (informative missingness, F-R). The within-donor comparison is the defensible one.
+
+## 2.4 The sampling hierarchy (registered §5.1)
+
+```{r}
+#| label: v-hierarchy
+plan_lib <- smp %>% distinct(library_prep, facs_plan)
+pcs <- function(d) { r <- cs_pair_cov(d$e, d$donor_id, d$sample, d$library_prep, d$population); tibble(component = names(r$components), share = r$components / r$variance) }
+neu_rows <- tw %>% filter(population %in% CS_NEURONAL) %>% left_join(plan_lib, by = "library_prep")
+hsets <- list(`all (registered)` = neu_rows, `without severely affected donors` = neu_rows %>% filter(!donor_id %in% ids[D$severe]),
+              `70/30 NeuN sort libraries only` = neu_rows %>% filter(facs_plan == "70% NeuN+, 30% NeuN-"),
+              `cortical regions only (no HIP)` = neu_rows %>% filter(brain_region != "HIP"), `technical-adjusted (registered)` = neu_rows %>% mutate(e = e_adj))
+v_hier <- imap_dfr(hsets, ~ pcs(.x) %>% mutate(set = .y, rows = nrow(.x))) %>% mutate(share = 100 * share) %>%
+  pivot_wider(names_from = component, values_from = share)
+v_hier %>% show_table(caption = "Neuronal yield variance shares (%) on subsets (point estimates). The 50/50-sort subset (416 rows) is too small for the pair classes and is not shown.", digits = 1)
+rclaim("10A", "2.4",
+       "the library component is the largest neuronal share in every subset" = all(v_hier$library >= pmax(v_hier$donor, v_hier$sample, v_hier$donor_x_population)),
+       "the donor-wide share falls without the severely affected donors" = v_hier$donor[2] < v_hier$donor[1],
+       "shared (donor + sample + library) exceeds selective (donor x pop + sample x pop + residual) in every subset" =
+         all(v_hier$donor + v_hier$sample + v_hier$library > v_hier$donor_x_population + v_hier$sample_x_population + v_hier$residual))
+```
+
+**Verification result.** The ordering holds in every subset: the library is the largest component and
+shared variation exceeds selective variation. Without the severely affected donors the donor-wide share
+falls from `r sprintf("%.0f%%", v_hier$donor[1])` to `r sprintf("%.0f%%", v_hier$donor[2])`. Part of the
+"donor-wide condition" component is that one subgroup.
+
+## 2.5 Representation gains (registered F-R)
+
+Registered: supertype resolution improves held-out MTG NeuN+ profile area, and supertype composition
+improves MTG NeuN+ density. Two competing explanations are checked:
+
+- **Severe-status tracking.** The composition features track the severely affected subgroup, so they could
+  stand in for it.
+- **Laminar geometry.** L2/3 IT supertypes are laminar, so composition could encode dissection geometry.
+  QNP layer area shares stand in for it.
+
+```{r}
+#| label: v-representation
+lay <- sapply(c("Layer1", "Layer2", "Layer3", "Layer4", "Layer5-6"), function(l) QNm[, paste0("micro|MTG|", l, "|layer_area_share")])
+comp_cor <- cor(rb_mtg$comp, cbind(lay, `NeuN+ density` = QNm[, "micro|MTG|Grey matter|neun_density"], severe = as.numeric(D$severe)), use = "pair", method = "spearman")
+rep_run <- function(o, keep, models) {
+  y <- QNm[, o]; don <- ids[keep & !is.na(y) & !is.na(sv(sub, "L2/3 IT", "MTG", "yield")) & !is.na(rel_sub("L2/3 IT", "MTG", "oxphos"))]; i <- match(don, ids)
+  sl <- function(M) { m <- M[i, , drop = FALSE]; if (!is.null(attr(M, "depth"))) attr(m, "depth") <- lapply(attr(M, "depth"), function(z) z[i, , drop = FALSE]); m }
+  raw <- list(R1 = sl(rb_mtg$R1), R2 = sl(rb_mtg$R2), comp = sl(rb_mtg$comp), S = cbind(severe = as.numeric(D$severe[i])), L = lay[i, ])
+  cs_rep_cv(y[i], don, D[i, ], raw, models, mr_folds(don, D$gp[i], CV_K, CV_REPEATS, CS_SEED), o)
+}
+o_den <- "micro|MTG|Grey matter|neun_density"; o_area <- "micro|MTG|Grey matter|neun_cell_area"
+v_rep <- rcached("v_representation", {
+  mods <- list(R1 = "R1", R2 = "R2", R3 = c("R1", "comp"), S_R1 = c("S", "R1"), S_R2 = c("S", "R2"), S_R3 = c("S", "R1", "comp"),
+               L_R1 = c("L", "R1"), L_R2 = c("L", "R2"), L_R3 = c("L", "R1", "comp"))
+  pa <- rep_run(o_den, rep(TRUE, length(ids)), mods); pb <- rep_run(o_area, rep(TRUE, length(ids)), mods)
+  na <- rep_run(o_den, !D$severe, mods[1:3]); nb <- rep_run(o_area, !D$severe, mods[1:3])
+  pr <- function(p, a, b, set) mr_paired(p, a, b, B = B_BOOT, seed = CR_SEED) %>% mutate(set = set)
+  bind_rows(pr(pa, "R1", "R3", "registered"), pr(pa, "S_R1", "S_R3", "+ severe-status block"), pr(pa, "L_R1", "L_R3", "+ layer-share block"),
+            pr(na, "R1", "R3", "without severely affected donors"),
+            pr(pb, "R1", "R2", "registered"), pr(pb, "S_R1", "S_R2", "+ severe-status block"), pr(pb, "L_R1", "L_R2", "+ layer-share block"),
+            pr(nb, "R1", "R2", "without severely affected donors")) %>%
+    mutate(perf = list(bind_rows(mr_perf(pa) %>% mutate(set = "all"), mr_perf(pb) %>% mutate(set = "all"), mr_perf(na) %>% mutate(set = "without severe"), mr_perf(nb) %>% mutate(set = "without severe"))))
+})
+olab_ <- function(o) str_remove(str_remove(o, "^micro\\|"), "\\|Grey matter") %>% str_replace("\\|", " ")
+v_rep_tab <- v_rep %>% transmute(outcome = olab_(outcome), comparison = paste(model_b, "vs", model_a), set, n, `held-out ΔR²` = fci(delta_r2, lo, hi, 3), share_better)
+v_rep_tab %>% show_table(caption = "MTG representation gains: paired held-out ΔR² (donor bootstrap 95%), registered and under the two competing explanations.")
+as_tibble(comp_cor, rownames = "composition (CLR)") %>% show_table(caption = "L2/3 IT supertype composition (CLR) against QNP layer area shares, MTG NeuN+ density and severely affected status (Spearman).")
+v_rep$perf[[1]] %>% filter(model %in% c("R1", "R2", "R3")) %>% transmute(outcome = olab_(outcome), set, model, r2_mean) %>%
+  show_table(caption = "Absolute held-out R² of the compared models.", digits = 3)
+rclaim("10A", "2.5",
+       "the MTG density composition gain persists when a severe-status block is available (interval above 0)" = with(v_rep %>% filter(outcome == o_den, set == "+ severe-status block"), lo > 0),
+       "without the severely affected donors both MTG gains have intervals that include 0" = all(v_rep$lo[v_rep$set == "without severely affected donors"] < 0),
+       "QNP layer shares do not remove the composition gain (interval above 0)" = with(v_rep %>% filter(outcome == o_den, set == "+ layer-share block"), lo > 0),
+       "composition of L2/3 IT_10 correlates with severely affected status (|rho| > 0.4)" = abs(comp_cor["comp|L2/3 IT_10", "severe"]) > 0.4)
+```
+
+**Verification result.** The gains are partly the severely affected subgroup and partly not:
+
+- **Severe-status block.** Supplying severe status as its own block leaves the density gain intact.
+- **Without the subgroup.** Removing the 11 donors shrinks both gains, and their intervals then include 0.
+- **Laminar geometry.** Layer geometry does not explain the composition gain.
+- **Absolute fit.** Every gain is measured against negative-R² baselines; the best absolute held-out R² stays
+  near 0.1.
+
+Read F-R as "supertype features carry information on MTG morphology that subclass means do not, partly
+through the severely affected subgroup", not as a robust predictive representation.
+
+## 2.6 Verification summary
+
+```{r}
+#| label: v-summary
+v_summary <- tribble(
+  ~registered_result, ~check, ~verdict,
+  "F-D: AT8 x EC IT selective yield -> MEC NeuN+ density (q 0.039)", "influence, HC3, subgroup, representation, population specificity",
+  "qualified: carried by one donor-wide NeuN-low donor and the severely affected subgroup; not EC IT-specific",
+  "F-B: selective yield construction", "leave-focal-out library component; neuron-glia contrast; cross-population coherence",
+  "holds numerically; 'selective' is a neuron-glia yield balance shared across neuronal populations",
+  "F-A: MTG L2/3 IT supertype slope heterogeneity and reference-yield ordering", "without severe donors; split-half; estimator",
+  "holds; the ordering requires the within-donor (random-effect) comparison",
+  "§5.1: shared > selective; library largest", "subsets (sort plan, region, severe, technical)",
+  "holds; the donor-wide share is partly the severely affected subgroup",
+  "F-R: MTG supertype representation gains", "severe-status block, without severe donors, laminar geometry",
+  "qualified: gains shrink and become uncertain without the severely affected donors; not laminar geometry")
+v_summary %>% show_table(caption = "Stage 10A: verification of the prioritized registered findings.")
+```
+
+# 3. Stage 10B — integrated donor profiles
+
+Everything from here on is discovery. Each donor's profile places its cognitive, pathological, anatomical,
+microscopic and cellular observations side by side. For the biological rows, two representations are kept:
+
+- **absolute:** the measurement itself, z-scored over the cohort;
+- **pathology-conditioned:** its residual on age, sex and the M2 form of Global pTau PS, also z-scored.
+
+Cognition uses the notebook 06 phenotypes as released (M2 reference, in-sample z). Shared and selective
+components are defined where they are used.
+
+```{r}
+#| label: profiles
+mri_rows <- c(`brain weight` = NA, `total cortex` = "tot_cortex", entorhinal = "ctx_entorhinal", hippocampus = "sub_hippocampus", parahippocampal = "ctx_parahippocampal",
+              `middle temporal` = "ctx_middle_temporal", `superior temporal` = "ctx_superior_temporal", `rostral middle frontal` = "ctx_rostral_middle_frontal",
+              `caudal middle frontal` = "ctx_caudal_middle_frontal", `superior frontal` = "ctx_superior_frontal", `lateral occipital` = "ctx_lateral_occipital")
+gl <- iface %>% filter(modality == "donor global") %>% select(donor_id, measure_id, analysis_value) %>% pivot_wider(names_from = measure_id, values_from = analysis_value)
+BW <- gl$`global|brain_weight_g`[match(ids, gl$donor_id)]
+MV <- sapply(names(mri_rows), function(k) if (is.na(mri_rows[[k]])) BW else cr_resid(LV[, mri_rows[[k]]], cbind(D$right)) + mean(LV[, mri_rows[[k]]], na.rm = TRUE))
+ND <- sapply(c(MEC = "micro|MEC|Grey matter|neun_density", Sub = "micro|HIP|Sub|neun_density", CA1 = "micro|HIP|CA1|neun_density",
+               MTG = "micro|MTG|Grey matter|neun_density", STG = "micro|STG|Grey matter|neun_density", DFC = "micro|DFC|Grey matter|neun_density",
+               V1C = "micro|V1C|Grey matter|neun_density"), function(k) QNm[, k])
+SH <- sapply(c("MEC", "HIP", "MTG", "STG", "DFC"), shv)
+nbal_r <- function(r) { x <- dr %>% filter(brain_region == r, population %in% CS_NEURONAL) %>% group_by(donor_id) %>% summarise(v = mean(selective), .groups = "drop"); x$v[match(ids, x$donor_id)] }
+NBAL <- sapply(c("MEC", "HIP", "MTG", "STG", "DFC"), nbal_r)
+MG <- sapply(c("MEC", "HIP", "MTG", "DFC"), function(r) LV1(paste0("T0|", r, "|MG4")))
+late_stage <- case_when(str_detect(reg$late, "Stage 1") ~ 1, str_detect(reg$late, "Stage 2") ~ 2, str_detect(reg$late, "Stage 3") ~ 3, str_detect(reg$late, "Not") ~ 0)
+NZ <- apply(ND, 2, cr_z); neun_factor <- ifelse(rowSums(!is.na(NZ)) >= 4, rowMeans(NZ, na.rm = TRUE), NA)
+EXL <- RG$EXL
+prow <- function(block, row, v, representation, conditioned = TRUE, X = Xm2)
+  tibble(donor_id = ids, block, row, representation, value = v, z = if (conditioned) cr_z(cr_resid(v, X)) else cr_z(v))
+PH <- c(CASI = "global_casi_terminal__z", memory = "mem_level_lmm__z", executive = "exf_level_lmm__z", language = "lan_level_lmm__z",
+        visuospatial = "vsp_level_lmm__z", `common (3 domains)` = "common3_level_mv__z", `memory contrast` = "contrast_mem_level_mv__z",
+        `executive contrast` = "contrast_exf_level_mv__z", `language contrast` = "contrast_lan_level_mv__z")
+P <- bind_rows(
+  imap_dfr(PH, ~ tibble(donor_id = ids, block = "cognition", row = .y, representation = "NB06 phenotype (M2)", value = reg[[.x]], z = reg[[.x]])),
+  prow("pathology", "Global pTau PS", D$gp, "absolute", FALSE), prow("pathology", "Global Aβ PS", D$CPS_Global_ABeta, "absolute", FALSE),
+  imap_dfr(set_names(CR_REGIONS), ~ prow("pathology", paste(.x, "tau excess"), EXL[, .x], "regional excess (leave-region-out reference)", FALSE)),
+  prow("pathology", "LATE stage", late_stage, "absolute", FALSE), prow("pathology", "Lewy body (limbic/neocortical)", as.numeric(D$lbd_limbic_neo), "absolute", FALSE),
+  prow("pathology", "CAA (moderate/severe)", as.numeric(D$caa_modsev), "absolute", FALSE), prow("pathology", "arteriolosclerosis (severe)", as.numeric(D$arteriolo_severe), "absolute", FALSE),
+  imap_dfr(set_names(colnames(MV)), ~ prow("anatomy (MRI)", .x, MV[, .x], "pathology-conditioned")),
+  imap_dfr(set_names(colnames(ND)), ~ prow("NeuN+ density", .x, ND[, .x], "pathology-conditioned")),
+  prow("NeuN+ density", "donor-wide factor", neun_factor, "pathology-conditioned"),
+  imap_dfr(set_names(colnames(SH)), ~ prow("cellular", paste(.x, "shared yield"), SH[, .x], "pathology-conditioned")),
+  prow("cellular", "neuron-glia yield balance", rowMeans(NBAL, na.rm = TRUE), "pathology-conditioned"),
+  prow("cellular", "EC IT selective yield", sel_ec, "pathology-conditioned"),
+  imap_dfr(set_names(colnames(MG)), ~ prow("cellular", paste(.x, "MG4"), MG[, .x], "pathology-conditioned")))
+P_abs <- bind_rows(
+  imap_dfr(set_names(colnames(MV)), ~ prow("anatomy (MRI)", .x, MV[, .x], "absolute", FALSE)),
+  imap_dfr(set_names(colnames(ND)), ~ prow("NeuN+ density", .x, ND[, .x], "absolute", FALSE)),
+  imap_dfr(set_names(colnames(SH)), ~ prow("cellular", paste(.x, "shared yield"), SH[, .x], "absolute", FALSE)),
+  imap_dfr(set_names(colnames(MG)), ~ prow("cellular", paste(.x, "MG4"), MG[, .x], "absolute", FALSE)))
+P_all <- bind_rows(P, P_abs)
+row_levels <- unique(P$row); block_levels <- unique(P$block)
+P %>% group_by(block, representation) %>% summarise(rows = n_distinct(row), donors_any = n_distinct(donor_id[!is.na(value)]), .groups = "drop") %>%
+  show_table(caption = "The integrated donor profile: blocks, representations and coverage (84 donors; cognition for the 69 ACT donors).")
+```
+
+```{r}
+#| label: fig-gallery
+#| fig-width: 7.1
+#| fig-height: 8.6
+ord <- ids[order(D$gp)]
+tier <- str_sub(reg$followup_tier, 1, 2); tier[!tier %in% c("A+", "A-")] <- NA
+gal <- P %>% mutate(donor_id = factor(donor_id, ord), row = factor(row, rev(row_levels)), block = factor(block, block_levels), zc = pmax(pmin(z, 2.5), -2.5))
+pG <- ggplot(gal, aes(donor_id, row, fill = zc)) + geom_tile(colour = "white", linewidth = 0.15) +
+  facet_grid(block ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, midpoint = 0, limits = c(-2.5, 2.5), na.value = "white", name = "z") +
+  labs(x = "Donors, ordered by Global pTau PS (left: lowest)", y = NULL,
+       title = "Integrated donor profiles",
+       subtitle = "Cognition: notebook 06 phenotypes (blue = better than expected). Pathology: absolute z;\nregional excess vs the other regions. Biology: residual on age, sex and Global pTau PS\n(blue = higher than expected). White: not measured.") +
+  theme(axis.line = element_blank(), panel.grid = element_blank(),
+        strip.placement = "outside", strip.text.y.left = element_text(angle = 0, hjust = 1, face = "bold"), axis.text.y = element_text(size = 6),
+        legend.position = "right", panel.spacing.y = unit(1.2, "mm"))
+xlab_status <- setNames(paste0(if_else(is.na(tier), "", tier), if_else(D$severe, " ●", "")), ids)
+fig_gal <- pG + scale_x_discrete(labels = xlab_status) +
+  labs(x = "Donors, ordered by Global pTau PS (left: lowest). Axis marks: notebook 06 tier A+/A-; ● severely affected") +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 5.5), axis.ticks.x = element_blank())
+sv_fig(fig_gal, "figR2_donor_gallery", 180, 220)
+fig_gal
+```
+
+## 3.1 Common and selective cognitive profiles
+
+```{r}
+#| label: cog-profiles
+cogp <- tibble(donor_id = ids, common = reg$common3_level_mv__z, mem = reg$contrast_mem_level_mv__z, exf = reg$contrast_exf_level_mv__z,
+               lan = reg$contrast_lan_level_mv__z, tier = tier, severe = D$severe, act = act) %>% filter(act)
+cog_tab <- tibble(quantity = c("ACT donors with phenotypes", "A+ (convincing resilience) / A- (convincing vulnerability)",
+                               "largest |contrast| > 1 SD (a selective profile)", "of which memory / executive / language most extreme",
+                               "SD of common level / of the three contrasts"),
+                  value = c(nrow(cogp), sprintf("%d / %d", sum(cogp$tier == "A+", na.rm = TRUE), sum(cogp$tier == "A-", na.rm = TRUE)),
+                            sum(pmax(abs(cogp$mem), abs(cogp$exf), abs(cogp$lan)) > 1),
+                            { w <- c("memory", "executive", "language")[max.col(abs(as.matrix(cogp[, c("mem", "exf", "lan")])))]; k <- pmax(abs(cogp$mem), abs(cogp$exf), abs(cogp$lan)) > 1
+                              paste(table(factor(w[k], c("memory", "executive", "language"))), collapse = " / ") },
+                            sprintf("%.2f / %.2f, %.2f, %.2f", sd(cogp$common), sd(cogp$mem), sd(cogp$exf), sd(cogp$lan))))
+cog_tab %>% show_table(caption = "Common and selective cognitive variation (notebook 06 phenotypes, M2).")
+sev_tier <- table(severe = D$severe[act], A_minus = (tier == "A-")[act] %in% TRUE)
+sev_fisher <- fisher.test(sev_tier)
+sev_cog <- map_dfr(c(casi = "casi", memory = "mem_level", executive = "exf_level", language = "lan_level", common3 = "common3_level"), function(o) {
+  y <- Yw[[o]][match(ids, Yw$donor_id)]; y[!act] <- NA
+  an_effect(y, Xcog, as.numeric(D$severe), ids, boot = FALSE) %>% mutate(outcome = o)
+}, .id = "label")
+sev_cog <- sev_cog %>% mutate(diff_sd = estimate / feature_sd_raw / outcome_sd, diff_lo = lo / feature_sd_raw / outcome_sd, diff_hi = hi / feature_sd_raw / outcome_sd)
+sev_cog %>% transmute(outcome = label, n, `severe - other (outcome SD)` = fci(diff_sd, diff_lo, diff_hi), p) %>%
+  show_table(caption = sprintf("Severely affected status and cognition at fixed Global pTau PS (age, sex, education, PS + PS²). Severe donors among A- donors: %d of %d (Fisher p %s).",
+                               sev_tier[2, 2], sum(sev_tier[, 2]), fmt_p(sev_fisher$p.value)))
+```
+
+```{r}
+#| label: cog-claims
+rclaim("10B", "3.1",
+       "the common level varies more across donors than any domain contrast" = sd(cogp$common) > max(sd(cogp$mem), sd(cogp$exf), sd(cogp$lan)),
+       "fewer than 10% of phenotyped donors have a domain contrast beyond 1 SD" = mean(pmax(abs(cogp$mem), abs(cogp$exf), abs(cogp$lan)) > 1) < 0.1,
+       "severely affected donors are over-represented among A- donors (Fisher p < 0.05)" = sev_fisher$p.value < 0.05,
+       "at fixed Global pTau PS, severe status has no domain-level association with p < 0.05" = all(sev_cog$p > 0.05))
+```
+
+**Observation.** Cognitive variation at fixed pathology is mostly common:
+
+- The three-domain common level varies more than any contrast (SD `r sprintf("%.2f", sd(cogp$common))` against
+  `r sprintf("%.2f–%.2f", min(sd(cogp$mem), sd(cogp$exf), sd(cogp$lan)), max(sd(cogp$mem), sd(cogp$exf), sd(cogp$lan)))`).
+- Only `r cog_tab$value[3]` of `r nrow(cogp)` donors have a contrast beyond 1 SD.
+- The multivariate contrasts are shrunken estimates, so selective profiles are real but small. Questions
+  about *selective* cognitive consequences therefore have little outcome variance to work with.
+
+**The severely affected donors.** They make up 3 of the 6 convincingly vulnerable (A−) donors but only
+`r sev_tier[2, 1]` of the other 63 ACT donors (Fisher p `r fmt_p(sev_fisher$p.value)`). Yet at fixed Global
+pTau PS, severe status has no consistent cognitive association: CASI is
+`r with(sev_cog %>% filter(label == "casi"), sprintf("%+.2f SD (p %s)", diff_sd, fmt_p(p)))`, and memory and the
+other domain levels do not differ. A− status rests mainly on terminal CASI, so the over-representation and the
+null domain contrasts are not in conflict, but the cognitive relevance of the severe phenotype is unresolved
+(§5.5).
+
+# 4. Local versus global pathology
+
+## 4.1 Global pTau PS is the mean of the donor's own regions
+
+```{r}
+#| label: coupling
+cps <- read_csv(omics$cps_by_region, show_col_types = FALSE) %>% rename(donor_id = `Donor ID`, region = `Brain Region`)
+cpl <- cr_coupling(cps)
+cpl$fits %>% show_table(caption = "Global pTau PS against the mean Local pTau PS of the donor's released regions, by number of released regions (OLS). r_abeta: the same for Aβ.", digits = 4)
+rclaim("10B", "4.1",
+       "Global pTau PS is an affine function of the mean of the donor's released Local pTau PS (r > 0.998 within each region-count group)" = all(cpl$fits$r > 0.998),
+       "the same holds for Global Aβ PS (r > 0.995)" = all(cpl$fits$r_abeta > 0.995))
+```
+
+**Observation.** In the January 2026 release, Global pTau PS equals, up to an affine map
+(r ≥ `r sprintf("%.4f", min(cpl$fits$r))`), the mean of the donor's own Local pTau PS: 6 regions for
+`r cpl$fits$donors[cpl$fits$n_regions == 6]` donors, 9 for `r cpl$fits$donors[cpl$fits$n_regions == 9]`. This is
+a property of the data, not documented by the provider. It has an algebraic consequence for every
+"local given global" analysis.
+
+Let a donor have k regions and let an outcome depend on the region of interest and the mean of the
+others, `y = a + β_r·L_r + β_o·L̄_(−r)`. Since `G ≈ c + b·(L_r + (k−1)·L̄_(−r))/k`, the coefficient of
+`L_r` in a model that also holds `G` fixed is
+
+`β_r|G = β_r − β_o / (k − 1)`.
+
+Conditioning on Global PS therefore turns the local term into a **contrast between the region and the
+rest of the brain**:
+
+- **The region adds nothing beyond the mean.** If the outcome follows the mean of all regions
+  (β_r = β_o/(k−1)), the local term is 0.
+- **Only the other regions matter.** If the region is irrelevant and the others matter (β_r = 0), the local
+  term is −β_o/(k−1): a spurious *protective* local association.
+
+The leave-region-out reference `L̄_(−r)` separates the two. Every local-versus-global statement below gives
+both parametrizations.
+
+```{r}
+#| label: local-two-refs
+dom_out <- c(CASI = "casi", memory = "mem_level", executive = "exf_level", language = "lan_level", common3 = "common3_level")
+lg <- rcached("local_two_refs", map_dfr(CR_REGIONS, function(r) imap_dfr(dom_out, function(o, lab) {
+  y <- Yw[[o]][match(ids, Yw$donor_id)]; y[!act] <- NA; lp <- RG$LP[, r]; lro <- RG$LRO[, r]
+  ok <- complete.cases(y, lp, lro, Xs, D$education) & act; ys <- (y - mean(y[ok])) / sd(y[ok]); zl <- (lp - mean(lp[ok])) / sd(lp[ok]); zo <- (lro - mean(lro[ok])) / sd(lro[ok])
+  fG <- summary(lm(ys[ok] ~ Xs[ok, ] + D$education[ok] + D$gp[ok] + zl[ok]))$coef; fO <- summary(lm(ys[ok] ~ Xs[ok, ] + D$education[ok] + zo[ok] + zl[ok]))$coef
+  tibble(region = r, outcome = lab, n = sum(ok), local_given_global = fG["zl[ok]", 1], local_given_global_se = fG["zl[ok]", 2],
+         local_given_rest = fO["zl[ok]", 1], local_given_rest_se = fO["zl[ok]", 2], rest = fO["zo[ok]", 1], rest_se = fO["zo[ok]", 2])
+})))
+lg %>% transmute(region, outcome, n, `local | Global PS` = fci(local_given_global, local_given_global - 1.96 * local_given_global_se, local_given_global + 1.96 * local_given_global_se),
+                 `local | rest` = fci(local_given_rest, local_given_rest - 1.96 * local_given_rest_se, local_given_rest + 1.96 * local_given_rest_se),
+                 `rest | local` = fci(rest, rest - 1.96 * rest_se, rest + 1.96 * rest_se)) %>%
+  show_table(caption = "Cognition (SD) per SD of a region's Local pTau PS, holding Global pTau PS fixed vs holding the mean of the other five core regions fixed (linear; age, sex, education; ACT donors). 'rest | local': the other regions' association holding the region fixed.")
+```
+
+```{r}
+#| label: local-claims
+lgx <- function(r, o) lg %>% filter(region == r, outcome == o)
+rclaim("10B", "4.1",
+       "holding the other regions fixed, V1C tau goes with lower common cognition (interval below 0)" = with(lgx("V1C", "common3"), local_given_rest + 1.96 * local_given_rest_se < 0),
+       "holding the other regions fixed, DFC tau goes with lower CASI (interval below 0)" = with(lgx("DFC", "CASI"), local_given_rest + 1.96 * local_given_rest_se < 0),
+       "holding the other regions fixed, neither MEC nor HIP tau has an interval excluding 0 for any outcome" =
+         all(with(lg %>% filter(region %in% CR_MTL), abs(local_given_rest) < 1.96 * local_given_rest_se)),
+       "for MEC and HIP, the rest of the brain carries the association (rest | local interval below 0 for CASI and common3)" =
+         all(with(lg %>% filter(region %in% CR_MTL, outcome %in% c("CASI", "common3")), rest + 1.96 * rest_se < 0)))
+```
+
+**Observation.** The two references give almost the same local coefficient here, because no single region
+dominates the mean. The rest-of-brain coefficient shows where the association sits:
+
+- **MEC and HIP.** Their local terms are null, and the association sits entirely in the rest of the brain.
+- **DFC and V1C.** Their own tau, holding the other regions fixed, carries an association (V1C with common
+  cognition: `r with(lgx("V1C", "common3"), fci(local_given_rest, local_given_rest - 1.96 * local_given_rest_se, local_given_rest + 1.96 * local_given_rest_se))` SD per SD).
+  These are the regions reached last in the Braak sequence.
+
+Read with the two-compartment model below, the cognitively informative part of the distribution is how far tau
+has reached into late-involved neocortex, beyond what the mean of all regions encodes.
+
+## 4.2 Where, at a given overall burden, the tau is
+
+```{r}
+#| label: excess
+ex_cor <- cor(EXL, use = "pair")
+tibble(region = CR_REGIONS, `R² of Local PS on s(Global PS)` = sapply(CR_REGIONS, function(r) summary(lm(RG$LP[, r] ~ splines::ns(D$gp, 3)))$r.squared),
+       `R² on s(other regions)` = sapply(CR_REGIONS, function(r) summary(lm(RG$LP[, r] ~ splines::ns(RG$LRO[, r], 3)))$r.squared),
+       `excess: rho(two references)` = diag(cor(RG$EXG, EXL, use = "pair", method = "spearman"))) %>%
+  show_table(caption = "How much of each region's Local pTau PS the two references explain, and agreement of the two regional excesses.", digits = 3)
+as_tibble(round(ex_cor, 2), rownames = "excess") %>% show_table(caption = "Correlation of regional tau excess (leave-region-out reference) across donors.")
+rclaim("10B", "4.2", "MEC and HIP tau excess co-vary (r > 0.6): a medial temporal (limbic) axis" = ex_cor["MEC", "HIP"] > 0.6)
+```
+
+MEC and HIP excess move together and against the neocortical regions. At a given overall burden, the main
+axis of tau distribution is medial temporal versus neocortical: the limbic-predominant versus
+hippocampal-sparing continuum. Notebook 06's `lc_contrast` (used only in its M4 sensitivity reference)
+encodes the same axis.
+
+## 4.3 Selective pathological exposure: medial temporal versus neocortical tau and the cognitive profile
+
+The two-compartment model replaces the single reference by its two parts. Cognition is regressed jointly on
+MTL tau (mean Local pTau PS of MEC and HIP) and neocortical tau (MTG, STG, DFC, V1C), with age, sex and
+education. Both are standardized, so the coefficients compare per SD of each compartment.
+
+```{r}
+#| label: two-compartment
+MTLt <- rowMeans(RG$LP[, CR_MTL]); NEOt <- rowMeans(RG$LP[, CR_NEO])
+cog_raw <- function(o) { y <- Yw[[o]][match(ids, Yw$donor_id)]; y[!act] <- NA; y }
+COGR <- sapply(c(CASI = "casi", memory = "mem_level", executive = "exf_level", language = "lan_level", visuospatial = "vsp_level", common3 = "common3_level",
+                 `memory contrast` = "contrast_mem", `executive contrast` = "contrast_exf", `language contrast` = "contrast_lan"), cog_raw)
+Xtc <- cbind(Xs, educ = D$education)
+tc <- rcached("two_compartment", map_dfr(colnames(COGR), function(o) {
+  bind_rows(cs_joint(COGR[, o], Xtc, cbind(`MTL tau` = MTLt, `neocortical tau` = NEOt), ids, B = 2000, seed = CR_SEED) %>% mutate(variant = "linear"),
+            cs_joint(ifelse(D$severe, NA, COGR[, o]), Xtc, cbind(`MTL tau` = MTLt, `neocortical tau` = NEOt), ids, B = 0) %>% mutate(variant = "without severely affected"),
+            cs_joint(COGR[, o], cbind(Xtc, ga = D$CPS_Global_ABeta), cbind(`MTL tau` = MTLt, `neocortical tau` = NEOt), ids, B = 0) %>% mutate(variant = "+ Global Aβ PS"),
+            cs_joint(COGR[, o], cbind(Xtc, m2 = cr_z(MTLt)^2, n2 = cr_z(NEOt)^2), cbind(`MTL tau` = MTLt, `neocortical tau` = NEOt), ids, B = 0) %>% mutate(variant = "+ squares of both")) %>%
+    mutate(outcome = o)
+}))
+tc %>% transmute(outcome, variant, term, n, `SD per SD` = fci(std_estimate, lo / outcome_sd, hi / outcome_sd), p) %>%
+  pivot_wider(names_from = term, values_from = c(`SD per SD`, p), names_glue = "{term} {.value}") %>%
+  show_table(caption = sprintf("Cognition on MTL and neocortical tau jointly (SD per SD; t intervals). MTL and neocortical tau correlate at r = %.2f.", cor(MTLt, NEOt, use = "pair")))
+dis_tau <- rcached("dissociation_tau", bind_rows(
+  cr_dissociation(COGR[, c("memory", "executive")], cbind(MTL = MTLt, neocortex = NEOt), Xtc, ids) %>% mutate(pair = "memory vs executive"),
+  cr_dissociation(COGR[, c("memory", "language")], cbind(MTL = MTLt, neocortex = NEOt), Xtc, ids) %>% mutate(pair = "memory vs language"),
+  cr_dissociation(COGR[, c("executive", "language")], cbind(MTL = MTLt, neocortex = NEOt), Xtc, ids) %>% mutate(pair = "executive vs language")))
+dis_tau %>% transmute(pair, kind, label, n, estimate = fci(estimate, lo, hi)) %>%
+  show_table(caption = "Functional-anatomical specificity of tau exposure: constituent coefficients, within-outcome and within-compartment differences, and the difference of differences (SD per SD; donor bootstrap 95%).")
+tcx <- function(o, t, v = "linear") tc %>% filter(outcome == o, term == t, variant == v)
+dd_me <- dis_tau %>% filter(pair == "memory vs executive")
+rclaim("10B", "4.3",
+       "at fixed MTL tau, neocortical tau goes with lower CASI, memory and executive level (intervals below 0)" =
+         all(sapply(c("CASI", "memory", "executive"), function(o) tcx(o, "neocortical tau")$hi < 0)),
+       "at fixed neocortical tau, MTL tau has no interval-excluding-0 association with CASI, memory or executive level" =
+         all(sapply(c("CASI", "memory", "executive"), function(o) { x <- tcx(o, "MTL tau"); x$lo < 0 & x$hi > 0 })),
+       "executive level follows neocortical more than MTL tau (bootstrap interval of the difference excludes 0)" =
+         with(dd_me %>% filter(quantity == "y2_f1_minus_f2"), lo > 0),
+       "the memory-executive x MTL-neocortex difference of differences has an interval that includes 0" =
+         with(dd_me %>% filter(quantity == "difference_of_differences"), lo < 0 & hi > 0),
+       "MTL tau relates more positively to the executive than to the memory contrast (executive contrast coefficient > memory contrast coefficient)" =
+         tcx("executive contrast", "MTL tau")$estimate > tcx("memory contrast", "MTL tau")$estimate,
+       "the executive-language x MTL-neocortex difference of differences has a bootstrap interval above 0" =
+         with(dis_tau %>% filter(pair == "executive vs language", quantity == "difference_of_differences"), lo > 0),
+       "neither MTL constituent of the executive-language contrast has an interval excluding 0" =
+         with(dis_tau %>% filter(pair == "executive vs language", quantity %in% c("b11", "b21")), all(lo < 0 & hi > 0)),
+       "with Global Abeta PS added, executive level's neocortical tau coefficient loses its interval (p > 0.05)" = tcx("executive", "neocortical tau", "+ Global Aβ PS")$p > 0.05)
+```
+
+```{r}
+#| label: fig-local-global
+#| fig-width: 7.1
+#| fig-height: 5.6
+pC <- ggplot(cpl$donors, aes(mean_local_ptau, gp, colour = factor(n_regions))) + geom_point(size = 1.2) +
+  scale_colour_manual(values = c(`5` = INK, `6` = DIV_POS, `9` = DIV_NEG), name = "released regions") +
+  labs(x = "mean Local pTau PS of the donor's regions", y = "Global pTau PS", title = "Global PS is the regional mean") + theme(legend.position = c(0.3, 0.85))
+lgl <- lg %>% filter(outcome %in% c("memory", "executive", "language")) %>%
+  pivot_longer(c(local_given_global, local_given_rest), names_to = "ref", values_to = "b") %>%
+  mutate(se = if_else(ref == "local_given_global", local_given_global_se, local_given_rest_se),
+         ref = recode(ref, local_given_global = "holding Global PS", local_given_rest = "holding the other regions"), region = factor(region, CR_REGIONS))
+pL <- ggplot(lgl, aes(b, region, colour = ref)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_pointrange(aes(xmin = b - 1.96 * se, xmax = b + 1.96 * se), position = position_dodge(width = 0.6), size = 0.15, linewidth = 0.4) +
+  facet_wrap(~ outcome, nrow = 1) + scale_colour_manual(values = c(`holding Global PS` = MUTED, `holding the other regions` = DIV_POS), name = NULL) +
+  scale_y_discrete(limits = rev(CR_REGIONS)) + labs(x = "SD per SD of the region's Local pTau PS", y = NULL, title = "One local term, two references") + theme(legend.position = "bottom")
+dt <- dis_tau %>% filter(pair == "memory vs executive") %>% mutate(label = factor(label, rev(label)))
+pD <- ggplot(dt, aes(estimate, label, colour = kind)) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_pointrange(aes(xmin = lo, xmax = hi), size = 0.15, linewidth = 0.4) +
+  scale_colour_manual(values = c(constituent = INK, `within outcome` = DIV_POS, `within predictor` = "#7a5aa6", `difference of differences` = DIV_NEG), name = NULL) +
+  labs(x = "SD per SD (bootstrap 95%)", y = NULL, title = "Memory and executive: MTL vs neocortical tau") + theme(legend.position = "bottom") +
+  guides(colour = guide_legend(nrow = 2))
+fig_lg <- plot_grid(plot_grid(pC, pD, nrow = 1, rel_widths = c(1, 1.6), labels = c("A", "B"), label_size = 9), pL, ncol = 1, rel_heights = c(1, 1.05), labels = c("", "C"), label_size = 9)
+sv_fig(fig_lg, "figR3_local_global_pathology", 180, 145)
+fig_lg
+```
+
+**Observation.** At a fixed MTL burden, neocortical tau carries the cognitive association: CASI, memory and
+executive level all fall with it. At a fixed neocortical burden, MTL tau shows no interval-excluding-0
+association with any of them.
+
+- **Executive.** The neocortical dependence is clear (MTL − neocortex difference
+  `r with(dd_me %>% filter(quantity == "y2_f1_minus_f2"), fci(estimate, lo, hi))`).
+- **Memory.** The expected MTL specificity does not appear in the linear model. With quadratic terms the
+  memory coefficient moves toward MTL tau, so the memory result depends on functional form.
+- **Dissociation.** The memory/executive × MTL/neocortex difference of differences is
+  `r with(dd_me %>% filter(quantity == "difference_of_differences"), fci(estimate, lo, hi))`: no supported double
+  dissociation. Of the three domain pairs, only executive versus language has a difference of differences
+  whose interval excludes 0
+  (`r with(dis_tau %>% filter(pair == "executive vs language", quantity == "difference_of_differences"), fci(estimate, lo, hi))`).
+  It rests on opposite-signed MTL constituents, neither of which is resolved on its own, and it was one of
+  three looks.
+- **Amyloid.** With Global Aβ PS in the model, executive level's neocortical coefficient weakens
+  (`r with(tcx("executive", "neocortical tau", "+ Global Aβ PS"), sprintf("%+.2f, p %s", std_estimate, fmt_p(p)))`); memory's and CASI's do not.
+- **Relative profiles.** At fixed Global PS, more MTL-predominant donors have relatively better executive
+  function and relatively worse memory. This is the constituent pattern behind the contrasts, not evidence of
+  MTL specificity for memory.
+
+**Biological explanations:**
+
+- Neocortical spread marks the stage at which tau becomes cognitively consequential for every domain.
+- MTL involvement is near-universal and early, so at end of life it no longer separates donors.
+- Hippocampal-sparing (neocortex-predominant) disease is the clinically dysexecutive/atypical form.
+
+**Measurement and statistical explanations:**
+
+- **Ceiling.** MEC Local pTau PS is near its ceiling (median `r sprintf("%.2f", median(RG$LP[, "MEC"], na.rm = TRUE))`),
+  which compresses MTL variation at the high end.
+- **What the release lacks.** LEC is not released, and HIP is one section.
+- **Collinearity.** The two compartments correlate at r `r sprintf("%.2f", cor(MTLt, NEOt, use = "pair"))`.
+- **Temporal offset.** Terminal pathology is compared with cognition read 3 years before death.
+
+**Simple next step.** Repeat the two-compartment model with AT8 area per region on its own (unsaturated)
+scale. Add HIP subfield tau (CA1/Sub vs EC) to test whether memory tracks the hippocampal output region
+rather than MEC.
+
+## 4.4 A second selective exposure: LATE (TDP-43) across scales
+
+```{r}
+#| label: late
+late_cog <- map_dfr(c("memory", "executive", "language", "common3", "memory contrast"), function(o)
+  an_effect(COGR[, o], Xcog, late_stage, ids, boot = FALSE) %>% mutate(outcome = o, scale = "cognition (SD per SD of LATE stage)"))
+late_bio <- bind_rows(
+  map_dfr(c("hippocampus", "entorhinal", "parahippocampal", "middle temporal"), function(v) an_effect(MV[, v], cbind(Xs, an_pbasis(D$gp, "ns3")), late_stage, ids, boot = FALSE) %>% mutate(outcome = v, scale = "MRI volume (log; SD per SD)")),
+  map_dfr(colnames(ND), function(v) an_effect(ND[, v], cbind(Xs, an_pbasis(D$gp, "ns3")), late_stage, ids, boot = FALSE) %>% mutate(outcome = paste(v, "NeuN+ density"), scale = "NeuN+ density (SD per SD)")),
+  map_dfr(colnames(MG), function(v) an_effect(MG[, v], cbind(Xs, an_pbasis(D$gp, "ns3")), late_stage, ids, boot = FALSE) %>% mutate(outcome = paste(v, "MG4"), scale = "microglial MG4 (SD per SD)")))
+late_all <- bind_rows(late_cog, late_bio)
+late_all %>% transmute(scale, outcome, n, `SD per SD` = fci(std_estimate, lo / outcome_sd, hi / outcome_sd), p) %>%
+  show_table(caption = "LATE stage (0 = not identified, 1-3) at fixed Global pTau PS: cognition (age, sex, education, PS + PS²), anatomy, NeuN+ density and MG4 (age, sex, ns(PS, 3)).")
+mem_chain <- summary(lm(cr_z(COGR[, "memory"]) ~ Xcog + late_stage + MV[, "hippocampus"]))$coef
+lse <- function(o) late_all %>% filter(outcome == o)
+rclaim("10B", "4.4",
+       "LATE stage goes with lower memory level at fixed Global pTau PS (p < 0.05)" = lse("memory")$p < 0.05 & lse("memory")$estimate < 0,
+       "LATE stage is not associated with executive or language level (p > 0.2)" = all(c(lse("executive")$p, lse("language")$p) > 0.2),
+       "LATE stage is unrelated to MTL tau excess (|rho| < 0.2)" = abs(cor(late_stage, rowMeans(EXL[, CR_MTL]), use = "pair", method = "spearman")) < 0.2,
+       "LATE stage goes with higher, not lower, V1C NeuN+ density (p < 0.05)" = lse("V1C NeuN+ density")$estimate > 0 & lse("V1C NeuN+ density")$p < 0.05,
+       "HIP MG4 rises with LATE stage (p < 0.05)" = lse("HIP MG4")$estimate > 0 & lse("HIP MG4")$p < 0.05)
+```
+
+**Observation.** LATE is a second, independent selective exposure. At fixed Global pTau PS it goes with
+lower memory and not with executive or language level, and it is unrelated to the MTL/neocortical tau
+axis. With hippocampal volume in the model, the LATE coefficient for memory shrinks
+(`r f2(mem_chain["late_stage", 1])`, p `r fmt_p(mem_chain["late_stage", 4])`) and hippocampal volume carries the association
+(p `r fmt_p(mem_chain["MV[, \"hippocampus\"]", 4])`). That pattern is compatible with a LATE → hippocampal
+atrophy → memory chain. Two observations do not fit a simple loss picture:
+
+- **NeuN+ density.** It is *higher* with LATE stage in V1C and DFC, regions LATE does not reach at these
+  stages.
+- **HIP MG4.** It rises steeply with LATE stage (§5.5).
+
+**Biological explanations.** The higher density could reflect tissue shrinkage concentrating neurons
+(density is not number), or a LATE-associated donor subgroup (older-old, slower tau) with better neuronal
+preservation. MG4 could be a microglial response to TDP-43.
+
+**Measurement explanations.** LATE staging is semi-quantitative and correlates with age. Density in a 2-D
+section depends on shrinkage and fixation. The V1C finding is in a region without TDP-43, which points to a
+donor-level or processing correlate rather than local injury.
+
+**Simple next step.** Within the HIP section, relate TDP-43 area to hippocampal subfield NeuN+ density and
+nucleus density together (density vs atrophy). Check whether the V1C density association follows age or
+brain weight.
+
+# 5. Multiscale anatomical and cellular profiles
+
+## 5.1 Three relationships: cognition–anatomy, anatomy–cellular, cognition–cellular
+
+Each cell is a partial Spearman correlation at fixed age, sex and Global pTau PS (PS + PS²; plus education
+where cognition is involved; MRI also hemisphere-adjusted). Intervals are approximate (Fisher z). The
+matrices are descriptive maps for nominating hypotheses: about 300 cells, so several will exceed |ρ| 0.3
+by chance.
+
+```{r}
+#| label: three-relationships
+COG3 <- COGR[, c("CASI", "memory", "executive", "language", "common3", "memory contrast", "executive contrast", "language contrast")]
+ANA <- cbind(MV[, c("brain weight", "entorhinal", "hippocampus", "middle temporal", "superior temporal", "rostral middle frontal", "superior frontal", "lateral occipital")],
+             `NeuN MEC` = ND[, "MEC"], `NeuN Sub` = ND[, "Sub"], `NeuN MTG` = ND[, "MTG"], `NeuN DFC` = ND[, "DFC"], `NeuN donor-wide` = neun_factor)
+CEL <- cbind(`MEC shared yield` = SH[, "MEC"], `MTG shared yield` = SH[, "MTG"], `DFC shared yield` = SH[, "DFC"], `HIP shared yield` = SH[, "HIP"],
+             `neuron-glia balance` = rowMeans(NBAL, na.rm = TRUE), `EC IT selective` = sel_ec, `Sub-CA1 selective` = selv("Sub-CA1", "HIP"),
+             `MEC MG4` = MG[, "MEC"], `HIP MG4` = MG[, "HIP"], `MTG MG4` = MG[, "MTG"], `DFC MG4` = MG[, "DFC"])
+rel3 <- rcached("three_relationships", bind_rows(
+  cr_pcor(COG3, ANA, Xcog) %>% mutate(relationship = "cognition - anatomy"),
+  cr_pcor(ANA, CEL, Xm2) %>% mutate(relationship = "anatomy - cellular"),
+  cr_pcor(COG3, CEL, Xcog) %>% mutate(relationship = "cognition - cellular")))
+rel3 %>% group_by(relationship) %>% summarise(cells = n(), `median |rho|` = median(abs(rho), na.rm = TRUE), `cells |rho| > 0.3` = sum(abs(rho) > 0.3, na.rm = TRUE),
+                                             `cells with interval excluding 0` = sum(lo > 0 | hi < 0, na.rm = TRUE), `expected by chance (5%)` = round(0.05 * n()), .groups = "drop") %>%
+  show_table(caption = "Strength of the three relationships (partial Spearman).")
+rel3 %>% filter(lo > 0 | hi < 0) %>% arrange(relationship, desc(abs(rho))) %>% transmute(relationship, a, b, n, rho = fci(rho, lo, hi)) %>%
+  show_table(caption = "Cells whose approximate interval excludes 0.")
+```
+
+```{r}
+#| label: fig-three
+#| fig-width: 7.1
+#| fig-height: 7.4
+hm <- function(x, title, xl, yl) {
+  ggplot(x, aes(b, a, fill = pmax(pmin(rho, 0.6), -0.6))) + geom_tile(colour = "white", linewidth = 0.3) +
+    geom_text(aes(label = if_else(lo > 0 | hi < 0, sprintf("%.2f", rho), "")), size = 1.9, colour = INK) +
+    scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, limits = c(-0.6, 0.6), name = "partial ρ", na.value = "white") +
+    scale_y_discrete(limits = rev(yl)) + scale_x_discrete(limits = xl) + labs(x = NULL, y = NULL, title = title) +
+    theme(axis.text.x = element_text(angle = 40, hjust = 1, size = 6), axis.text.y = element_text(size = 6), axis.line = element_blank(), panel.grid = element_blank(),
+          legend.key.width = unit(3, "mm"))
+}
+h1 <- hm(rel3 %>% filter(relationship == "cognition - anatomy"), "Cognition × anatomy", colnames(ANA), colnames(COG3))
+h2 <- hm(rel3 %>% filter(relationship == "cognition - cellular"), "Cognition × cellular", colnames(CEL), colnames(COG3))
+h3 <- hm(rel3 %>% filter(relationship == "anatomy - cellular"), "Anatomy × cellular", colnames(CEL), colnames(ANA))
+lg_ <- get_legend(h1 + theme(legend.position = "right"))
+fig_three <- plot_grid(plot_grid(h1 + theme(legend.position = "none"), h2 + theme(legend.position = "none"), nrow = 1, labels = c("A", "B"), label_size = 9, rel_widths = c(1.2, 1)),
+                       plot_grid(h3 + theme(legend.position = "none"), lg_, nrow = 1, rel_widths = c(1, 0.25), labels = c("C", ""), label_size = 9), ncol = 1, rel_heights = c(1, 1.25))
+sv_fig(fig_three, "figR4_three_relationships", 180, 190)
+fig_three
+r3s <- rel3 %>% group_by(relationship) %>% summarise(cells = n(), sig = sum(lo > 0 | hi < 0, na.rm = TRUE), .groups = "drop")
+r3n <- function(r) r3s$sig[r3s$relationship == r]; r3c <- function(r) r3s$cells[r3s$relationship == r]
+rclaim("10B", "5.1",
+       "anatomy-cellular has the strongest single correlations of the three relationships (max |rho|)" =
+         max(abs(rel3$rho[rel3$relationship == "anatomy - cellular"]), na.rm = TRUE) > max(abs(rel3$rho[rel3$relationship == "cognition - anatomy"]), na.rm = TRUE),
+       "cognition-anatomy and anatomy-cellular each have more than 10% interval-excluding cells, cognition-cellular fewer than 10%" =
+         r3n("anatomy - cellular") / r3c("anatomy - cellular") > 0.1 & r3n("cognition - anatomy") / r3c("cognition - anatomy") > 0.1 & r3n("cognition - cellular") / r3c("cognition - cellular") < 0.1,
+       "cognition-cellular has at most twice the cells expected by chance with an interval excluding 0" = r3n("cognition - cellular") <= 2 * 0.05 * r3c("cognition - cellular"),
+       "every cognition-cellular cell excluding 0 involves hippocampal measures (n ~ 30) or MTG shared yield" =
+         all(with(rel3 %>% filter(relationship == "cognition - cellular", lo > 0 | hi < 0), str_detect(b, "HIP|Sub-CA1|MTG shared"))))
+```
+
+**Observation.** The three relationships are unequal and do not form a chain:
+
+- **Anatomy–cellular** has the strongest single correlations (`r r3n("anatomy - cellular")` of
+  `r r3c("anatomy - cellular")` cells exclude 0; |ρ| up to `r sprintf("%.2f", max(abs(rel3$rho[rel3$relationship == "anatomy - cellular"]), na.rm = TRUE))`). It is dominated by one donor-wide axis: NeuN+ density in every region goes with MEC shared yield
+  and with the neuron–glia yield balance.
+- **Cognition–anatomy** (`r r3n("cognition - anatomy")` of `r r3c("cognition - anatomy")`) is general rather
+  than domain-specific. Brain weight, temporal and occipital volume go with CASI and the common level; MTL
+  NeuN+ density goes with memory and language.
+- **Cognition–cellular** (`r r3n("cognition - cellular")` of `r r3c("cognition - cellular")`, about
+  `r round(0.05 * r3c("cognition - cellular"))` expected by chance) contains only hippocampal-subset cells
+  (n ≈ 30) and one MTG shared-yield cell.
+
+The cellular measures connect to tissue morphology much more than to cognition. The strongest cross-scale
+link, NeuN+ density ↔ yield, is also the one that shares a measurement dependency (NeuN; notebook 09).
+
+## 5.2 Shared and selective biological variation against common and selective cognition
+
+For each modality measured in several regions, the donor's regional values (pathology-conditioned z) are
+split into two parts:
+
+- **shared:** the mean over regions, the donor-wide part;
+- **system-selective:** the mean over a functional system's regions minus the mean over the others.
+
+Cognition is split the same way: **common** = the three-domain common level, **selective** = the domain
+contrasts. The four quadrants are:
+
+1. shared biology ↔ common cognition;
+2. selective biology ↔ common cognition;
+3. shared biology ↔ selective cognition;
+4. selective biology ↔ selective cognition.
+
+```{r}
+#| label: quadrants
+zc_m <- function(M) apply(M, 2, function(v) cr_z(cr_resid(v, Xm2)))
+mods <- list(
+  `NeuN+ density` = list(Z = zc_m(ND), sys = list(MTL = c("MEC", "Sub", "CA1"), temporal = c("MTG", "STG"), frontal = "DFC")),
+  `MRI volume` = list(Z = zc_m(MV[, c("entorhinal", "hippocampus", "parahippocampal", "middle temporal", "superior temporal", "rostral middle frontal", "caudal middle frontal", "superior frontal", "lateral occipital")]),
+                      sys = list(MTL = c("entorhinal", "hippocampus", "parahippocampal"), temporal = c("middle temporal", "superior temporal"),
+                                 frontal = c("rostral middle frontal", "caudal middle frontal", "superior frontal"))),
+  `shared yield` = list(Z = zc_m(SH), sys = list(MTL = c("MEC", "HIP"), temporal = c("MTG", "STG"), frontal = "DFC")),
+  `MG4` = list(Z = zc_m(MG[, c("MEC", "MTG", "DFC")]), sys = list(MTL = "MEC", temporal = "MTG", frontal = "DFC")))
+COGQ <- cbind(common = COGR[, "common3"], `memory contrast` = COGR[, "memory contrast"], `executive contrast` = COGR[, "executive contrast"], `language contrast` = COGR[, "language contrast"])
+quad <- rcached("quadrants", imap_dfr(mods, function(m, nm) {
+  ss <- cr_shared_selective(m$Z, m$sys, min_regions = min(3, ncol(m$Z)))
+  B_ <- cbind(shared = ss$shared, ss$selective); colnames(B_) <- c("shared", paste(names(m$sys), "selective"))
+  cr_pcor(B_, COGQ, Xcog) %>% mutate(modality = nm)
+}))
+quad <- quad %>% mutate(bio = if_else(a == "shared", "shared biology", "selective biology"), cog = if_else(b == "common", "common cognition", "selective cognition"),
+                        quadrant = paste(bio, "×", cog),
+                        matched = (str_detect(a, "MTL") & b == "memory contrast") | (str_detect(a, "temporal") & b == "language contrast") | (str_detect(a, "frontal") & b == "executive contrast"))
+quad %>% group_by(quadrant) %>% summarise(cells = n(), `median |rho|` = median(abs(rho), na.rm = TRUE), `max |rho|` = max(abs(rho), na.rm = TRUE),
+                                         `intervals excluding 0` = sum(lo > 0 | hi < 0, na.rm = TRUE), .groups = "drop") %>%
+  show_table(caption = "The four quadrants (partial Spearman at fixed age, sex, education and Global pTau PS + PS²; biology conditioned on Global pTau PS before splitting).")
+quad %>% filter(lo > 0 | hi < 0 | matched) %>% arrange(quadrant, desc(abs(rho))) %>% transmute(quadrant, modality, biology = a, cognition = b, matched, n, rho = fci(rho, lo, hi)) %>%
+  show_table(caption = "Cells with an interval excluding 0, and every anatomically matched selective-selective cell (system -> its domain contrast).")
+```
+
+```{r}
+#| label: fig-quadrants
+#| fig-width: 7.1
+#| fig-height: 4.2
+qd <- quad %>% mutate(lab = paste(modality, a, sep = ": "), quadrant = factor(quadrant, c("shared biology × common cognition", "selective biology × common cognition",
+                                                                                          "shared biology × selective cognition", "selective biology × selective cognition")))
+pQ <- ggplot(qd, aes(rho, b, colour = modality, group = interaction(modality, a))) + geom_vline(xintercept = 0, colour = MUTED, linewidth = 0.3) +
+  geom_point(aes(shape = matched), size = 1.6, position = position_dodge(width = 0.7)) +
+  geom_linerange(aes(xmin = lo, xmax = hi), linewidth = 0.3, position = position_dodge(width = 0.7)) +
+  facet_wrap(~ quadrant, nrow = 2, scales = "free_y") +
+  scale_colour_manual(values = c(`NeuN+ density` = "#257de0", `MRI volume` = "#f47230", `shared yield` = "#00b894", MG4 = "#6a4ce2"), name = NULL) +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 15), labels = c("other", "system matched to its domain"), name = NULL) +
+  labs(x = "partial Spearman ρ (approximate 95%)", y = NULL, title = "Shared and selective biology against common and selective cognition") +
+  theme(legend.position = "bottom", legend.box = "vertical")
+sv_fig(pQ, "figR5_shared_selective_quadrants", 180, 110)
+pQ
+qs <- quad %>% group_by(quadrant) %>% summarise(cells = n(), sig = sum(lo > 0 | hi < 0, na.rm = TRUE), .groups = "drop")
+qn <- function(q) qs$sig[qs$quadrant == q]; qc <- function(q) qs$cells[qs$quadrant == q]
+mri_sh <- quad %>% filter(modality == "MRI volume", a == "shared", b == "common")
+rclaim("10B", "5.2",
+       "shared MRI volume goes with common cognition (interval above 0)" = mri_sh$lo > 0,
+       "no shared biology x selective cognition cell excludes 0" = qn("shared biology × selective cognition") == 0,
+       "at most 2 of the selective x selective cells exclude 0" = qn("selective biology × selective cognition") <= 2,
+       "no anatomically matched NeuN+, MRI or MG4 selective-selective cell excludes 0" =
+         all(with(quad %>% filter(matched, modality != "shared yield"), lo < 0 & hi > 0)))
+```
+
+**Observation.**
+
+- **Shared biology × common cognition.** Common cognition follows shared anatomy: donor-wide regional volume
+  goes with the common level (ρ `r with(mri_sh, fci(rho, lo, hi))`).
+- **Shared biology × selective cognition.** Nothing.
+- **Selective biology × selective cognition.** Selective cognition does not follow selective biology:
+  `r qn("selective biology × selective cognition")` of `r qc("selective biology × selective cognition")` cells
+  exclude 0. The anatomically matched cells (MTL → memory contrast, temporal → language contrast, frontal →
+  executive contrast) are null for NeuN+ density, volume and MG4.
+- **Selective biology × common cognition.** This quadrant holds the remaining associations
+  (`r qn("selective biology × common cognition")` of `r qc("selective biology × common cognition")`). Where
+  regional biology matters, it matters for overall cognition, not for the domain served by that region.
+
+The small spread of the contrasts (§3.1) limits the selective-cognition quadrants. A null there is weak
+evidence against regional specificity, not strong evidence.
+
+## 5.3 Selective vulnerability at comparable exposure
+
+If vulnerability were regional, NeuN+ density at a given *local* tau burden would vary independently across
+regions. Here each region's NeuN+ density is residualized on a spline of its own Local pTau PS (age, sex),
+and the residuals are correlated across regions.
+
+```{r}
+#| label: vulnerability
+loc_map <- c(MEC = "MEC", Sub = "HIP", CA1 = "HIP", MTG = "MTG", STG = "STG", DFC = "DFC", V1C = "V1C")
+VR <- sapply(names(loc_map), function(k) cr_resid(ND[, k], cbind(Xs, an_pbasis(RG$LP[, loc_map[[k]]], "ns3"))))
+vr_cor <- cor(VR, use = "pair", method = "spearman"); vr_eig <- eigen(cor(VR, use = "pair"))$values
+mri_loc <- c(entorhinal = "MEC", hippocampus = "HIP", `middle temporal` = "MTG", `superior temporal` = "STG", `rostral middle frontal` = "DFC", `lateral occipital` = "V1C")
+VRM <- sapply(names(mri_loc), function(k) cr_resid(MV[, k], cbind(Xs, an_pbasis(RG$LP[, mri_loc[[k]]], "ns3"))))
+vrm_cor <- cor(VRM, use = "pair", method = "spearman"); vrm_eig <- eigen(cor(VRM, use = "pair"))$values
+as_tibble(round(vr_cor, 2), rownames = "NeuN+ density | own local tau") %>% show_table(caption = sprintf("NeuN+ density at a given local tau burden: correlation across regions (Spearman). First component: %.0f%% of the variance.", 100 * vr_eig[1] / sum(vr_eig)))
+as_tibble(round(vrm_cor, 2), rownames = "MRI volume | own local tau") %>% show_table(caption = sprintf("Regional volume at a given local tau burden: correlation across regions. First component: %.0f%%.", 100 * vrm_eig[1] / sum(vrm_eig)))
+rclaim("10B", "5.3",
+       "regional volume at a given local tau burden is less donor-wide than NeuN+ density (smaller first component)" = vrm_eig[1] / sum(vrm_eig) < vr_eig[1] / sum(vr_eig),
+       "NeuN+ density at a given local tau burden is mostly donor-wide (first component > 50%)" = vr_eig[1] / sum(vr_eig) > 0.5,
+       "every pair of regions' NeuN+ density residuals correlates positively" = all(vr_cor[upper.tri(vr_cor)] > 0))
+```
+
+**Observation.** At a given local tau burden, NeuN+ density is mostly donor-wide: every pair of regions
+correlates positively, and the first component carries `r sprintf("%.0f%%", 100 * vr_eig[1] / sum(vr_eig))`.
+Regional volume is more regional (`r sprintf("%.0f%%", 100 * vrm_eig[1] / sum(vrm_eig))`). "Selective biological
+vulnerability" at the microscopic scale is therefore mostly a donor property.
+
+- **Biological explanations:** neuronal reserve or susceptibility set at the donor level; a donor-wide
+  non-AD process.
+- **Measurement explanations:** NeuN immunostaining and section processing are shared by all of a donor's
+  slides; shrinkage and fixation also act donor-wide.
+
+The volumetric data, from a different modality, are less donor-wide, which argues that part of the NeuN
+factor is measurement.
+
+## 5.4 Functional-anatomical specificity of the biology
+
+The same dissociation design as §4.3, now for biological measures. Each pair of systems × pair of domains is
+fitted jointly, at fixed age, sex, education and Global pTau PS (PS + PS²). Specificity is read from the
+difference of differences and its constituents, never from which coefficient is significant.
+
+```{r}
+#| label: dissociations
+dsets <- list(
+  list(mod = "NeuN+ density", Y = c("memory", "executive"), Fm = cbind(MTL = rowMeans(cbind(cr_z(ND[, "MEC"]), cr_z(ND[, "Sub"]), cr_z(ND[, "CA1"])), na.rm = TRUE), frontal = ND[, "DFC"])),
+  list(mod = "NeuN+ density", Y = c("language", "executive"), Fm = cbind(temporal = rowMeans(cbind(cr_z(ND[, "MTG"]), cr_z(ND[, "STG"])), na.rm = TRUE), frontal = ND[, "DFC"])),
+  list(mod = "MRI volume", Y = c("memory", "executive"), Fm = cbind(MTL = rowMeans(cbind(cr_z(MV[, "entorhinal"]), cr_z(MV[, "hippocampus"]), cr_z(MV[, "parahippocampal"]))),
+                                                                     frontal = rowMeans(cbind(cr_z(MV[, "rostral middle frontal"]), cr_z(MV[, "caudal middle frontal"]), cr_z(MV[, "superior frontal"]))))),
+  list(mod = "MRI volume", Y = c("language", "executive"), Fm = cbind(temporal = rowMeans(cbind(cr_z(MV[, "middle temporal"]), cr_z(MV[, "superior temporal"]))),
+                                                                       frontal = rowMeans(cbind(cr_z(MV[, "rostral middle frontal"]), cr_z(MV[, "caudal middle frontal"]), cr_z(MV[, "superior frontal"]))))),
+  list(mod = "shared yield", Y = c("memory", "executive"), Fm = cbind(MEC = SH[, "MEC"], DFC = SH[, "DFC"])),
+  list(mod = "shared yield", Y = c("language", "executive"), Fm = cbind(MTG = SH[, "MTG"], DFC = SH[, "DFC"])))
+dis_bio <- rcached("dissociation_bio", map_dfr(dsets, function(s) cr_dissociation(COGR[, s$Y], s$Fm, Xcog, ids) %>%
+                                                  mutate(modality = s$mod, pair = paste(s$Y, collapse = " vs "), systems = paste(colnames(s$Fm), collapse = " vs "))))
+dis_bio %>% filter(kind %in% c("constituent", "difference of differences")) %>% transmute(modality, pair, systems, label, n, estimate = fci(estimate, lo, hi), cor_predictors) %>%
+  show_table(caption = "Biological functional-anatomical specificity: constituents and difference of differences (SD per SD, donor bootstrap 95%).")
+rclaim("10B", "5.4", "no biological difference of differences has a bootstrap interval excluding 0" =
+         all(with(dis_bio %>% filter(kind == "difference of differences"), lo < 0 & hi > 0)),
+       "MTL NeuN+ density goes with memory level at fixed frontal NeuN+ density (interval above 0)" =
+         with(dis_bio %>% filter(modality == "NeuN+ density", pair == "memory vs executive", quantity == "b11"), lo > 0),
+       "temporal volume goes with language level at fixed frontal volume (interval above 0)" =
+         with(dis_bio %>% filter(modality == "MRI volume", pair == "language vs executive", quantity == "b11"), lo > 0))
+dbx <- function(m, pr, q) dis_bio %>% filter(modality == m, pair == pr, quantity == q)
+```
+
+**Observation.** Two constituents look anatomically apt:
+
+- MTL NeuN+ density goes with memory level (`r with(dbx("NeuN+ density", "memory vs executive", "b11"), fci(estimate, lo, hi))`);
+- temporal cortical volume goes with language level (`r with(dbx("MRI volume", "language vs executive", "b11"), fci(estimate, lo, hi))`).
+
+But no difference of differences excludes 0. Memory's association with MTL NeuN+ density is not
+demonstrably larger than executive function's, and the MTL association is not demonstrably larger than the
+frontal one. These are candidate specificities, not established ones.
+
+## 5.5 Two unexpected observations
+
+**Hippocampal MG4.** Of the microglial MG4 scores, only the hippocampal one relates to cognition, and it
+relates to every domain level: it goes with lower common cognition but not with the contrasts. This places
+a regionally selective biological feature in the "selective biology × common cognition" quadrant.
+
+```{r}
+#| label: hip-mg4
+m4 <- MG[, "HIP"]; hip_set <- !is.na(m4)
+mg4_tab <- rcached("hip_mg4", bind_rows(
+  map_dfr(c("CASI", "memory", "executive", "language", "common3", "memory contrast", "executive contrast", "language contrast"), function(o)
+    an_effect(COGR[, o], Xcog, m4, ids, B = 2000, seed = CR_SEED) %>% mutate(outcome = o, variant = "HIP MG4, registered adjustment")),
+  map_dfr(c("MEC", "MTG", "DFC"), function(r) an_effect(ifelse(hip_set, COGR[, "common3"], NA), Xcog, MG[, r], ids, boot = FALSE) %>% mutate(outcome = "common3", variant = paste(r, "MG4, same donors"))),
+  an_effect(ifelse(D$severe, NA, COGR[, "common3"]), Xcog, m4, ids, boot = FALSE) %>% mutate(outcome = "common3", variant = "HIP MG4, without severely affected"),
+  an_effect(COGR[, "common3"], cbind(Xcog, hip_tau = RG$LP[, "HIP"]), m4, ids, boot = FALSE) %>% mutate(outcome = "common3", variant = "HIP MG4, + HIP Local pTau PS"),
+  an_effect(COGR[, "common3"], cbind(Xcog, neo = NEOt), m4, ids, boot = FALSE) %>% mutate(outcome = "common3", variant = "HIP MG4, + neocortical tau"),
+  an_effect(COGR[, "common3"], cbind(Xcog, late = late_stage), m4, ids, boot = FALSE) %>% mutate(outcome = "common3", variant = "HIP MG4, + LATE stage"),
+  an_effect(COGR[, "memory"], cbind(Xcog, late = late_stage), m4, ids, boot = FALSE) %>% mutate(outcome = "memory", variant = "HIP MG4, + LATE stage")))
+mg4_tab %>% transmute(variant, outcome, n, `SD per SD` = fci(std_estimate, lo / outcome_sd, hi / outcome_sd),
+                      boot = if_else(is.na(boot_lo), "", sprintf("[%+.2f, %+.2f]", boot_lo / outcome_sd, boot_hi / outcome_sd)), p, loo = loo_most_influential) %>%
+  show_table(caption = sprintf("Hippocampal MG4 and cognition (ACT donors with hippocampal snRNA-seq). HIP MG4 vs LATE stage rho = %.2f; vs HIP TDP-43 area rho = %.2f.",
+                               cor(m4, late_stage, use = "pair", method = "spearman"), cor(m4, LV1("Q|HIP|tdp_area"), use = "pair", method = "spearman")))
+mgx <- function(v, o = "common3") mg4_tab %>% filter(variant == v, outcome == o)
+rclaim("10B", "5.5",
+       "HIP MG4 goes with lower common cognition (bootstrap interval below 0)" = mgx("HIP MG4, registered adjustment")$boot_hi < 0,
+       "HIP MG4 is unrelated to the domain contrasts (p > 0.5)" = all(mg4_tab$p[mg4_tab$variant == "HIP MG4, registered adjustment" & str_detect(mg4_tab$outcome, "contrast")] > 0.5),
+       "MEC, MTG and DFC MG4 show no comparable association in the same donors (|SD per SD| smaller than HIP's)" =
+         all(abs(mg4_tab$std_estimate[str_detect(mg4_tab$variant, "same donors")]) < abs(mgx("HIP MG4, registered adjustment")$std_estimate)),
+       "HIP MG4 tracks LATE stage (rho > 0.5)" = cor(m4, late_stage, use = "pair", method = "spearman") > 0.5,
+       "adjusting for LATE stage attenuates the HIP MG4 - common cognition association" =
+         abs(mgx("HIP MG4, + LATE stage")$std_estimate) < abs(mgx("HIP MG4, registered adjustment")$std_estimate))
+```
+
+**Observation.** In the ACT donors with hippocampal snRNA-seq, hippocampal MG4 goes with lower common
+cognition (`r with(mgx("HIP MG4, registered adjustment"), fci(std_estimate, boot_lo / outcome_sd, boot_hi / outcome_sd))` SD/SD,
+n `r mgx("HIP MG4, registered adjustment")$n`). The association:
+
+- does not change without the severely affected donors;
+- does not change with hippocampal or neocortical tau in the model;
+- has no counterpart for MEC, MTG or DFC MG4 in the same donors.
+
+It tracks LATE stage strongly, and adjusting for LATE attenuates it
+(`r with(mgx("HIP MG4, + LATE stage"), sprintf("%+.2f, p %s", std_estimate, fmt_p(p)))`).
+
+**Biological explanations:**
+
+- **Response to co-pathology.** MG4 is a hippocampal microglial response to TDP-43 co-pathology, and the
+  cognitive association is that co-pathology's. But LATE's own cognitive association is memory-selective,
+  while MG4's is common.
+- **Partly independent harm.** Hippocampal microglial activation harms cognition partly independently of
+  TDP-43.
+
+**Measurement explanations:**
+
+- **Small, unrepresentative subset.** n is small (the hippocampal snRNA-seq subset), and the subset was
+  sampled differently from the full cohort.
+- **Model-dependent score.** MG4 is a matched-background competitive score.
+- **Many cells.** This association was selected from a matrix of about 300.
+
+**Simple next step.** Within LATE strata, compare HIP MG4 with hippocampal TDP-43 area and with
+memory-selective versus common cognition. If MG4 is purely a TDP-43 response, the cognitive association
+should vanish within strata and become memory-selective.
+
+**The severely affected subgroup: a contradiction.** Three of the six convincingly vulnerable donors are
+severely affected, against `r sum(D$severe & act)` of `r sum(act)` ACT donors (Fisher p
+`r fmt_p(sev_fisher$p.value)`). Yet at fixed Global pTau PS, severe status has no consistent association with
+any domain level (§3.1). This subgroup is the cohort's clearest case of disproportionate biological
+involvement at comparable measured exposure: low yield, low NeuN+, part of every registered yield and
+representation result (§2). Its cognitive consequence is not established.
+
+- **Biological explanations.** The phenotype is late and terminal (after the 3-year cognitive reference), so
+  it can coincide with CASI-defined vulnerability without shifting domain levels. Or it is a vulnerability
+  state whose cognitive cost is not separable from pathology in 8 ACT donors.
+- **Measurement explanations.** It was defined by sn-omics QC extremes, so it may be agonal or tissue-quality
+  related.
+- **Simple next step.** Compare its CASI-to-death timing and the last-visit domain trajectories (notebook 06
+  temporal patterns) with those of the other donors.
+
+# 6. Informative donors
+
+Donors were chosen by rule, not by inspection:
+
+- the 12 convincingly resilient (A+) or vulnerable (A−) donors of notebook 06, whose cognition departs from
+  their pathology;
+- the donor that carries the registered product term (§2.1).
+
+The gallery shows each donor's observations against the cohort.
+
+```{r}
+#| label: fig-cases
+#| fig-width: 7.1
+#| fig-height: 7.2
+case_ids <- c(ids[tier %in% c("A+", "A-")], top1)
+case_rows <- c("CASI", "memory", "executive", "language", "common (3 domains)", "Global pTau PS", "MEC tau excess", "HIP tau excess", "MTG tau excess", "DFC tau excess", "V1C tau excess",
+               "LATE stage", "brain weight", "entorhinal", "hippocampus", "middle temporal", "superior frontal", "donor-wide factor", "MEC", "MTG",
+               "MEC shared yield", "MTG shared yield", "neuron-glia yield balance", "EC IT selective yield", "MEC MG4", "HIP MG4")
+cd <- P %>% filter(donor_id %in% case_ids, row %in% case_rows, !(block == "NeuN+ density" & !row %in% c("MEC", "MTG", "donor-wide factor"))) %>%
+  mutate(row = if_else(block == "NeuN+ density" & row != "donor-wide factor", paste("NeuN", row), if_else(row == "donor-wide factor", "NeuN donor-wide", row)))
+case_lab <- tibble(donor_id = case_ids, t = c(tier[match(case_ids[-length(case_ids)], ids)], "leverage"), sev = D$severe[match(case_ids, ids)]) %>%
+  mutate(lab = paste0(donor_id, "\n", t, if_else(sev, " · severe", "")), ord = paste(t, donor_id))
+cd <- cd %>% left_join(case_lab, by = "donor_id") %>% mutate(lab = factor(lab, case_lab$lab[order(case_lab$ord)]),
+                                                             row = factor(row, rev(unique(cd$row[order(match(cd$block, block_levels))]))), zc = pmax(pmin(z, 2.5), -2.5))
+pCase <- ggplot(cd, aes(lab, row, fill = zc)) + geom_tile(colour = "white", linewidth = 0.3) +
+  geom_text(aes(label = if_else(abs(z) >= 1.5, sprintf("%.1f", z), "")), size = 1.8, colour = "white") +
+  facet_grid(factor(block, block_levels) ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  scale_fill_gradient2(low = DIV_NEG, mid = DIV_MID, high = DIV_POS, limits = c(-2.5, 2.5), na.value = "white", name = "z") +
+  labs(x = NULL, y = NULL, title = "Informative donors", subtitle = "Same representations as the gallery; values with |z| ≥ 1.5 printed. White: not measured.") +
+  theme(axis.text.x = element_text(size = 5.5, angle = 45, hjust = 1, vjust = 1), axis.text.y = element_text(size = 6), axis.line = element_blank(), panel.grid = element_blank(),
+        strip.placement = "outside", strip.text.y.left = element_text(angle = 0, hjust = 1), panel.spacing.y = unit(1, "mm"))
+sv_fig(pCase, "figR6_informative_donors", 180, 185)
+pCase
+dz <- function(d, r) P$z[P$donor_id == d & P$row == r][1]
+```
+
+```{r}
+#| label: case-table
+cases <- tribble(
+  ~donor_id, ~observed, ~biological, ~measurement, ~next_step,
+  "H21.33.019",
+  sprintf("No measurable pathology (lowest Global pTau PS and MEC AT8). NeuN+ density low in every region (donor-wide factor %+.1f SD) while neuronal selective yield is high everywhere and glial yield low. Carries the registered AT8 x EC IT product term.", dz("H21.33.019", "donor-wide factor")),
+  "Lower neuronal density without proteinopathy (developmental or lifelong lower density; non-AD neuronal loss) with intact neuronal transcription.",
+  "Donor-wide NeuN immunostaining or section processing (a staining-intensity effect lowers detected density everywhere); a glial capture/sort effect inflating neuronal selective yield.",
+  "Compare its haematoxylin nucleus density and NeuN+ area fraction with NeuN+ density; inspect its NeuN slides and HALO thresholds.",
+  "H21.33.027",
+  sprintf("A- with a memory-selective profile (memory %+.1f, executive %+.1f, language %+.1f); small hippocampus (%+.1f SD); HIP MG4 somewhat above expectation (%+.1f SD); LATE stage 1; MTL-predominant tau.",
+          dz("H21.33.027", "memory"), dz("H21.33.027", "executive"), dz("H21.33.027", "language"), dz("H21.33.027", "hippocampus"), dz("H21.33.027", "HIP MG4")),
+  "Concordant medial temporal vulnerability: tau distribution, LATE and hippocampal atrophy point to the memory system; hippocampal MG4 leans the same way.",
+  "Its common level depends on visuospatial cognition (notebook 06); one hemisphere imaged.",
+  "The coherent-case template: test whether the same MTL configuration predicts memory-selective decline in donors not selected for it.",
+  "H21.33.025",
+  sprintf("A+ with preserved memory (%+.1f) despite MTL-predominant tau; large hippocampus (%+.1f SD); low MEC MG4 (%+.1f SD); no LATE; no hippocampal snRNA-seq.", dz("H21.33.025", "memory"), dz("H21.33.025", "hippocampus"), dz("H21.33.025", "MEC MG4")),
+  "Structural reserve in the memory system (large hippocampus, low entorhinal microglial MG4, no TDP-43) at MTL-predominant tau: the mirror image of H21.33.027.",
+  "Overall-PS-reference-sensitive and CASI at +0.5 (notebook 06); tau excess is relative to the donor's own neocortex.",
+  "Pair with H21.33.027: same tau axis, opposite hippocampal anatomy and MG4; a nucleus-level hippocampal comparison would be informative.",
+  "H21.33.010",
+  sprintf("A+ memory-resilient (memory %+.1f) with a small hippocampus (%+.1f SD) and very high MEC MG4 (%+.1f SD); neocortex-predominant tau (MEC spared, notebook 06).",
+          dz("H21.33.010", "memory"), dz("H21.33.010", "hippocampus"), dz("H21.33.010", "MEC MG4")),
+  "Memory preserved because MEC tau is spared, despite a small hippocampus: exposure, not anatomy, explains it.",
+  "CASI-scale sensitive (notebook 06); hippocampal volume is one hemisphere; MG4 MEC an outlier on a model-based score.",
+  "Report memory resilience under global and MEC-only references side by side (as notebook 06 advises).",
+  "H21.33.008",
+  sprintf("A- with the lowest memory and language (%+.1f, %+.1f); MTL-predominant tau; small hippocampus (%+.1f SD) and low brain weight (%+.1f SD); low neuronal yield balance.",
+          dz("H21.33.008", "memory"), dz("H21.33.008", "language"), dz("H21.33.008", "hippocampus"), dz("H21.33.008", "brain weight")),
+  "Global anatomical vulnerability (small brain, small hippocampus) with limbic-predominant disease.",
+  "Not severely affected, but low neuronal balance; MRI one hemisphere.",
+  "Check for non-AD contributors (cerebrovascular, other co-pathology) in its registry record.",
+  "H21.33.035",
+  sprintf("A+ in every domain (CASI %+.1f) at high pathology with a small brain (%+.1f SD); higher NeuN+ density and shared yield.", dz("H21.33.035", "CASI"), dz("H21.33.035", "brain weight")),
+  "Cellular rather than volumetric reserve: preserved neuronal density and transcript yield in a small brain.",
+  "Notebook 06 pair P3 member: matched on global and HIP tau, not on MEC tau.",
+  "Compare with its P3 partner H21.33.039 (A-, severely affected) on the same measurements.",
+  "H21.33.034 / H21.33.039 / H20.33.028",
+  "A- donors who are severely affected: very low neuronal yield balance and shared yield; low brain weight in H21.33.034.",
+  "The severe transcriptional/NeuN phenotype as a vulnerability state accompanying worse cognition than pathology predicts.",
+  "Severely affected status was defined by sn-omics QC extremes; tissue quality; the phenotype could be agonal.",
+  "Relate severe status to agonal and tissue-quality variables and to the timing of decline (notebook 06 temporal patterns).")
+cases %>% show_table(caption = "Informative donors: what is observed, and competing biological and measurement explanations.")
+mtl_pred <- function(d) { i <- match(d, ids); mean(EXL[i, CR_MTL]) - mean(EXL[i, CR_NEO]) }
+rclaim("10B", "6",
+       "H21.33.019 has a donor-wide NeuN factor below -1 SD and the cohort's lowest Global pTau PS" = dz("H21.33.019", "donor-wide factor") < -1 & D$gp[ids == "H21.33.019"] == min(D$gp),
+       "H21.33.027: memory below executive and language, hippocampus < -1 SD, HIP MG4 > 0, LATE >= 1, MTL-predominant tau" =
+         dz("H21.33.027", "memory") < min(dz("H21.33.027", "executive"), dz("H21.33.027", "language")) & dz("H21.33.027", "hippocampus") < -1 &
+         dz("H21.33.027", "HIP MG4") > 0 & late_stage[ids == "H21.33.027"] >= 1 & mtl_pred("H21.33.027") > 0,
+       "H21.33.025: memory > +0.5, hippocampus > +0.5 SD, MEC MG4 < -0.5 SD, no LATE, MTL-predominant tau" =
+         dz("H21.33.025", "memory") > 0.5 & dz("H21.33.025", "hippocampus") > 0.5 & dz("H21.33.025", "MEC MG4") < -0.5 & late_stage[ids == "H21.33.025"] == 0 & mtl_pred("H21.33.025") > 0,
+       "H21.33.010: memory > +0.5, hippocampus < -0.5 SD, MEC MG4 > +1.5 SD, neocortex-predominant tau" =
+         dz("H21.33.010", "memory") > 0.5 & dz("H21.33.010", "hippocampus") < -0.5 & dz("H21.33.010", "MEC MG4") > 1.5 & mtl_pred("H21.33.010") < 0,
+       "H21.33.008: memory and language < -1.5, MTL-predominant tau, hippocampus < -1 SD, brain weight < 0" =
+         dz("H21.33.008", "memory") < -1.5 & dz("H21.33.008", "language") < -1.5 & mtl_pred("H21.33.008") > 0 & dz("H21.33.008", "hippocampus") < -1 & dz("H21.33.008", "brain weight") < 0,
+       "H21.33.035: CASI > +2, brain weight < -0.5 SD, donor-wide NeuN factor > 0, MEC shared yield > 0" =
+         dz("H21.33.035", "CASI") > 2 & dz("H21.33.035", "brain weight") < -0.5 & dz("H21.33.035", "donor-wide factor") > 0 & dz("H21.33.035", "MEC shared yield") > 0,
+       "H21.33.034, H21.33.039 and H20.33.028 are A- and severely affected, with neuron-glia balance < -1 SD" =
+         all(D$severe[match(c("H21.33.034", "H21.33.039", "H20.33.028"), ids)]) & all(tier[match(c("H21.33.034", "H21.33.039", "H20.33.028"), ids)] == "A-") &
+         all(sapply(c("H21.33.034", "H21.33.039", "H20.33.028"), dz, r = "neuron-glia yield balance") < -1))
+```
+
+# 7. Observations
+
+```{r}
+#| label: observations
+obs <- tribble(
+  ~id, ~observation, ~directly_observed, ~biological_explanations, ~measurement_or_statistical_explanations, ~simple_next_investigation,
+  "O1", "Global PS is the regional mean",
+  "Global pTau PS = affine(mean of the donor's Local pTau PS), r > 0.998; a 'local | global' coefficient is a region-vs-rest contrast.",
+  "—", "A release construction; the 6- vs 9-region donors average over different region sets.",
+  "Report every regional pathology model with the leave-region-out reference beside the global one.",
+  "O2", "Neocortical, late-involved tau carries the cognitive association",
+  "At fixed MTL tau, neocortical tau goes with lower CASI, memory and executive level; MTL tau adds nothing at fixed neocortical tau. Holding the other regions fixed, DFC and V1C tau carry their own association. No supported memory-executive double dissociation; one executive-language difference of differences (one of three looks).",
+  "Neocortical spread is the cognitively consequential stage for every domain; MTL involvement saturates early.",
+  "MEC Local PS near ceiling; LEC not released; collinearity (r ~0.7); 3-year cognitive offset.",
+  "Two-compartment model on AT8 area and HIP subfield tau (CA1/Sub vs EC).",
+  "O3", "LATE is an independent, memory-selective exposure",
+  "LATE stage -> lower memory, not executive/language; unrelated to the tau axis; shared with hippocampal volume.",
+  "TDP-43 -> hippocampal atrophy -> memory.",
+  "Semi-quantitative staging; age correlation; NeuN+ density higher with LATE in regions LATE does not reach.",
+  "Hippocampal TDP-43 area vs subfield NeuN+ and nucleus density (density vs atrophy).",
+  "O4", "Hippocampal MG4 accompanies common cognition (selective biology x common cognition)",
+  "HIP MG4 -> lower common cognition, not contrasts; region-specific; tracks LATE, which attenuates it.",
+  "Microglial response to TDP-43; or hippocampal microglial activation with broad cognitive cost.",
+  "n ~ 30; selected from ~300 cells; model-based score.",
+  "LATE-stratified HIP MG4 vs cognition and TDP-43.",
+  "O5", "Vulnerability at matched exposure is donor-wide",
+  "NeuN+ density at a given local tau correlates across all regions (first component ~60%).",
+  "Donor-level neuronal reserve or susceptibility.",
+  "Donor-level NeuN staining/processing; shrinkage; the severe phenotype.",
+  "Separate NeuN+ density, nucleus density and NeuN area fraction per donor across regions (staining vs number).",
+  "O6", "'Selective' neuronal yield is a neuron-glia balance",
+  "Neuronal selective yield = neuron minus glial yield of the same libraries; co-varies across neuronal populations and regions.",
+  "Donor-wide neuronal transcriptional condition relative to glia.",
+  "Sort-gate and capture differences between NeuN+ and NeuN- nuclei; the severe phenotype.",
+  "Relate the balance to sort plan, NeuN+ fraction and nuclei per library within donors.",
+  "O7", "The severe phenotype: disproportionate biology, unresolved cognitive cost",
+  "Over-represented among A- donors (3 of 6) yet no consistent domain-level association at matched Global PS; carries part of every registered yield and representation result.",
+  "A terminal neuronal shutdown state, after the 3-year cognitive reference; or a vulnerability state not separable in 8 ACT donors.",
+  "Defined by sn-omics QC extremes; agonal state and tissue quality.",
+  "Agonal/tissue covariates and timing of cognitive decline in severe vs other donors.",
+  "O8", "Cellular measures connect to morphology, not to cognition",
+  "Anatomy-cellular cells are dense (one donor-wide NeuN-yield axis); cognition-cellular cells are at chance apart from the hippocampal subset.",
+  "Cellular condition reflects tissue state more than the cognitive network's function.",
+  "Shared NeuN dependency between histology and FANS; small hippocampal subset; terminal vs 3-year offset.",
+  "Re-ask the cognition questions with NeuN-independent cellular measures (glial and non-NeuN-sorted features).",
+  "O9", "Common cognition follows shared anatomy; selective cognition does not follow selective biology",
+  "Donor-wide volume goes with the common level; matched system-to-domain selective cells are null; regional biology, where it matters, relates to common cognition.",
+  "Cognitive reserve tied to overall brain size; domain profiles shaped by distributed rather than regional substrates.",
+  "Shrunken, low-variance contrasts; one-hemisphere MRI; few domain-specific selective profiles.",
+  "Use the released per-visit domain scores to build less-shrunken contrasts before re-testing matched pairs.",
+  "O10", "The registered AT8 x EC IT term rests on two donor groups",
+  "One donor-wide NeuN-low donor at zero pathology plus the severely affected subgroup at high AT8.",
+  "—", "Leverage and subgroup structure, not graded modification.",
+  "Inspect H21.33.019's NeuN slides and its nucleus density.")
+obs %>% show_table(caption = "Observations of Stages 10A-10B, each with competing explanations and the simplest distinguishing investigation.")
+```
+
+# 8. Proposed next investigations (Stage 10C)
+
+Ranked by how much each would change the interpretation, and by cost. None has been started.
+
+```{r}
+#| label: proposals
+props <- tribble(
+  ~priority, ~investigation, ~motivated_by, ~what_it_distinguishes, ~data, ~scale,
+  1, "Staining versus number: NeuN+ density, haematoxylin nucleus density and NeuN+ area fraction jointly, per donor across regions", "O5, O6, O10, H21.33.019",
+  "whether the donor-wide NeuN factor (and the registered NeuN results) is neuronal number or immunostaining/processing", "local QNP (+ slide inspection of a few donors)", "small",
+  2, "The severe phenotype: agonal/tissue covariates, timing of decline relative to the 3-year cognitive reference, and every notebook 10 result with severe status modelled explicitly", "O7, §2",
+  "terminal state vs vulnerability state vs QC artefact; which registered results survive", "local", "small",
+  3, "Regional tau beyond the mean: AT8 area per region (unsaturated), HIP subfield tau, and DFC/V1C reach as a staging variable in the cognitive model", "O1, O2",
+  "whether the late-involved neocortex carries the cognitive signal beyond Global PS, and whether memory follows CA1/Sub once the MEC ceiling is removed", "local QNP", "small",
+  4, "LATE / TDP-43 across scales: hippocampal TDP-43 area, subfield NeuN+ and nucleus density, volume, MG4 and memory within LATE strata", "O3, O4",
+  "a TDP-43 -> hippocampus -> memory chain vs a MG4-specific cognitive cost", "local", "small-moderate",
+  5, "Targeted molecular follow-up of the coherent cases (H21.33.027 vs H21.33.025): hippocampal and MEC supertype profiles, MG4 and neuron-glia balance", "§6",
+  "what distinguishes concordant memory vulnerability from memory reserve at comparable MTL tau", "local pseudobulk; nucleus-level only if approved", "moderate",
+  6, "Neuron-glia yield balance as its own quantity: within-donor relation to sort plan and NeuN+ fraction", "O6",
+  "biological neuronal condition vs FANS/capture effect", "local library audit", "small")
+props %>% show_table(caption = "Prioritized Stage 10C proposals (for review; not executed).")
+```
+
+# 9. Register of stated findings and exports
+
+```{r}
+#| label: exports
+RCLAIMS %>% show_table(caption = "Every empirical statement of this review, checked on each render.")
+stopifnot("every stated review finding holds" = all(RCLAIMS$holds))
+snap_after <- snap_check()
+stopifnot("the registered notebook 10 files are unchanged after this review ran" = all(snap_after$unchanged))
+write_csv(manifest, file.path(RP$out_dir, "review_input_manifest.csv"))
+write_csv(v_at8 %>% select(variant, n, estimate, se, lo, hi, p, std_estimate), file.path(RP$out_dir, "verification_at8_product_term.csv"))
+write_csv(infl, file.path(RP$out_dir, "verification_at8_influence.csv"))
+write_csv(v_sel, file.path(RP$out_dir, "verification_selective_yield.csv"))
+write_csv(v_mtg, file.path(RP$out_dir, "verification_mtg_specialization.csv"))
+write_csv(v_hier, file.path(RP$out_dir, "verification_sampling_hierarchy.csv"))
+write_csv(v_rep %>% select(-perf), file.path(RP$out_dir, "verification_representation.csv"))
+write_csv(v_summary, file.path(RP$out_dir, "verification_summary.csv"))
+write_csv(P_all, file.path(RP$out_dir, "integrated_donor_profiles_long.csv.gz"))
+write_csv(cpl$donors, file.path(RP$out_dir, "global_local_coupling.csv"))
+write_csv(tibble(donor_id = ids, as_tibble(RG$LP, .name_repair = ~ paste0("local_ptau_", .x)), as_tibble(RG$LRO, .name_repair = ~ paste0("rest_mean_", .x)),
+                 as_tibble(EXL, .name_repair = ~ paste0("excess_vs_rest_", .x)), as_tibble(RG$EXG, .name_repair = ~ paste0("excess_vs_global_", .x)),
+                 mtl_tau = MTLt, neocortical_tau = NEOt), file.path(RP$out_dir, "regional_pathology_references.csv"))
+write_csv(lg, file.path(RP$out_dir, "local_term_two_references.csv"))
+write_csv(tc, file.path(RP$out_dir, "two_compartment_tau_cognition.csv"))
+write_csv(bind_rows(dis_tau %>% mutate(modality = "tau"), dis_bio), file.path(RP$out_dir, "functional_anatomical_dissociations.csv"))
+write_csv(late_all, file.path(RP$out_dir, "late_cross_scale.csv"))
+write_csv(rel3, file.path(RP$out_dir, "three_relationships_partial_correlations.csv"))
+write_csv(quad, file.path(RP$out_dir, "shared_selective_quadrants.csv"))
+write_csv(mg4_tab, file.path(RP$out_dir, "hippocampal_mg4.csv"))
+write_csv(cases, file.path(RP$out_dir, "informative_donors.csv"))
+write_csv(obs, file.path(RP$out_dir, "observations.csv"))
+write_csv(props, file.path(RP$out_dir, "proposed_next_investigations.csv"))
+write_csv(RCLAIMS, file.path(RP$tab_dir, "nb10r_stated_findings.csv"))
+jsonlite::write_json(list(document = "R/notebooks/10r_seaad_cellular_review.qmd", stage = "10A verification + 10B discovery (not registered)",
+                          registered_snapshot = "results/frozen/nb10_registered_20261207", registry = "results/frozen/nb10_hypothesis_registry_20261205.txt",
+                          seed = CR_SEED, rendered = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), r_version = R.version.string,
+                          inputs_md5 = as.list(setNames(manifest$md5, manifest$file))), file.path(RP$out_dir, "review_provenance.json"), auto_unbox = TRUE, pretty = TRUE)
+tibble(file = list.files(RP$out_dir)) %>% show_table(caption = sprintf("Exports in %s.", str_remove(RP$out_dir, paste0(PROJECT_ROOT, "/"))))
+```
