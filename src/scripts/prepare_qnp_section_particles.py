@@ -282,23 +282,13 @@ def particle_qc_figure(out_dir: Path, slides: dict[str, Path], bin_tag: str, pat
     plt.close(fig)
 
 
-def main() -> None:
-    args = parse_args()
-    config = load_config(args.config)
-    job = resolve_qnp_job(config, args.job)
+def run_particles(config, job, *, stains=None, overwrite=False, no_binned_figures=False):
     qc_dir = resolve_path(config, job["qc_dir"])
     out_dir = resolve_path(config, job["particle_dir"])
-    qc_dir.mkdir(parents=True, exist_ok=True)
-
-    if args.stage == "inventory":
-        inventory = run_inventory(config, job, qc_dir)
-        print(json.dumps(inventory["readiness"], indent=2))
-        return
-
     if not (qc_dir / "inventory.json").exists():
         raise SystemExit("Run --stage inventory first.")
     slides = slide_paths(config, job)
-    selected = {s: p for s, p in slides.items() if not args.stain or s in [x.upper() for x in args.stain]}
+    selected = {s: p for s, p in slides.items() if not stains or s in [x.upper() for x in stains]}
     out_dir.mkdir(parents=True, exist_ok=True)
     api = load_xmodmap(config)
     writers = (lambda points, arrays, names, filename: write_vtk_xyz(api, points, arrays, names, filename),
@@ -306,18 +296,34 @@ def main() -> None:
     summary_file = qc_dir / "particles_summary.json"
     summaries = json.loads(summary_file.read_text()) if summary_file.exists() else {}
     for stain, path in selected.items():
-        if (out_dir / f"{path.stem}_maps_32um.npz").exists() and not args.overwrite and stain in summaries:
+        if (out_dir / f"{path.stem}_maps_32um.npz").exists() and not overwrite and stain in summaries:
             print(f"exists, skipped: {stain}")
             continue
         summaries[stain] = process_slide(config, job, stain, path, out_dir, writers)
         print(json.dumps({k: summaries[stain][k] for k in ("stain", "particles")}), flush=True)
     summary_file.write_text(json.dumps(summaries, indent=2) + "\n", encoding="utf-8")
     finished = {s: p for s, p in slides.items() if (out_dir / f"{p.stem}_maps_32um.npz").exists()}
-    for bin_mm in ([] if args.no_binned_figures else job["bins_mm"]):
+    for bin_mm in ([] if no_binned_figures else job["bins_mm"]):
         tag = f"{int(round(bin_mm * 1000))}um"
         particle_qc_figure(out_dir, finished, tag, qc_dir / f"particles_{tag}.png")
     print(f"Wrote particles to {out_dir} and QC to {qc_dir}")
 
+
+
+def main() -> None:
+    args = parse_args()
+    config = load_config(args.config)
+    job = resolve_qnp_job(config, args.job)
+    qc_dir = resolve_path(config, job["qc_dir"])
+    qc_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.stage == "inventory":
+        inventory = run_inventory(config, job, qc_dir)
+        print(json.dumps(inventory["readiness"], indent=2))
+        return
+
+    run_particles(config, job, stains=args.stain, overwrite=args.overwrite,
+                  no_binned_figures=args.no_binned_figures)
 
 if __name__ == "__main__":
     main()

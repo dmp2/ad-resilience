@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Run equivalent regional QNP stages in a dedicated writable run directory."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import yaml
+
+from config_setup.project_config import load_config, project_root, resolve_path
+from config_setup.qnp_jobs import deep_merge, resolve_qnp_job
+from section_mapping.regional_records import file_sha256, open_run, resolve_specimen, write_json
+
+PROJECT = Path(__file__).resolve().parents[2]
+ROUTINE_STAGES = ("prepare", "particles", "align", "locate")
+
+
+def mtg_job(config, specimen, run):
+    """Keep the legacy MTG input policy and replace its artifact destinations."""
+    job_id = specimen["legacy_job"]
+    legacy = config.get("qnp_section_inputs", {}).get(job_id, {})
+    inputs = specimen.get("input", {})
+    block = deep_merge(legacy, inputs)
+    if "stains" in inputs:
+        block["stains"] = inputs["stains"]
+    block["donor"] = specimen["donor"]
+    block["region"] = specimen["acquisition_region"]
+    destinations = {
+        "particle_dir": str(run / "particles"),
+        "qc_dir": str(run / "qc"),
+        "alignment": {"output_dir": str(run / "alignment")},
+        "atlas_scan": {
+            "output_dir": str(run / "atlas_scan"),
+            "export": {"stacking_dir": str(run / "registration_inputs")},
+            "stacking": {
+                "output_dir": str(run / "localization"),
+                "compressed_dir": str(run / "compressed"),
+            },
+        },
+    }
+    configured = {**config, "qnp_section_inputs": {job_id: deep_merge(block, destinations)}}
+    return resolve_qnp_job(configured, job_id)
+
+
+def run_mtg(config, specimen, run, stage, review):
+    from prepare_qnp_section_particles import run_inventory, run_particles
+
+    job = mtg_job(config, specimen, run)
+    if stage == "prepare":
+        qc = Path(job["qc_dir"])
+        qc.mkdir(parents=True, exist_ok=True)
+        run_inventory(config, job, qc)
+    elif stage == "particles":
+        run_particles(config, job)
+    elif stage == "align":
+        from align_qnp_multistain import run_alignment
+
+        run_alignment(config, job)
+    else:
+        from qnp_regional_mtg import run_mapping
+
+        run_mapping(config, specimen, run, job, stage, review)
+
+
+def run_hippocampus(config, specimen, run, stage, review):
+    if stage not in {"prepare", "particles"}:
+        from qnp_regional_hippocampus import alignment, run_mapping
+
+        if stage == "align":
+            alignment(specimen, run)
+        else:
+            run_mapping(config, specimen, run, stage, review)
+        return
+
+    from prepare_qnp_hippocampus import inventory, process_slide
+    from reconcile_qnp_hippocampus import sections
+
+    crops = run / "crops"
+    if stage == "particles":
+        manifests = json.loads((crops / "section_manifest.json").read_text())
+        identifiers = {crop["id"] for slide in manifests for crop in slide["crops"]
+                       if crop["hemisphere"] == specimen["hemisphere"]}
+        if not identifiers:
+            raise ValueError(f"No verified {specimen['hemisphere']} crops are ready for particle construction")
+        sections(specimen["device"], identifiers, derivatives=crops, output=run / "particles")
+        return
+
+    region = specimen["acquisition_region"]
+    objects = inventory(donors=(specimen["donor"],), region=region, project=project_root(config))
+    write_json(run / "qc" / "inventory.json", objects)
+    stems = set(specimen["slides"].values())
+    slides = {Path(row["local_path"]).stem: Path(row["local_path"]) for row in objects
+              if row["key"].endswith(".svs") and Path(row["local_path"]).stem in stems}
+    missing = stems - slides.keys()
+    if missing:
+        raise ValueError(f"Slides missing from the acquisition manifest: {sorted(missing)}")
+    prep = yaml.safe_load(resolve_path(config, specimen["preparation_config"]).read_text())
+    settings = deep_merge(config["qnp_section_defaults"], prep)
+    settings = deep_merge(settings, specimen.get("input", {}))
+    records = []
+    for stem, path in slides.items():
+        vectors = [Path(row["local_path"]) for row in objects if row["key"].split("/")[2] == stem
+                   and row["key"].endswith(".annotations")]
+        missing_files = [str(p) for p in [path, *vectors] if not p.is_file()]
+        if missing_files:
+            raise FileNotFoundError(f"Acquire the following raw files before preparation: {missing_files}")
+        records.append(process_slide(path, vectors, settings, derivatives=crops,
+                                     qc=run / "qc", region=region))
+    write_json(crops / "section_manifest.json", records)
+    from qnp_hippocampus_atlas import prepare_atlas
+
+    prepare_atlas(config, specimen, run)
+
+
+def retain_reference(specimen, run, review):
+    if specimen["adapter"] == "mtg":
+        mapping = run / "reference_based" / "consolidation.json"
+    else:
+        case = f"{specimen['donor']}_{specimen['hemisphere']}"
+        mapping = run / "localization" / case / "consolidation.json"
+    if review.get("mapping_sha256") != file_sha256(mapping):
+        raise ValueError("Retaining a reference requires the current consolidation SHA-256")
+    if json.loads(mapping.read_text())["status"] != "reference_based":
+        raise ValueError("Only an existing reference mapping can be retained")
+    write_json(run / "retained_reference.json", {"mapping": str(mapping), "review": review})
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=PROJECT / "configs/qnp_regions.yaml")
+    parser.add_argument("--job", required=True)
+    parser.add_argument("--stage", choices=("prepare", "particles", "align", "locate", "fit", "compose", "qc", "run"), required=True)
+    parser.add_argument("--start-at", choices=ROUTINE_STAGES, default="prepare",
+                        help="First compatible stage for --stage run")
+    parser.add_argument("--review", type=Path, help="Anatomical review JSON, separate from configuration")
+    parser.add_argument("--run-dir", type=Path, required=True)
+    args = parser.parse_args(argv)
+    if args.stage in {"fit", "compose"} and args.review is None:
+        parser.error(f"--stage {args.stage} requires --review")
+    if args.review and args.stage not in {"locate", "fit", "compose"}:
+        parser.error("--review applies to locate, fit or compose")
+    try:
+        mapping = yaml.safe_load(args.config.read_text())
+        specimen = resolve_specimen(mapping, args.job)
+        review = json.loads(args.review.read_text()) if args.review else None
+        if args.review and (not isinstance(review, dict) or not review.get("decision")):
+            raise ValueError("Review JSON requires a decision")
+        if review and args.stage == "locate" and specimen["adapter"] != "hippocampus":
+            raise ValueError("MTG reviews are used during fit or compose")
+        if review and review["decision"] == "withhold" and not str(review.get("reason") or "").strip():
+            raise ValueError("Withholding a placement requires an anatomical reason")
+        project_config = Path(specimen["project_config"])
+        if not project_config.is_absolute():
+            project_config = args.config.resolve().parent / project_config
+        config = load_config(project_config)
+        inputs = [project_config.resolve()]
+        inputs.extend(resolve_path(config, specimen[key]) for key in ("preparation_config", "fitting_config")
+                      if key in specimen)
+        signatures = {str(path): file_sha256(path) for path in inputs}
+        identity = {**specimen, "config_sha256": signatures}
+        fine_regions = specimen.get("input", {}).get("atlas_scan", {}).get("fine_regions")
+        if fine_regions:
+            identity["ordered_atlas_regions"] = list(fine_regions)
+        run = open_run(args.run_dir, identity)
+        runners = {"mtg": run_mtg, "hippocampus": run_hippocampus}
+        runner = runners[specimen["adapter"]]
+        stages = (ROUTINE_STAGES[ROUTINE_STAGES.index(args.start_at):]
+                  if args.stage == "run" else (args.stage,))
+        for stage in stages:
+            if stage == "compose" and review["decision"] == "retain":
+                retain_reference(specimen, run, review)
+            else:
+                runner(config, specimen, run, stage, review)
+        if args.stage in {"run", "locate"}:
+            print("Review localization QC before selecting a candidate or setting calibration.")
+    except (KeyError, ValueError, FileNotFoundError) as error:
+        parser.exit(2, f"{error}\n")
+
+
+if __name__ == "__main__":
+    main()

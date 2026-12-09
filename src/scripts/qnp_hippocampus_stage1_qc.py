@@ -51,8 +51,8 @@ def loaded(path):
         return dict(data)
 
 
-def section_inputs(identifier):
-    product = OUTPUT / "sections" / identifier
+def section_inputs(identifier, *, particles=OUTPUT):
+    product = particles / "sections" / identifier
     native = loaded(product / "native_features.npz")
     crop = json.loads(str(native["source_crop_manifest"]))
     with Image.open(str(native["source_crop"])) as image:

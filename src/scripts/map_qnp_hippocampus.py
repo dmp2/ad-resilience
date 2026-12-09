@@ -25,20 +25,26 @@ HALO_FORMATION = ("CA1", "CA2", "CA3", "CA4", "DG", "SB")
 
 
 class MappingJob:
-    def __init__(self, donor, side, *, reuse_restricted=False):
+    def __init__(self, donor, side, *, reuse_restricted=False, block="A12",
+                 derivatives=DERIVATIVES, particles=STAGE1, output_root=ROOT, qc_root=QC,
+                 config=None, settings=None, atlas_cfg=None, context=None, atlas_root=None,
+                 slide_stems=None):
         self.donor, self.side = donor, side
+        self.block, self.derivatives, self.particles = block, derivatives, particles
+        self.slide_stems = slide_stems or {}
         self.name = f"{donor}_{side}"
-        self.output = ROOT / self.name
-        self.qc = QC / self.name
+        self.output = output_root / self.name
+        self.qc = qc_root / self.name
         if not reuse_restricted:
             self.output.mkdir(parents=True, exist_ok=True)
             self.qc.mkdir(parents=True, exist_ok=True)
-        self.config = load_config("configs/project_config.yaml")
-        self.settings = yaml.safe_load(Path("configs/qnp_hippocampus_stage2.yaml").read_text())
+        self.config = config if config is not None else load_config("configs/project_config.yaml")
+        self.settings = settings if settings is not None else yaml.safe_load(Path("configs/qnp_hippocampus_stage2.yaml").read_text())
         self.model = self.config["registrations"][self.settings["model_from_registration"]]["model"]
         self.search = self.config["qnp_section_defaults"]["atlas_scan"]["stacking"]["search"]
-        self.atlas_cfg = yaml.safe_load(Path("configs/qnp_hippocampus.yaml").read_text())["atlas"]
-        atlas = DERIVATIVES / "atlas" / "brodmann"
+        self.atlas_cfg = (atlas_cfg if atlas_cfg is not None else
+                          yaml.safe_load(Path("configs/qnp_hippocampus.yaml").read_text())["atlas"])
+        atlas = (atlas_root if atlas_root is not None else derivatives / "atlas") / "brodmann"
         image = nib.load(atlas / "canonical_labels.nii.gz")
         self.labels = np.asanyarray(image.dataobj)
         self.affine = image.affine
@@ -50,7 +56,7 @@ class MappingJob:
         self.codes = {int(i): meta["name"] or f"code {i}" for i, meta in info["canonical_codes"].items()}
         self.hip = self.atlas_cfg["hippocampus_codes"]
         self.ec = self.atlas_cfg["entorhinal_codes"]
-        self.context = donor in self.settings["context_donors"]
+        self.context = donor in self.settings["context_donors"] if context is None else context
         if reuse_restricted:
             regional = nib.load(self.output / "restricted_brodmann.nii.gz")
             if regional.shape != self.labels.shape or not np.allclose(regional.affine, self.affine):
@@ -88,9 +94,17 @@ class MappingJob:
                    "canonical_codes": {int(code): self.codes[int(code)] for code in present}})
         return values
 
+    def slide_stem(self, stain):
+        return self.slide_stems.get(stain, f"{self.donor}-{self.block}-{stain}")
+
+    def crop_id(self, stain):
+        return f"{self.slide_stem(stain)}_{self.side}"
+
+    def crop_path(self, stain):
+        return self.derivatives / self.donor / self.slide_stem(stain) / self.crop_id(stain)
+
     def section(self, stain, family="appearance", h=.5):
-        identity = f"{self.donor}-A12-{stain}_{self.side}"
-        return loaded(STAGE1 / "sections" / identity / family / f"joint_{h:g}mm.npz")
+        return loaded(self.particles / "sections" / self.crop_id(stain) / family / f"joint_{h:g}mm.npz")
 
     def plane(self, y, compressed=False):
         y_index = self.plane_index(y)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import nibabel as nib
@@ -18,7 +19,7 @@ from qnp_hippocampus_atlas import label_palette
 from qnp_hippocampus_rigid import apply, matrix, prepare_pair
 from qnp_hippocampus_stage1_qc import APPEARANCE_COLORS, discs, loaded, mixtures, scale_bar, section_inputs
 from qnp_hippocampus_xiv_stage2 import NativeFit, world
-from reconcile_qnp_hippocampus import OUTPUT as STAGE1
+from section_mapping.regional_records import relative_affine
 from section_mapping.alignment import Similarity2D
 
 
@@ -76,8 +77,8 @@ class AtlasFigures:
         report = json.loads((folder / "fit.json").read_text())
         a = loaded(folder / "mappings.npz")
         y = report["y_mm"]
-        identifier = f"{self.job.donor}-A12-{stain}_{self.job.side}"
-        _native, crop, rgb, historic = section_inputs(identifier)
+        identifier = self.job.crop_id(stain)
+        _native, crop, rgb, historic = section_inputs(identifier, particles=self.job.particles)
         step = 3
         px = np.asarray(crop["pixel_size_mm_rc"]) * step
         rgb = rgb[::step, ::step]
@@ -219,12 +220,12 @@ def outline_poses(job):
     if out.exists():
         return json.loads(out.read_text())
     if job.name == "H20.33.034_L":
-        file = STAGE1 / "rigid_H20.33.034_L" / "pilot.json"
+        file = job.particles / "rigid_H20.33.034_L" / "pilot.json"
         raw = json.loads(file.read_text())["stains"]
         poses = {s: r["pose"] if s == "NEUN" else r["initial"]["pose"] for s, r in raw.items()}
         result = {"source": str(file), "stain_to_neun_crop_mm": poses}
     else:
-        stem = lambda s: STAGE1 / "sections" / f"{job.donor}-A12-{s}_{job.side}"
+        stem = lambda s: job.particles / "sections" / job.crop_id(s)
         scores, poses = {}, {"NEUN": np.eye(3).tolist()}
         for stain in STAINS[1:]:
             score, pose = prepare_pair(stem(stain), stem("NEUN"), "tissue", [2., 1., .5])
@@ -236,7 +237,7 @@ def outline_poses(job):
 
 
 def consolidate(job, review, *, full_section=None, draw=True):
-    decision = json.loads(review.read_text()) if review else {}
+    decision = json.loads(review.read_text()) if isinstance(review, Path) else review or {}
     if not decision.get("reference"):
         write_json(job.output / "consolidation.json", {"status": "withheld", **decision})
         write_graph(job)
@@ -259,8 +260,8 @@ def consolidate(job, review, *, full_section=None, draw=True):
     dest = job.output / "reference_based"
     dest.mkdir(exist_ok=True)
     summaries = {}
-    for passenger in STAINS:
-        transform = np.linalg.inv(poses[stain]) @ poses[passenger]
+    for passenger in getattr(job, "all_stains", STAINS):
+        transform = relative_affine(poses[passenger], poses[stain])
         apply_map = lambda xy: inverter(apply(xy, transform))
         section = job.section(passenger) if full_section is None else full_section(passenger)
         xy = section["X"][:, :2]
@@ -312,13 +313,15 @@ def consolidate(job, review, *, full_section=None, draw=True):
 
 
 def write_graph(job):
-    base = json.loads((STAGE1 / "transform_graph.json").read_text())
+    base = getattr(job, "input_graph", None)
+    if base is None:
+        base = json.loads((job.particles / "transform_graph.json").read_text())
     through = {k for k in base["nodes"] if job.donor in k and (k.endswith(f"_{job.side}") or k.startswith(("qnp_wsi_px:", "qnp_halo_px:")))}
     nodes = {k: v for k, v in base["nodes"].items() if k in through}
     nodes["mni_icbm2009b_symmetric"] = "AHRAv2 Brodmann, MNI RAS mm"
     edges = [e for e in base["edges"] if e["from"] in nodes and e["to"] in nodes]
-    for stain in STAINS:
-        local = f"qnp_crop_mm:{job.donor}-A12-{stain}_{job.side}"
+    for stain in getattr(job, "all_stains", STAINS):
+        local = f"qnp_crop_mm:{job.crop_id(stain)}"
         for folder, result in fits(job, stain):
             plane = f"brodmann_coronal_mni_y:{result['y_mm']:g}"
             if plane not in nodes:
@@ -337,7 +340,7 @@ def write_graph(job):
         reference_type = ("outline rigid composition and fixed-scale scan pose" if "scan_pose" in data
                           else "outline rigid composition and reference inverse flow")
         for stain, result in data.get("stains", {}).items():
-            local = f"qnp_crop_mm:{job.donor}-A12-{stain}_{job.side}"
+            local = f"qnp_crop_mm:{job.crop_id(stain)}"
             edges.append({"from": local, "to": "mni_icbm2009b_symmetric", "status": "provisional reference based",
                           "type": reference_type, "reference": data["reference"],
                           "matrix_to_reference_crop_mm": result["matrix_3x3"], "record": str(conso)})

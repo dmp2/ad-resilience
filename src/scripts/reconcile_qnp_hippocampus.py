@@ -104,8 +104,8 @@ def joint(X, nu, output, meta, device, scales=SCALES):
               f"{history[0]:.5g} -> {history[-1]:.5g}, {seconds:.2f} s", flush=True)
 
 
-def sections(device, subset):
-    records = json.loads((DERIVATIVES / "section_manifest.json").read_text())
+def sections(device, subset, *, derivatives=DERIVATIVES, output=OUTPUT):
+    records = json.loads((derivatives / "section_manifest.json").read_text())
     crops = [(record, crop) for record in records for crop in record["crops"] if crop["hemisphere"]]
     crops.sort(key=lambda pair: (not (pair[1]["id"].startswith(PILOT_PREFIX) and pair[1]["hemisphere"] == "L"),
                                  pair[0]["stain"] != "NEUN", pair[1]["id"]))
@@ -113,8 +113,8 @@ def sections(device, subset):
         identifier = crop["id"]
         if subset and identifier not in subset:
             continue
-        source = DERIVATIVES / record["donor"] / record["public_section_identifier"]
-        destination = OUTPUT / "sections" / identifier
+        source = derivatives / record["donor"] / record["public_section_identifier"]
+        destination = output / "sections" / identifier
         destination.mkdir(parents=True, exist_ok=True)
         with np.load(source / f"{identifier}_maps.npz") as maps:
             tissue, annotations, names = maps["mask"], maps["annotation_masks"], list(maps["annotation_names"])

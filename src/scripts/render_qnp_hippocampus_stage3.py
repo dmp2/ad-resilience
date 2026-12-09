@@ -165,11 +165,12 @@ def principal(atlas, brain, regions, stain, directory, label, output, scan=None)
         depth = fit["y_mm"]
         inverse = NativeFit(job).load_inverse(directory)
         selected = set(fit["source_label_ids"])
-    native, crop, rgb, historical = section_inputs(f"{job.donor}-A12-{stain}_{job.side}")
+    native, crop, rgb, historical = section_inputs(job.crop_id(stain), particles=job.particles)
     step = max(1, int(max(rgb.shape[:2]) / 750))
     native_rgb = rgb[::step, ::step]
     px = np.asarray(crop["pixel_size_mm_rc"])
-    rings = read((directory if not scan else directory / stain) / "mapped_halo.json")
+    halo_path = (directory if not scan else directory / stain) / "mapped_halo.json"
+    rings = read(halo_path) if halo_path.exists() else {}
     rings, discrepancy = transform_rings(rings, inverse, depth)
     images, scales = [], []
     for local, view in ((False, "Oblique"), (True, "Oblique"), (True, "Oblique lateral")):
@@ -232,8 +233,8 @@ def multistain(job, brain, regions, root, kind, output, crops):
         if mode.startswith("Common") and con["status"] != "reference_based":
             continue
         layers = []
-        for stain in STAINS:
-            crop = crops[f"{job.donor}-A12-{stain}_{job.side}"]
+        for stain in getattr(job, "all_stains", STAINS):
+            crop = crops[job.crop_id(stain)]
             r0, r1, c0, c1 = crop["crop_level_bounds_rc_half_open"]
             border = crop_perimeter((r1 - r0, c1 - c0), crop["pixel_size_mm_rc"])
             if mode.startswith("Common"):
@@ -241,6 +242,17 @@ def multistain(job, brain, regions, root, kind, output, crops):
                 points = a["mapped_mni_xyz_mm"]
                 border = world(reference_inverse(apply(border, a["crop_to_reference_crop_mm"])), con["reference_y_mm"])
             else:
+                if kind == "routine":
+                    profile = root / stain / "independent.json"
+                    if not profile.exists():
+                        continue
+                    row = read(profile)["modes"]["independent"]["best"]
+                    depth = row["y_mm"]
+                    inverse = Similarity2D.from_dict(row["pose"]).section_to_moving
+                    particles = MappingJob.section(job, stain)
+                    points = world(inverse(particles["X"][:, :2]), depth)
+                    layers.append((stain, points, world(inverse(border), depth)))
+                    continue
                 profiles = sorted((root / stain).glob("matched_rigid*/fit.json"))
                 if profiles:
                     prior = con.get("reference_y_mm")
@@ -275,7 +287,7 @@ def multistain(job, brain, regions, root, kind, output, crops):
         for ax, (mode, layers) in zip(axes[row], panels):
             plot = scene(job, brain, regions, True, view)
             for stain, points, border in layers:
-                color = STAIN_COLORS[stain]
+                color = STAIN_COLORS.get(stain, "#555555")
                 plot.add_points(points, color=color, point_size=4, opacity=.57)
                 draw_image_border(plot, border, color=color)
             span = plot.camera.parallel_scale * 2
@@ -290,8 +302,10 @@ def multistain(job, brain, regions, root, kind, output, crops):
             ax.set_title(title, fontsize=10)
             ax.set_axis_off()
             scale_note(ax, img, 10, span)
-    fig.legend(handles=[plt.Line2D([], [], color=c, linewidth=IMAGE_BORDER_WIDTH, label=s)
-                        for s, c in STAIN_COLORS.items()],
+    visible = {stain for _, layers in panels for stain, _, _ in layers}
+    fig.legend(handles=[plt.Line2D([], [], color=STAIN_COLORS.get(stain, "#555555"),
+                                     linewidth=IMAGE_BORDER_WIDTH, label=stain)
+                        for stain in getattr(job, "all_stains", STAINS) if stain in visible],
                title="Stain particles and their image borders", loc="outside lower center", ncol=6, frameon=False)
     save_figure(fig, output / f"{job.name}_{kind}_multistain.png")
 
@@ -320,6 +334,15 @@ def medial_temporal_surfaces(atlas):
     return regions
 
 
+def brain_envelope(job):
+    full = nib.load(job.atlas_cfg["brodmann"])
+    grid = np.asanyarray(full.dataobj)[::4, ::4, ::4] > 0
+    envelope = ndi.binary_fill_holes(ndi.binary_closing(grid, iterations=2))
+    display_affine = full.affine.copy()
+    display_affine[:3, :3] *= 4
+    return surface(envelope, display_affine).smooth(n_iter=25, relaxation_factor=.18).decimate(.35)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=OUTPUT / "3d")
@@ -336,12 +359,7 @@ def main():
         job = MappingJob(donor, side, reuse_restricted=True)
         atlas = ReviewAtlas(job)
         if brain is None:
-            full = nib.load(job.atlas_cfg["brodmann"])
-            grid = np.asanyarray(full.dataobj)[::4, ::4, ::4] > 0
-            envelope = ndi.binary_fill_holes(ndi.binary_closing(grid, iterations=2))
-            display_affine = full.affine.copy()
-            display_affine[:3, :3] *= 4
-            brain = surface(envelope, display_affine).smooth(n_iter=25, relaxation_factor=.18).decimate(.35)
+            brain = brain_envelope(job)
         regions = medial_temporal_surfaces(atlas)
         initial = job.output / stain / f"supervised_full_y{y:+06.1f}"
         fits = [(stain, initial, "Stage 2 similarity")]

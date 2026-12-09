@@ -1154,14 +1154,16 @@ def run_export_stacking(ctx: StackContext, section: str, candidate: str | None) 
 # Main
 # --------------------------------------------------------------------------------------
 
-def run_stack(ctx: StackContext, args) -> None:
+def run_stack(ctx: StackContext, args, *, resume=False) -> None:
     """Every stacking stage in order; existing compressed archives are kept."""
 
     run_roles(ctx)
     run_compress(ctx, args.overwrite)
-    run_slabs(ctx)
+    if not resume or not (ctx.out / "slabs.json").is_file():
+        run_slabs(ctx)
     for level in ctx.levels:
-        run_profile(ctx, level, args.families or bool(ctx.cfg.get("families", False)))
+        if not resume or not all((ctx.out / f"profile_{level}.{ext}").is_file() for ext in ("csv", "json")):
+            run_profile(ctx, level, args.families or bool(ctx.cfg.get("families", False)))
     run_passengers(ctx)
     run_report(ctx)
 

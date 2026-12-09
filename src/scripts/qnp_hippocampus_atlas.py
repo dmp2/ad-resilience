@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import yaml
 
 import matplotlib.pyplot as plt
 import nibabel as nib
@@ -14,6 +15,7 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from PIL import Image
 from scipy import ndimage as ndi
 
+from config_setup.project_config import resolve_path
 from prepare_qnp_hippocampus import COLORS, SUBFIELDS, image_plot, legend, overlay, particle_plot, save_figure, write_json
 from preprocess.qnp_hippocampus import crop_transform, halo_polygons, rasterize
 from preprocess.qnp_particles import read_slide
@@ -365,3 +367,22 @@ def section_overlay(ax, stem):
         px = json.loads(str(archive["meta_json"]))["pixel_size_mm_rc"]
     with Image.open(stem.parent / f"{stem.name}.png") as image:
         overlay(ax, np.asarray(image), masks, px, step=3)
+
+
+def atlas_inputs(config, specimen, run):
+    root = resolve_path(config, specimen["atlas_root"]) if "atlas_root" in specimen else run / "atlas"
+    config_path = resolve_path(config, specimen["preparation_config"])
+    settings = yaml.safe_load(config_path.read_text())["atlas"]
+    for key in ("brodmann", "gyral", "terminology"):
+        settings[key] = str(resolve_path(config, settings[key]))
+    return root, settings
+
+
+def prepare_atlas(config, specimen, run):
+    root, atlas = atlas_inputs(config, specimen, run)
+    required = [root / "brodmann" / name for name in ("canonical_labels.nii.gz", "manifest.json")]
+    if all(path.is_file() for path in required):
+        return
+    if "atlas_root" in specimen:
+        raise FileNotFoundError(f"Configured atlas cache is incomplete: {root}")
+    build_atlas(root, run / "qc" / "atlas", atlas)

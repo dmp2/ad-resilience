@@ -1315,8 +1315,11 @@ def summarize(output_root: Path) -> None:
 def main() -> None:
     args = parse_args()
     config = load_config(args.config)
-    record = _registration_record(config, args.registration)
-    record["_name"] = args.registration
+    run_registration(config, _registration_record(config, args.registration), args)
+
+
+def run_registration(config, record, args):
+    record = {**record, "_name": args.registration}
     model = dict(record["model"])
 
     seed = int(model.get("seed", 0))
