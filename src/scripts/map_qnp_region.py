@@ -11,7 +11,7 @@ import yaml
 
 from config_setup.project_config import load_config, project_root, resolve_path
 from config_setup.qnp_jobs import deep_merge, resolve_qnp_job
-from section_mapping.regional_records import file_sha256, open_run, resolve_specimen, write_json
+from section_mapping.regional_records import file_sha256, open_run, regional_run_graph, resolve_specimen, write_json
 
 PROJECT = Path(__file__).resolve().parents[2]
 ROUTINE_STAGES = ("prepare", "particles", "align", "locate")
@@ -127,11 +127,21 @@ def retain_reference(specimen, run, review):
     write_json(run / "retained_reference.json", {"mapping": str(mapping), "review": review})
 
 
+def write_graph(run):
+    """Realized transformation graph of the run's saved records; nothing is recomputed."""
+    from section_mapping.transform_graph import check, normalize
+
+    graph = check(normalize(regional_run_graph(run)))
+    write_json(run / "transform_graph.json", graph)
+    print(f"{len(graph['nodes'])} spaces, {len(graph['edges'])} transforms -> {run / 'transform_graph.json'}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=PROJECT / "configs/qnp_regions.yaml")
     parser.add_argument("--job", required=True)
-    parser.add_argument("--stage", choices=("prepare", "particles", "align", "locate", "fit", "compose", "qc", "run"), required=True)
+    parser.add_argument("--stage", choices=("prepare", "particles", "align", "locate", "fit", "compose", "qc", "graph", "run"),
+                        required=True, help="graph: write the run's realized transformation graph from its saved records")
     parser.add_argument("--start-at", choices=ROUTINE_STAGES, default="prepare",
                         help="First compatible stage for --stage run")
     parser.add_argument("--review", type=Path, help="Anatomical review JSON, separate from configuration")
@@ -169,7 +179,9 @@ def main(argv=None):
         stages = (ROUTINE_STAGES[ROUTINE_STAGES.index(args.start_at):]
                   if args.stage == "run" else (args.stage,))
         for stage in stages:
-            if stage == "compose" and review["decision"] == "retain":
+            if stage == "graph":
+                write_graph(run)
+            elif stage == "compose" and review["decision"] == "retain":
                 retain_reference(specimen, run, review)
             else:
                 runner(config, specimen, run, stage, review)

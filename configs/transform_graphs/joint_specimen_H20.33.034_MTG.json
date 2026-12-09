@@ -1,0 +1,307 @@
+{
+  "format": "ad-resilience.transform_graph/1",
+  "description": "C. Joint specimen localization: F_i = Phi o E_zi o g_i with one Phi estimated from several sections.",
+  "acquisition": "acquisition_H20.33.034_MTG.json",
+  "nodes": {
+    "qnp_slide_mm:H20.33.034-A07-NEUN": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A07-NEUN",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-LFB": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-LFB",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-AT": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-AT",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-ASYN": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-ASYN",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-GFAP": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-GFAP",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_slide_mm:H20.33.034-A7-I6": {
+      "kind": "slide_2d",
+      "dim": 2,
+      "units": "mm",
+      "section": "section:H20.33.034-A7-I6",
+      "description": "slide mm of one QNP slide (x right, y down)"
+    },
+    "qnp_local_mm:H20.33.034-A07-NEUN": {
+      "kind": "section_common_2d",
+      "dim": 2,
+      "units": "mm",
+      "description": "QNP local frame: NeuN slide mm; common 2-D frame of the approximately coplanar stains"
+    },
+    "mni_coronal_planes": {
+      "kind": "atlas_plane_2d",
+      "dim": 2,
+      "units": "mm",
+      "description": "coronal AHRAv2 planes; the depth y is a localization parameter"
+    },
+    "mni_icbm2009b_symmetric": {
+      "kind": "reference_3d",
+      "dim": 3,
+      "units": "mm",
+      "description": "AHRAv2 on MNI ICBM 2009b symmetric, RAS mm"
+    },
+    "specimen_mm:H20.33.034-A7": {
+      "kind": "specimen_3d",
+      "dim": 3,
+      "units": "mm",
+      "status": "prospective",
+      "description": "reconstructed A7 specimen: section planes at relative depths z_i"
+    }
+  },
+  "edges": [],
+  "requested": {
+    "topology": "joint_specimen",
+    "workflow": {
+      "config": "configs/qnp_regions.yaml",
+      "job": "H20.33.034_MTG"
+    },
+    "parameters": {
+      "P_NEUN": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_LFB": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_AT": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_ASYN": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_GFAP": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "P_I6": {
+        "kind": "section_to_plane",
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "note": "coronal depth and in-plane similarity of one stain"
+      },
+      "Phi": {
+        "kind": "specimen_to_reference",
+        "from": "specimen_mm:H20.33.034-A7",
+        "to": "mni_icbm2009b_symmetric"
+      }
+    },
+    "operations": {
+      "prepare": {
+        "op": "prepare",
+        "status": "implemented"
+      },
+      "particles": {
+        "op": "particles",
+        "status": "implemented",
+        "depends_on": [
+          "prepare"
+        ]
+      },
+      "align": {
+        "op": "align_sections_2d",
+        "status": "implemented",
+        "depends_on": [
+          "particles"
+        ],
+        "observations": [
+          "NEUN",
+          "LFB",
+          "AT",
+          "ASYN",
+          "GFAP",
+          "I6"
+        ],
+        "from": [
+          "qnp_slide_mm:H20.33.034-A07-NEUN",
+          "qnp_slide_mm:H20.33.034-A7-LFB",
+          "qnp_slide_mm:H20.33.034-A7-AT",
+          "qnp_slide_mm:H20.33.034-A7-ASYN",
+          "qnp_slide_mm:H20.33.034-A7-GFAP",
+          "qnp_slide_mm:H20.33.034-A7-I6"
+        ],
+        "to": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "reference": "NEUN",
+        "note": "g_i: rigid 2-D section alignment to the reference slide; its origin does not fix stain order"
+      },
+      "locate": {
+        "op": "localize_planes",
+        "status": "implemented",
+        "depends_on": [
+          "align"
+        ],
+        "observations": [
+          "NEUN",
+          "LFB",
+          "AT",
+          "ASYN",
+          "GFAP",
+          "I6"
+        ],
+        "estimates": {
+          "P_NEUN": [
+            "NEUN"
+          ],
+          "P_LFB": [
+            "LFB"
+          ],
+          "P_AT": [
+            "AT"
+          ],
+          "P_ASYN": [
+            "ASYN"
+          ],
+          "P_GFAP": [
+            "GFAP"
+          ],
+          "P_I6": [
+            "I6"
+          ]
+        },
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "mni_coronal_planes",
+        "optimization": {
+          "template": "mni_coronal_planes",
+          "target": "qnp_local_mm:H20.33.034-A07-NEUN",
+          "note": "the atlas plane is moved and censored (template); the section is fixed (target)"
+        },
+        "note": "independent candidates per stain; feature QC assigns anchors, passengers' own candidates are diagnostics"
+      },
+      "embed": {
+        "op": "embed_plane",
+        "status": "implemented",
+        "depends_on": [
+          "locate"
+        ],
+        "from": "mni_coronal_planes",
+        "to": "mni_icbm2009b_symmetric",
+        "note": "world = origin + a u + b v; not invertible (its inverse is reslicing)"
+      },
+      "stack": {
+        "op": "embed_stack",
+        "status": "prospective",
+        "depends_on": [
+          "align"
+        ],
+        "sections": [
+          "section:H20.33.034-A07-NEUN",
+          "section:H20.33.034-A7-LFB",
+          "section:H20.33.034-A7-AT",
+          "section:H20.33.034-A7-ASYN",
+          "section:H20.33.034-A7-GFAP",
+          "section:H20.33.034-A7-I6"
+        ],
+        "from": "qnp_local_mm:H20.33.034-A07-NEUN",
+        "to": "specimen_mm:H20.33.034-A7",
+        "note": "E_zi; prescribed, bounded or unknown relative depths use the same topology"
+      },
+      "joint": {
+        "op": "register_specimen",
+        "status": "prospective",
+        "depends_on": [
+          "stack"
+        ],
+        "initialized_from": [
+          "locate"
+        ],
+        "observations": [
+          "NEUN",
+          "LFB",
+          "AT"
+        ],
+        "estimates": {
+          "Phi": [
+            "NEUN",
+            "LFB",
+            "AT"
+          ]
+        },
+        "from": "specimen_mm:H20.33.034-A7",
+        "to": "mni_icbm2009b_symmetric",
+        "optimization": {
+          "template": "mni_icbm2009b_symmetric",
+          "target": "specimen_mm:H20.33.034-A7",
+          "note": "atlas as source; the specimen geometry is fixed during deformable optimization"
+        },
+        "note": "one Phi from several observations; independent candidates initialize and evaluate it"
+      },
+      "transport": {
+        "op": "inherit_placement",
+        "status": "prospective",
+        "depends_on": [
+          "joint"
+        ],
+        "observations": [
+          "ASYN",
+          "GFAP",
+          "I6"
+        ],
+        "uses": {
+          "Phi": [
+            "ASYN",
+            "GFAP",
+            "I6"
+          ]
+        },
+        "from": "specimen_mm:H20.33.034-A7",
+        "to": "mni_icbm2009b_symmetric"
+      }
+    },
+    "mappings": [
+      {
+        "from": "qnp_slide_mm:H20.33.034-A7-LFB",
+        "to": "mni_icbm2009b_symmetric",
+        "through": [
+          "align",
+          "stack",
+          "joint"
+        ]
+      },
+      {
+        "from": "qnp_slide_mm:H20.33.034-A7-LFB",
+        "to": "mni_icbm2009b_symmetric",
+        "through": [
+          "align",
+          "locate",
+          "embed"
+        ],
+        "note": "independent candidates stay available for initialization and comparison"
+      }
+    ]
+  }
+}

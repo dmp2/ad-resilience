@@ -381,6 +381,10 @@ Priors never change the unconstrained run in the base folder.
   and the code lists. Nothing in `section_mapping` assumes AHRAv2.
 - **Spatial omics:** the section stays the target and keeps its cell-type channels. Search and
   stacking use the a-priori gray/white collapse; xIV uses a rectangular π_ST.
+- **Physical specimen versus correspondence:** the [transformation graph](transform_graph.md)
+  records the acquisition (sections, channels, unknown spacing and order), the requested topology
+  (independent, anchor-first, joint specimen) and every realized candidate with its acceptance.
+  Prospective donor-MRI and multimodal paths are declared there, not implemented.
 
 ---
 
@@ -414,6 +418,7 @@ General methods live in `src/section_mapping/` (no dataset knowledge). SEA-AD sp
 | xIV input writer (both pose sources), plane scan, evaluate, graph, atlas-feature QC | `scripts/qnp_atlas_planes.py` (`write_xiv_inputs`) |
 | xIV registration driver | `scripts/framework_script_AtlasToSectionCrossModalBoundary.py`; trajectories `scripts/view_xiv_trajectory.py` |
 | figures | `visualization/figures_mapping.py` (slab prior, roles, profiles, pose overlays, candidates) |
+| transformation graph: acquisition, requested topology, realized candidates, explicit-path composition | `section_mapping/transform_graph.py`; run import `regional_records.regional_run_graph` ([transform_graph.md](transform_graph.md)) |
 | tests | `src/tests/test_atlas.py`, `test_alignment.py`, `test_stacking.py`, `test_qnp_particles.py`, `test_qnp_jobs.py`; regression references against the saved runs: `test_mapping_regression.py` |
 
 **Experiment, not part of the workflow.** `scripts/estimate_qnp_stacking_xiv.py` estimates the

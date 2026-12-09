@@ -15,6 +15,7 @@ keep the simpler model and report a range.
 | Where each operation lives in the code | `docs/section_mapping.md` §3 |
 | Calibration numbers, donor results, regression references | `docs/section_mapping_findings.md` |
 | xIV runtime, precision, kernel tuning, pial correspondence | `docs/software/xiv_lddmm_upstream.md` |
+| Acquisition model, topologies, candidate acceptance, explicit-path composition | `docs/transform_graph.md` |
 | Historical reports (old file names) | `docs/archive/section_mapping/` |
 
 ## Run it
@@ -115,6 +116,16 @@ Never reimplement these in a script.
   native loss. Judge `registration_t1.00.png` visually first.
 - **H20.33.043 is unresolved** (prior-driven MTG at y −24.5 vs a data-preferred superior
   temporal plane). Do not try to resolve it without donor MRI.
+
+## Transformation graph
+
+- Write the run's graph with `map_qnp_region.py --stage graph`, or read an archive with
+  `python -m section_mapping.transform_graph import-run <run>`; neither recomputes anything.
+- Keep competing candidates as separate edges. Compose only along a named path; a path that is not
+  all `accepted` is exploratory (`established: false`), never a correspondence.
+- Physical sections, not stains, carry depths. Spacing, order and cutting direction stay `unknown`
+  unless a source establishes them; Allen stain order is only a hypothesis.
+- Joint-specimen and donor-MRI operations are prospective: declare them, do not claim them.
 
 ## Report per section
 

@@ -1,0 +1,178 @@
+{
+  "donor": "H20.33.034",
+  "blocks": {
+    "A7": {
+      "region": "middle-temporal-gyrus",
+      "membership": {
+        "status": "inferred",
+        "value": "one block for all six slides",
+        "source": "shared slide identifier token (A07 on NeuN, A7 on the others) and inter-stain outline agreement; the token does not establish the physical cassette, side or slab"
+      }
+    }
+  },
+  "sections": {
+    "section:H20.33.034-A07-NEUN": {
+      "block": "A7",
+      "slide": "H20.33.034-A07-NEUN",
+      "space": "qnp_slide_mm:H20.33.034-A07-NEUN",
+      "nominal_thickness_um": {
+        "status": "unknown"
+      }
+    },
+    "section:H20.33.034-A7-LFB": {
+      "block": "A7",
+      "slide": "H20.33.034-A7-LFB",
+      "space": "qnp_slide_mm:H20.33.034-A7-LFB",
+      "nominal_thickness_um": {
+        "status": "unknown"
+      }
+    },
+    "section:H20.33.034-A7-AT": {
+      "block": "A7",
+      "slide": "H20.33.034-A7-AT",
+      "space": "qnp_slide_mm:H20.33.034-A7-AT",
+      "nominal_thickness_um": {
+        "status": "unknown"
+      }
+    },
+    "section:H20.33.034-A7-ASYN": {
+      "block": "A7",
+      "slide": "H20.33.034-A7-ASYN",
+      "space": "qnp_slide_mm:H20.33.034-A7-ASYN",
+      "nominal_thickness_um": {
+        "status": "unknown"
+      }
+    },
+    "section:H20.33.034-A7-GFAP": {
+      "block": "A7",
+      "slide": "H20.33.034-A7-GFAP",
+      "space": "qnp_slide_mm:H20.33.034-A7-GFAP",
+      "nominal_thickness_um": {
+        "status": "unknown"
+      }
+    },
+    "section:H20.33.034-A7-I6": {
+      "block": "A7",
+      "slide": "H20.33.034-A7-I6",
+      "space": "qnp_slide_mm:H20.33.034-A7-I6",
+      "nominal_thickness_um": {
+        "status": "unknown"
+      }
+    }
+  },
+  "channels": {
+    "NEUN": {
+      "section": "section:H20.33.034-A07-NEUN",
+      "stain": "NEUN",
+      "measure": {
+        "features": [
+          "gray_matter_area",
+          "white_matter_area"
+        ],
+        "mass": "sampled_section_area_mm2",
+        "unavailable": "unobserved"
+      }
+    },
+    "LFB": {
+      "section": "section:H20.33.034-A7-LFB",
+      "stain": "LFB",
+      "measure": {
+        "features": [
+          "gray_matter_area",
+          "white_matter_area"
+        ],
+        "mass": "sampled_section_area_mm2",
+        "unavailable": "unobserved"
+      }
+    },
+    "AT": {
+      "section": "section:H20.33.034-A7-AT",
+      "stain": "AT",
+      "measure": {
+        "features": [
+          "gray_matter_area",
+          "white_matter_area"
+        ],
+        "mass": "sampled_section_area_mm2",
+        "unavailable": "unobserved"
+      }
+    },
+    "ASYN": {
+      "section": "section:H20.33.034-A7-ASYN",
+      "stain": "ASYN",
+      "measure": {
+        "features": [
+          "gray_matter_area",
+          "white_matter_area"
+        ],
+        "mass": "sampled_section_area_mm2",
+        "unavailable": "unobserved"
+      }
+    },
+    "GFAP": {
+      "section": "section:H20.33.034-A7-GFAP",
+      "stain": "GFAP",
+      "measure": {
+        "features": [
+          "gray_matter_area",
+          "white_matter_area"
+        ],
+        "mass": "sampled_section_area_mm2",
+        "unavailable": "unobserved"
+      }
+    },
+    "I6": {
+      "section": "section:H20.33.034-A7-I6",
+      "stain": "I6",
+      "measure": {
+        "features": [
+          "gray_matter_area",
+          "white_matter_area"
+        ],
+        "mass": "sampled_section_area_mm2",
+        "unavailable": "unobserved"
+      }
+    }
+  },
+  "relative_geometry": {
+    "spacing_um": {
+      "status": "unknown",
+      "note": "consecutive 5 um sections (25 um span) and 400 um spacing (2 mm span) are both unverified"
+    },
+    "order": {
+      "status": "unknown"
+    },
+    "order_hypotheses": [
+      {
+        "status": "hypothesis",
+        "order": null,
+        "source": "historical Allen stain ordering; not verified SEA-AD provenance"
+      }
+    ],
+    "depth_mm": {
+      "section:H20.33.034-A07-NEUN": {
+        "status": "unknown"
+      },
+      "section:H20.33.034-A7-LFB": {
+        "status": "unknown"
+      },
+      "section:H20.33.034-A7-AT": {
+        "status": "unknown"
+      },
+      "section:H20.33.034-A7-ASYN": {
+        "status": "unknown"
+      },
+      "section:H20.33.034-A7-GFAP": {
+        "status": "unknown"
+      },
+      "section:H20.33.034-A7-I6": {
+        "status": "unknown"
+      }
+    },
+    "common_plane": {
+      "status": "assumed",
+      "value": true,
+      "source": "the workflow places every stain in the NeuN slide's 2-D frame"
+    }
+  }
+}
