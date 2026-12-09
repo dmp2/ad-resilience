@@ -1,0 +1,5 @@
+{
+  "reason": "The calibrated scouts agree around -40.5 mm. The archived Stage 2 AT similarity has better two-way formation coverage than the matched rigid AT, so retain the Stage 2 common map.",
+  "retained_stage2_reference": "AT/supervised_full_y-040.5",
+  "status": "retained_stage2"
+}

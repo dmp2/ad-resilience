@@ -1,0 +1,26 @@
+{
+  "reason": "AT, I6 and ASYN support the anterior block. At -15 mm the fixed AT scan has a near-minimum score, similar forward formation coverage and marginally higher inverse formation and EC coverage than the Stage 2 AT similarity. The matched native AT endpoints worsen this correspondence score, so the scan remains the provisional reference.",
+  "reference": "AT",
+  "directory": "fixed_scan_y-015.0",
+  "scan_pose": {
+    "theta_deg": 247.17669677734375,
+    "scale": 1.4999999821906664,
+    "flip": false,
+    "tau": [
+      -13.895870208740234,
+      17.092575073242188
+    ],
+    "matrix_A": [
+      [
+        -0.5818357321305412,
+        1.382558182279544
+      ],
+      [
+        -1.382558182279544,
+        -0.5818357321305412
+      ]
+    ],
+    "convention": "moving = A @ (section - tau); section = A^-1 @ moving + tau; moving masses are divided by scale^2 in the section frame"
+  },
+  "y_mm": -15.0
+}

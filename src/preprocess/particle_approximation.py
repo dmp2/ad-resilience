@@ -52,12 +52,12 @@ class ApproximationResult:
 def optimize_particles(
     X, nu_X, Z0, nu_Z0, *, sigma_mm: float,
     optimize_positions: bool = False, outer_steps: int = 30,
-    max_pairs: int = 4_000_000,
+    max_pairs: int = 4_000_000, device: str = "cpu", precision: str = "float64",
 ) -> ApproximationResult:
     """Optimize a fixed number of planar particles without changing inputs.
 
     Positions retain their order and native XY convention; z must be exactly 0
-    and is excluded from the parameters. All computations use CPU float64.
+    and is excluded from the parameters. The original backend is CPU float64.
     Each outer step allows 10 L-BFGS iterations/evaluations, history size 3,
     strong-Wolfe line search, and PyTorch default tolerances (as in reference).
     Pair-count guard is a pilot bound, not a general memory guarantee.
@@ -79,13 +79,26 @@ def optimize_particles(
             raise ValueError("Masses must be nonnegative and positions planar z=0")
     if nx.shape[1] != nz.shape[1]:
         raise ValueError("Measures must share feature dimensions")
-    if max(len(x)**2, len(z)**2, len(x)*len(z)) > max_pairs:
+    if max(len(z)**2, len(x)*len(z), len(x)**2 if device == "cpu" else 0) > max_pairs:
         raise ValueError("Dense pilot pair-count bound exceeded; use a supported backend")
-    tx, tnx, tz, tnz = [torch.tensor(v, dtype=torch.float64, device="cpu") for v in arrays]
+    dtype = {"float32": torch.float32, "float64": torch.float64}[precision]
+    tx, tnx, tz, tnz = [torch.tensor(v, dtype=dtype, device=device) for v in arrays]
+    if device == "cpu":
+        def kernel(a, b):
+            return _kernel(a, b, sigma_mm)
+    else:
+        # Same dense Gaussian contraction. Chunk the fixed self-term below, and
+        # use the CUDA matrix-multiplication distance path for differentiable pairs.
+        def kernel(a, b):
+            return torch.exp(-torch.cdist(a, b, compute_mode="use_mm_for_euclid_dist").square() / sigma_mm**2)
+
+    sum_dtype = torch.float64 if device != "cpu" else dtype
     with torch.no_grad():
-        c = ((_kernel(tx, tx, sigma_mm) @ tnx) * tnx).sum()
-        fixed_k = None if optimize_positions else _kernel(tz, tz, sigma_mm)
-        fixed_cross = None if optimize_positions else _kernel(tz, tx, sigma_mm) @ tnx
+        chunk_size = len(tx) if device == "cpu" else max(1, min(len(tx), max_pairs // len(tx), 2048))
+        c = sum(((kernel(a, tx) @ tnx) * masses).sum(dtype=sum_dtype)
+                for a, masses in zip(tx.split(chunk_size), tnx.split(chunk_size)))
+        fixed_k = None if optimize_positions else kernel(tz, tz)
+        fixed_cross = None if optimize_positions else kernel(tz, tx) @ tnx
     n_xy = len(z) * 2 if optimize_positions else 0
     p = torch.cat([tz[:, :2].flatten(), tnz.sqrt().flatten()] if optimize_positions
                   else [tnz.sqrt().flatten()]).requires_grad_(True)
@@ -97,9 +110,9 @@ def optimize_particles(
 
     def objective():
         positions, masses = unpack()
-        k = _kernel(positions, positions, sigma_mm) if optimize_positions else fixed_k
-        cross = _kernel(positions, tx, sigma_mm) @ tnx if optimize_positions else fixed_cross
-        return ((k @ masses) * masses).sum() - 2 * (cross * masses).sum() + c
+        k = kernel(positions, positions) if optimize_positions else fixed_k
+        cross = kernel(positions, tx) @ tnx if optimize_positions else fixed_cross
+        return ((k @ masses) * masses).sum(dtype=sum_dtype) - 2 * (cross * masses).sum(dtype=sum_dtype) + c
 
     optimizer = torch.optim.LBFGS([p], max_eval=10, max_iter=10,
                                  line_search_fn="strong_wolfe", history_size=3)
@@ -126,7 +139,7 @@ def optimize_particles(
     closure()  # evaluate gradient at the returned state, not a line-search trial
     positions, masses = unpack()
     return ApproximationResult(
-        positions.detach().numpy().copy(), masses.detach().numpy().copy(), float(c),
+        positions.detach().cpu().numpy().copy(), masses.detach().cpu().numpy().copy(), float(c),
         history, closure_history, time.perf_counter() - start,
         int(optimizer.state[p].get("n_iter", 0)), float(p.grad.abs().max()),
     )

@@ -1,0 +1,26 @@
+{
+  "reference": "GFAP",
+  "directory": "fixed_scan_y-036.5",
+  "scan_pose": {
+    "theta_deg": 201.58375549316406,
+    "scale": 1.4343861191263851,
+    "flip": true,
+    "tau": [
+      -11.743936538696289,
+      0.6005269885063171
+    ],
+    "matrix_A": [
+      [
+        -1.333808139557343,
+        -0.5276546082363276
+      ],
+      [
+        -0.5276546082363276,
+        1.333808139557343
+      ]
+    ],
+    "convention": "moving = A @ (section - tau); section = A^-1 @ moving + tau; moving masses are divided by scale^2 in the section frame"
+  },
+  "y_mm": -36.5,
+  "reason": "Fixed and narrow profiles concur on a posterior block. At -36.5 mm the calibrated scan balances forward annotated-formation coverage and inverse tail containment, and neither matched rigid endpoint improves the scan formation score. Retained Stage 2 nonlinear composition as comparison."
+}

@@ -1,0 +1,13 @@
+model_from_registration: ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_A
+coarse_step_mm: 3.0
+fine_half_window_mm: 3.0
+distinct_depth_mm: 6.0
+depth_basins: 2
+similarity_steps: 30
+nonlinear_steps: 150
+anterior_posterior_padding_mm: 5.0
+medial_temporal_radius_mm: 8.0
+white_matter_radius_mm: 2.0
+context_donors: [H20.33.043]
+adjacent_codes: [637, 638, 640, 641, 643, 644, 645, 763, 1829, 231]
+local_white_matter_code: 220

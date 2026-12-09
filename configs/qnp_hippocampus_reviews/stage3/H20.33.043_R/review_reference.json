@@ -1,0 +1,3 @@
+{
+  "reason": "All three orientation-locked fixed and narrow scans have a minimum at -14.5 mm, but the native-grid profiles remain flat. Fixed tolerance windows share -14.5 to -16 mm, and the narrower scale runs allow wider ranges. The candidate orientation and formation/EC coverage do not independently validate a common plane."
+}

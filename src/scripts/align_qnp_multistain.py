@@ -179,11 +179,15 @@ def main() -> None:
     args = parse_args()
     config = load_config(args.config)
     job = resolve_qnp_job(config, args.job)
+    run_alignment(config, job, export_od_only=args.export_od_only, overwrite=args.overwrite)
+
+
+def run_alignment(config, job, *, export_od_only=False, overwrite=False):
     settings = dict(job.get("alignment", {}))
     particle_dir = resolve_path(config, job["particle_dir"])
     out_dir = resolve_path(config, settings.get("output_dir", job["particle_dir"] + "/aligned"))
-    if args.export_od_only:
-        export_od_local(job, particle_dir, out_dir, args.overwrite)
+    if export_od_only:
+        export_od_local(job, particle_dir, out_dir, overwrite)
         return
     qc_dir = resolve_path(config, job["qc_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -354,7 +358,7 @@ def main() -> None:
         "p_wm_disagreement_sd_p90_in_consensus": float(np.percentile(disagreement[consensus_mask & (votes > 1)], 90)),
         "fraction_tissue_seen_by_all_structural": float(np.mean(votes[consensus_mask] == len(structural))),
     }
-    record = {"job": args.job, "reference_stain": reference, "reference_slide": stems[reference],
+    record = {"job": job["_name"], "reference_stain": reference, "reference_slide": stems[reference],
               "local_frame": "qnp_local_mm = slide mm of the reference stain (x right, y down, z none)",
               "z_positions": "not assigned: section order and spacing are undocumented",
               "edges": transforms, "consensus": consensus_stats, "outputs": outputs}

@@ -1,0 +1,5 @@
+{
+  "reference": "AT",
+  "directory": "supervised_full_y-040.5",
+  "reason": "AT, GFAP and I6 support a posterior region. The supervised AT similarity has broad support and a numerically stable inverse. The more compressed nonlinear tail has 2.60 mm inverse round-trip discrepancy and is retained for comparison only."
+}

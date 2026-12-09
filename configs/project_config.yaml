@@ -7,11 +7,12 @@ project:
   name: "Kavli Allen-SEA-AD xIV-LDDMM"
 
 software:
-  # Prefer the colleague's exact repository/commit for first reproduction. The public
-  # repository currently uses the "unpack" branch.
-  xiv_lddmm_repository: "legacy"
+  # Runtime xmodmap tree: the bcharlier/xIV-LDDMM-Particle submodule (branch "unpack").
+  # For exact reproduction of pre-2026-11 runs, point this at "legacy" (the colleague's
+  # copy); its Hamiltonian equals the new transform "affine+diffeo" to float64 roundoff.
+  xiv_lddmm_repository: "vendor/xIV-LDDMM-Particle"
 
-  # Reference checkout; not used by the runtime loader.
+  # Upstream checkout tracked as a git submodule (also the contribution workspace).
   xiv_lddmm_upstream_reference: "vendor/xIV-LDDMM-Particle"
 
 # Coordinate-space registry. These names become metadata in particle NPZ files.
@@ -275,23 +276,31 @@ registrations:
       [r000_f0, r090_f0, r180_f0, r270_f0, r000_f1, r090_f1, r180_f1, r270_f1]
     model: &atlas_section_boundary_model
       seed: 0
-      device: "cuda:0"       # must equal the default device legacy xmodmap sets on import
+      device: "cuda:0"       # must equal the default device xmodmap sets on import
       torch_dtype: "float32"
-      sigma_rkhs_mm: [2.0, 1.0, 0.5]
-      sigma_var_mm: [2.0, 1.0, 0.5]
-      dens_sigma_mm: 1.0
+      # Variant H of the 2026-11-12 tuning (docs/software/xiv_lddmm_upstream.md):
+      # kernels sized to a ~25 mm section with 5-10 mm gyral features, cheaper
+      # nonrigid term, and a support at particle spacing so sulcal notches are censored.
+      sigma_rkhs_mm: [8.0, 4.0, 2.0]
+      sigma_var_mm: [8.0, 4.0, 2.0, 1.0]
+      dens_sigma_mm: 0.5
       score_sigmas_mm: [2.0, 1.0, 0.5]
+      score_footprint_sigma_mm: 0.5   # fixed section footprint for scores (as in the rigid scan)
       steps: 150
       shooting_time_steps: 10
       gamma: 0.1
       c_rotation: 1.0
       c_translation: 1.0
-      c_nonrigid: 10.0
+      c_nonrigid: 1.0
       csqpi: 10000.0
       csqlamb: 100.0
       eta0: 0.4472135955     # sqrt(0.2), as in the densSupport example
       lamb_init: 0.4
       precondition_scale: 1.0
+      # Named Hamiltonian (xmodmap.deformation.TRANSFORMS); "affine+diffeo" is the
+      # historical full model. Optional "stages: [{transform, steps}, ...]" runs
+      # several in sequence (e.g. rigid then affine+diffeo).
+      transform: "affine+diffeo"
 
   # Same model and start; target collapsed to total mass and pi fixed to identity.
   ahrav2_mtg_plane_to_strip_1194111462_geometry_only:
@@ -321,12 +330,41 @@ registrations:
     model: *atlas_section_boundary_model
 
   # QNP H20.33.034 MTG consensus (gray/white) <- AHRAv2 tissue-class planes exported by
-  # scan_atlas_planes_for_qnp.py --stage export.  The scan left two competing basins
+  # map_qnp_sections.py --stage export.  The scan left two competing basins
   # tied within stain-replicate noise, so both are fitted with one model: A (coronal,
   # y -27.5, annotated ribbon on MTG) and B (pitch/yaw +15, y -62.5, ribbon on fusiform).
   # Inputs are already in the atlas plane frame (rigid scan placement), so they share
   # one center; pi_ST is 2x2 and should stay near-diagonal (gray/white on both sides).
+  # Plane A, current: full atlas window (with nu_Anat / nu_Annot) and the fixed gray/white
+  # identity map (QNP and atlas gray/white are the same classes).  New output_dir.
   ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_A:
+    source_particles: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/full_window/p+000_w+000_y-027.5/ahrav2_tissue_plane.npz"
+    target_particles: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/full_window/p+000_w+000_y-027.5/qnp_consensus_500um_in_plane.npz"
+    qc_strip_cells: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/full_window/p+000_w+000_y-027.5/qnp_ribbon_points_in_plane.npz"
+    output_dir: "results/registrations/ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_A_full_window"
+    feature_key: "nu_Sub"
+    target_feature_mode: "classes"
+    target_coordinate_space: "qnp_local_in_atlas_plane_mm"
+    center_mode: "shared_target"
+    vtk_coordinate_convention: "xyz"
+    reference_initialization: "r000_f0"
+    initializations: *atlas_section_initializations
+    model: *atlas_section_boundary_model
+    structural_feature_map: "identity"
+    # Optional second image-varifold term (docs/archive/section_mapping/qnp_anatomical_supervision.md); needs a
+    # re-exported plane (nu_Anat in the source, nu_Annot in the target).  weight 0 (the
+    # default) is the original objective.  Kernel widths inherit sigma_var_mm / dens_sigma_mm.
+    # anatomical_supervision:
+    #   weight: 0.0               # lambda_anat
+    #   structural_weight: 1.0    # lambda_struct
+    #   normalization: "target"   # or "initial" (the structural term's per-start rule)
+    #   censoring: "annotation"   # or "none": ordinary uncensored varifold distance (opt-in; see the doc)
+    #   (validated so far, 1 mm rigid: weight 1.0, censoring "none" -- not enabled here)
+    # structural_feature_map: "learned" (default) or "identity" (gray/white pi_ST fixed to I_2)
+
+  # Plane A as originally registered (kept for the existing results): footprint-restricted
+  # atlas source, learned cross-modal gray/white map.
+  ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_A_footprint_learned:
     source_particles: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/p+000_w+000_y-027.5/ahrav2_tissue_plane.npz"
     target_particles: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/p+000_w+000_y-027.5/qnp_consensus_500um_in_plane.npz"
     qc_strip_cells: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/p+000_w+000_y-027.5/qnp_ribbon_points_in_plane.npz"
@@ -340,7 +378,26 @@ registrations:
     initializations: *atlas_section_initializations
     model: *atlas_section_boundary_model
 
+  # Plane B, current: full atlas window (with nu_Anat / nu_Annot) and the fixed gray/white
+  # identity map (QNP and atlas gray/white are the same classes).  New output_dir.
   ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_B:
+    source_particles: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/full_window/p+015_w+015_y-062.5/ahrav2_tissue_plane.npz"
+    target_particles: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/full_window/p+015_w+015_y-062.5/qnp_consensus_500um_in_plane.npz"
+    qc_strip_cells: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/full_window/p+015_w+015_y-062.5/qnp_ribbon_points_in_plane.npz"
+    output_dir: "results/registrations/ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_B_full_window"
+    feature_key: "nu_Sub"
+    target_feature_mode: "classes"
+    target_coordinate_space: "qnp_local_in_atlas_plane_mm"
+    center_mode: "shared_target"
+    vtk_coordinate_convention: "xyz"
+    reference_initialization: "r000_f0"
+    initializations: *atlas_section_initializations
+    model: *atlas_section_boundary_model
+    structural_feature_map: "identity"
+
+  # Plane B as originally registered (kept for the existing results): footprint-restricted
+  # atlas source, learned cross-modal gray/white map.
+  ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_B_footprint_learned:
     source_particles: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/p+015_w+015_y-062.5/ahrav2_tissue_plane.npz"
     target_particles: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/p+015_w+015_y-062.5/qnp_consensus_500um_in_plane.npz"
     qc_strip_cells: "data/derivatives/sea-ad/qnp/registration_inputs/H20.33.034_MTG/p+015_w+015_y-062.5/qnp_ribbon_points_in_plane.npz"

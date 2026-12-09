@@ -19,6 +19,12 @@ keep the simpler model and report a range.
 
 ## Run it
 
+For new MTG and hippocampal jobs, use `map_qnp_region.py` and follow the
+[regional QNP routine](../../../docs/qnp_regional_workflow.md). It covers configuration,
+the localization review, optional native fitting, composition and QC.
+
+### Historical MTG commands
+
 The environment is `ad-resilience-xiv`. Set `PYTHONPATH=src:src/config_setup:src/preprocess:src/scripts`.
 A new donor needs only `{donor, region}` under `qnp_section_inputs`.
 

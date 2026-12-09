@@ -141,13 +141,13 @@ def make_scorer(X: np.ndarray, nu: np.ndarray, sigmas: Sequence[float]):
 
 def search_depths(scorer, measures: Sequence[tuple[np.ndarray, np.ndarray]], search: Mapping[str, Any], *,
                   flips: Sequence[bool] | None = None, extra_starts: Sequence = (), chunk: int = 8,
-                  min_particles: int = 10):
+                  min_particles: int = 10, thetas: Sequence[float] | None = None):
     """Fresh global 2-D search (FFT candidates over rotations x scales x flips, then batched
     refinement) at every measure; returns per measure (score, Similarity2D) best first."""
 
     from section_mapping.alignment_gpu import search_planes_gpu
 
-    kwargs = dict(thetas=np.arange(0, 360, float(search.get("theta_step_deg", 15))),
+    kwargs = dict(thetas=np.arange(0, 360, float(search.get("theta_step_deg", 15))) if thetas is None else thetas,
                   scales=[float(s) for s in search.get("scale_grid", (0.9, 1.05, 1.2, 1.35))],
                   flips=list(search.get("flips", (False, True)) if flips is None else flips),
                   scale_bounds=tuple(float(s) for s in search.get("scale_bounds", (0.8, 1.5))),
