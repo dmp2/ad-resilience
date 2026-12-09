@@ -29,7 +29,9 @@ In a fresh project checkout the submodule's `origin` is the dmp2 fork from `.git
 `legacy/` (gitignored) is the colleague's copy of the old pin. It differs only by
 removed prints, a per-instance `log`, and three extra classes
 (`PiRegularizationSystemDummy`, `NoSupportRestriction`, `LossVarifoldNormBoundary_PartialNNet`).
-Point `software.xiv_lddmm_repository` at `legacy` to reproduce pre-2026-11 runs exactly.
+To reproduce a pre-2026-11 run, point `software.xiv_lddmm_repository` at `legacy` and
+also use the model settings of that time. The MERFISH records need both: see
+"Reproducing the October 2026 MERFISH registrations" below.
 
 ## What changed upstream, and what it means here
 
@@ -152,6 +154,50 @@ labelled "tissue mismatch" and "gray/white mismatch" (0 = identical, 1 = no over
 - Variant H is the default from 2026-11-13 (user's call). The fits remain visually poor. The remaining mismatch
   looks anatomical (plane choice, basin A vs B; atlas smoothness), not a
   weight-tuning problem.
+
+## Reproducing the October 2026 MERFISH registrations
+
+The tuning above was done on QNP sections, but its settings live in the YAML anchor
+`&atlas_section_boundary_model`, which the MERFISH records also use. Three records in
+`configs/project_config.yaml` therefore changed with it:
+
+- `ahrav2_mtg_plane_to_strip_1194111462`
+- `ahrav2_mtg_plane_to_strip_1194111462_geometry_only`
+- `ahrav2_mtg_plane_to_fullsection_1194111462`
+
+| Setting | Archived MERFISH runs (2026-10-16) | Current default |
+|---|---|---|
+| `software.xiv_lddmm_repository` | `legacy` | `vendor/xIV-LDDMM-Particle` |
+| `sigma_rkhs_mm` | [2, 1, 0.5] | [8, 4, 2] |
+| `sigma_var_mm` | [2, 1, 0.5] | [8, 4, 2, 1] |
+| `dens_sigma_mm` | 1.0 | 0.5 |
+| `c_nonrigid` | 10 | 1 |
+| `transform` | not set (the legacy runtime has one model) | `affine+diffeo` |
+| `score_footprint_sigma_mm` | not set | 0.5 |
+
+**No saved MERFISH result uses the current defaults.** The strip and
+geometry-only results in `results/registrations/` come from the October settings. The
+full-section record has no saved result.
+
+**Historical configuration: commit `2d61018efd5f4fade4bcbf5ec7d8356da72cfb66`
+(2026-10-16).** Its `configs/project_config.yaml` equals the
+`resolved_project_config.json` saved with both results, apart from the two path keys
+added at load time. It was committed about four hours after the runs. The runs recorded
+no code revision, so the configuration match is exact but the driver match is inferred.
+
+To reproduce:
+
+1. Check out `2d61018e` in a separate worktree, so that the configuration, driver and
+   `src/preprocess/xmodmap_compat.py` come from the same revision.
+2. Supply the `legacy/` runtime and the input data. Both are outside git. The `legacy/`
+   copy used here has combined SHA-256 `9be6c8d8a00ea3a0cec31ec45399f01299c6eaf0589eb74b85ed179dc2076feb`, from
+   `cd legacy && find xmodmap -type f -name '*.py' | LC_ALL=C sort | xargs sha256sum | sha256sum`.
+   The submodule pinned at that commit (`f4a071c`) is the nearest published version. It
+   lacks the three extra classes listed under "Where the code lives".
+3. Write to a new `output_dir`. The record names and output paths did not change, so a
+   rerun in the main checkout would overwrite the archived results.
+
+Float32 fits can still differ in late iterations (see the regression check above).
 
 ## Pial correspondence (QNP basin A, H settings, 2026-11-13)
 
