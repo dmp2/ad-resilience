@@ -4,7 +4,8 @@
 One entry point for every region and reference (``configs/qnp_regions.yaml``):
 
 * ``--reference ahrav2`` (default): the population atlas.  Stages prepare, particles, align,
-  locate, fit, compose, qc and graph run the MTG or hippocampal adapter.
+  locate, fit, compose, qc and graph run the MTG or hippocampal adapter.  Cortical ``locate
+  --plane-scan`` adds the oblique-plane scan; cortical ``qc`` evaluates every fit anatomically.
 * ``--reference donor_flair``: the donor's postmortem MRI.  ``--stage reference`` prepares the
   scan once (inspect, support, register, qc, landmarks; writes only the reference directory);
   locate, graph and compose then map the saved specimen measures into it.
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from functools import partial
 from pathlib import Path
 
 import yaml
@@ -50,7 +52,10 @@ def mtg_job(config, specimen, run):
         "alignment": {"output_dir": str(run / "alignment")},
         "atlas_scan": {
             "output_dir": str(run / "atlas_scan"),
-            "export": {"stacking_dir": str(run / "registration_inputs")},
+            "export": {"stacking_dir": str(run / "registration_inputs"),
+                       **{key: str(run / "registration_inputs" / "planes" / "{plane_id}" / name) for key, name in (
+                           ("source_npz", "ahrav2_tissue_plane.npz"), ("target_npz", "qnp_consensus_in_plane.npz"),
+                           ("qc_points_npz", "qnp_ribbon_points_in_plane.npz"))}},
             "stacking": {
                 "output_dir": str(run / "localization"),
                 "compressed_dir": str(run / "compressed"),
@@ -68,7 +73,7 @@ def mtg_job(config, specimen, run):
     return resolve_qnp_job(configured, job_id)
 
 
-def run_mtg(config, specimen, run, stage, review):
+def run_mtg(config, specimen, run, stage, review, plane_scan=None):
     from qnp_mapping.particles import run_inventory, run_particles
 
     job = mtg_job(config, specimen, run)
@@ -85,7 +90,7 @@ def run_mtg(config, specimen, run, stage, review):
     else:
         from qnp_mapping.regional_cortex import run_mapping
 
-        run_mapping(config, specimen, run, job, stage, review)
+        run_mapping(config, specimen, run, job, stage, review, plane_scan=plane_scan)
 
 
 def run_hippocampus(config, specimen, run, stage, review):
@@ -175,9 +180,14 @@ def main(argv=None):
                         help="First compatible stage for --stage run")
     parser.add_argument("--review", type=Path, help="Anatomical review JSON, separate from configuration")
     parser.add_argument("--run-dir", type=Path, help="Run directory (all stages except reference)")
+    parser.add_argument("--plane-scan", nargs="?", const="grid", choices=("grid", "dense"),
+                        help="Cortical locate: also scan oblique atlas planes (atlas_scan pitch x yaw x y grid; "
+                             "dense: the configured basin re-search) into <run>/atlas_scan")
     args = parser.parse_args(argv)
     if args.review and args.stage not in {"locate", "fit", "compose"}:
         parser.error("--review applies to locate, fit or compose")
+    if args.plane_scan and args.stage not in {"locate", "run"}:
+        parser.error("--plane-scan applies to locate")
     if args.stage != "reference" and args.run_dir is None:
         parser.error(f"--stage {args.stage} requires --run-dir")
     try:
@@ -231,6 +241,10 @@ def main(argv=None):
         run = open_run(args.run_dir, identity)
         runners = {"mtg": run_mtg, "hippocampus": run_hippocampus}
         runner = runners[specimen["adapter"]]
+        if args.plane_scan:
+            if specimen["adapter"] != "mtg":
+                raise ValueError("--plane-scan applies to cortical (mtg-adapter) jobs")
+            runner = partial(run_mtg, plane_scan=args.plane_scan)
         stages = (ROUTINE_STAGES[ROUTINE_STAGES.index(args.start_at):]
                   if args.stage == "run" else (args.stage,))
         for stage in stages:

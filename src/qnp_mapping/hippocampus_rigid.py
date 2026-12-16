@@ -60,3 +60,25 @@ def warped(image, moving_px, target_px, shape, affine, *, order=0, cval=0):
                                 order=order, cval=cval)
 
 
+def anatomical_metrics(moving, fixed, moving_px, fixed_px, pose):
+    """Independent QC of a stain -> reference pose: tissue Dice and per-subfield HALO Dice.
+
+    ``pose`` maps moving crop mm to reference crop mm (:func:`matrix`).  The pose search sees tissue
+    only, so the HALO subfield overlap is not what it optimised.
+    """
+    # Keep approximate 32-um sampling for the independent QC only.
+    step = 4
+    target = fixed["tissue"][::step, ::step]
+    mp, fp = np.asarray(moving_px) * step, np.asarray(fixed_px) * step
+    incoming = warped(moving["tissue"][::step, ::step], mp, fp, target.shape, pose)
+    target_labels = fixed["halo_labels"][::step, ::step]
+    source_labels = warped(moving["halo_labels"][::step, ::step], mp, fp, target.shape, pose)
+    area = float(np.prod(fp))
+    dice = lambda a, b: float(2 * (a & b).sum() / (a.sum() + b.sum())) if a.any() and b.any() else None
+    comparable = (target_labels > 0) & (source_labels > 0)
+    return {"tissue_dice": dice(target, incoming), "target_tissue_unmatched_mm2": float((target & ~incoming).sum() * area),
+            "moving_visible_unmatched_mm2": float((incoming & ~target).sum() * area),
+            "joint_positive_halo_support_mm2": float(comparable.sum() * area),
+            "halo_dice": {name: dice(target_labels == i, source_labels == i) for i, name in enumerate(SUBFIELDS, 1)}}
+
+

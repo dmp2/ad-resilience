@@ -1,16 +1,21 @@
 """Cortical adapter (``mtg``; MTG, DLPFC) of ``map_qnp_region.py`` into AHRAv2.
 
-``locate`` routes the stacking workflow through the configured regional and landmark priors;
+``locate`` routes the stacking workflow through the configured regional and landmark priors and,
+with ``--plane-scan``, also runs the oblique (pitch x yaw x y) plane scan into ``<run>/atlas_scan``;
 ``fit`` / ``compose`` run the reviewed stacking -> xIV hand-off and the complete multistain
-transport; ``qc`` regenerates reports and native-fit QC.
+transport (``fit`` also accepts a reviewed scanned plane); ``qc`` regenerates reports, the
+native-fit QC and, for every fit, the post-fit anatomical evaluation (ribbon landing on the atlas
+labels before and after deformation, :func:`qnp_mapping.atlas_planes.evaluate_fit`).
 """
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 
 from config_setup.project_config import resolve_path
+from qnp_mapping.atlas_planes import evaluate_fit, export_scanned_plane, scan_planes, summarize_planes
 from qnp_mapping.stacking_workflow import (StackContext, run_candidates, run_export_stacking, run_landmark,
                                            run_report, run_stack)
 from section_mapping.alignment import Similarity2D
@@ -18,7 +23,7 @@ from section_mapping.atlas import to_world
 from section_mapping.regional_records import file_sha256, similarity_candidate, write_json
 
 
-def run_mapping(config, specimen, run, job, stage, review):
+def run_mapping(config, specimen, run, job, stage, review, plane_scan=None):
     priors = set(specimen.get("priors", ()))
     plain = StackContext(config, job)
     if stage == "locate":
@@ -42,6 +47,14 @@ def run_mapping(config, specimen, run, job, stage, review):
             run_stack(preferred, flags, resume=True)
             run_candidates(preferred)
             export_profiles(preferred)
+        if plane_scan:
+            # Global oblique localization (the stacking search is coronal); resumable, reported
+            # beside the stacking candidates, never selected automatically.
+            grid = resolve_path(config, job["atlas_scan"]["output_dir"]) / "plane_scores.csv"
+            if plane_scan == "dense" and not grid.is_file():
+                raise ValueError("--plane-scan dense re-searches basins of the grid scan: run --plane-scan grid first")
+            scan_planes(config, job, dense=plane_scan == "dense")
+            summarize_planes(config, job)
     elif stage == "qc":
         run_report(plain)
         for folder in plain.base_out.glob("*/candidates.json"):
@@ -56,6 +69,11 @@ def run_mapping(config, specimen, run, job, stage, review):
             args = SimpleNamespace(registration=f"{job['_name']}_{path.parent.parent.name}", stage="qc",
                                    steps=None, init=None, overwrite=False)
             run_registration(config, record, args)
+            for completed in sorted(Path(record["output_dir"]).glob("init_*/COMPLETED.json")):
+                evaluation = evaluate_fit(config, job["atlas_scan"], record, completed.parent)
+                print(f"{completed.parent}: ribbon on atlas labels, rigid -> after xIV",
+                      json.dumps({k: [round(evaluation["ribbon_landing_rigid"]["all"][k], 3),
+                                      round(v, 3)] for k, v in evaluation["ribbon_landing_after_xiv"]["all"].items()}))
     else:
         run_reviewed(config, specimen, run, job, stage, review)
 
@@ -93,20 +111,30 @@ def run_reviewed(config, specimen, run, job, stage, review):
     if stage == "compose" and action == "withhold":
         write_json(output / "consolidation.json", {"status": "withheld", "review": review})
         return
-    priors = set(review.get("priors", specimen.get("priors", ())))
-    ctx = StackContext(config, job, region_prior="region_prior" in priors, landmark_slab="landmark_slab" in priors)
-    section = review["stain"]
-    candidate = review.get("candidate")
-    evidence = ctx.out / ("report.json" if candidate in (None, "report") else "candidates.json")
-    if review.get("profile_sha256") != file_sha256(evidence):
-        raise ValueError(f"Review must identify the current SHA-256 for {evidence}")
-    export = run_export_stacking(ctx, section, candidate)
-    if export["stacking_handoff"]["host_anchor"] != section:
-        raise ValueError("Select the independent anchor as reference and transport the passenger through it")
+    if review.get("plane") is not None:
+        if stage != "fit":
+            raise ValueError("compose and the run graph follow the coronal stacking coordinate; a scanned (oblique) "
+                             "plane is a localization and fit hypothesis: fit it, then evaluate it with --stage qc")
+        scores = resolve_path(config, job["atlas_scan"]["output_dir"]) / "plane_scores.csv"
+        if review.get("scan_sha256") != file_sha256(scores):
+            raise ValueError(f"Review must identify the current SHA-256 for {scores} (scan_sha256)")
+        export = export_scanned_plane(config, job, review["plane"])
+        section, dest = "consensus", run / "fits" / "atlas_scan" / "consensus" / review["plane"]
+    else:
+        priors = set(review.get("priors", specimen.get("priors", ())))
+        ctx = StackContext(config, job, region_prior="region_prior" in priors, landmark_slab="landmark_slab" in priors)
+        section = review["stain"]
+        candidate = review.get("candidate")
+        evidence = ctx.out / ("report.json" if candidate in (None, "report") else "candidates.json")
+        if review.get("profile_sha256") != file_sha256(evidence):
+            raise ValueError(f"Review must identify the current SHA-256 for {evidence}")
+        export = run_export_stacking(ctx, section, candidate)
+        if export["stacking_handoff"]["host_anchor"] != section:
+            raise ValueError("Select the independent anchor as reference and transport the passenger through it")
+        dest = run / "fits" / ctx.out.name / section / (candidate or "eligible")
     if stage == "fit" or action == "fitted":
         model = config["registrations"][specimen["model_from_registration"]]
         paths = export["paths"]
-        dest = run / "fits" / ctx.out.name / section / (candidate or "eligible")
         record = {**model, "source_particles": paths["source_npz"], "target_particles": paths["target_npz"],
                   "qc_strip_cells": paths["qc_points_npz"], "output_dir": str(dest)}
     if stage == "fit":

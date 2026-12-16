@@ -31,6 +31,8 @@ Review alignment and candidate figures before choosing a reference. Store decisi
 
 **MTG.** Inspect `localization/REPORT.md` and the prior-assisted `localization/region_prior__landmark_slab/{REPORT.md,candidates.json}`. Review the anchor roles, depth windows, flags and data-only prior verdict. A fit or composition review names the reference anchor in `stain`, the reviewed file hash in `profile_sha256` and optionally a `candidate`. Hash that branch's `report.json` for the default eligible placement or explicit `report`. Hash `candidates.json` for `unconstrained`, `admissible` or `admissible-refined`. The default branch uses the configured priors. Use `"priors": []` to review the plain report. The placement gate requires an explicit candidate when the record flags eligibility concerns. Passengers inherit the reviewed anchor's mapping.
 
+**Oblique planes (MTG, optional).** The stacking search uses coronal planes. To test oblique cutting planes, run `qnp --stage locate --plane-scan` (the configured pitch × yaw × y grid, CPU, resumable), then optionally `--plane-scan dense` (the configured basin re-search). Read `atlas_scan/summary.json` and its profile figures: planes within the stain-replicate δ of the best tie. To fit a scanned plane, use a fit review with `"plane": "<plane_id>"` and `scan_sha256` (the hash of `atlas_scan/plane_scores.csv`) in place of `stain`/`profile_sha256`. Composition and the run graph stay on the coronal stacking coordinate, so a scanned plane is fitted and evaluated but not composed.
+
 **Hippocampus.** Inspect the native RGB/HALO, coronal anatomy, depth and scale figures. Under `localization/<donor>_<hemisphere>/`, `candidates.json` lists each stain's depths, poses and profile hashes. Choose an independent candidate for anatomical calibration. Save a JSON review like the following, using the reviewed stain and depth, then run `qnp --stage locate --review calibrate.json`.
 
 ```json
@@ -52,9 +54,15 @@ Calibration produces fixed and narrow searches with the reviewed orientation. An
 | --- | --- |
 | `qnp --stage fit --review fit.json` | Use `"decision": "fit"` and the MTG or hippocampal selection above. For a regular hippocampal fit use `mode` of `fixed` or `narrow`, `y_mm` and the selected stain's `profiles.json` hash. Rigid is the default. |
 | `qnp --stage compose --review reference.json` | Use the same selection with `"decision": "scan"` or `"decision": "fitted"`. For a fitted map add `fit_sha256` from the hippocampal result's `fit.json` or the MTG fit initialization's `COMPLETED.json`. Use `"decision": "withhold"` and an anatomical `reason` for unresolved cases. Use `"decision": "retain"` with the current consolidation's `mapping_sha256` to record retention. |
-| `qnp --stage qc` | Regenerate the established regional QC. MTG renders profile and candidate reports and native fit QC. Hippocampus renders coronal RGB/HALO overlays and, after a reference is composed, 3D reference and multistain views. |
+| `qnp --stage qc` | Regenerate the established regional QC. MTG renders profile and candidate reports, native fit QC and, for every completed fit, the post-fit anatomical evaluation: `anatomical_evaluation.json` and `atlas_correspondence.png` in the fit initialization, giving where the independent NeuN HALO ribbon lands on the atlas gyral labels at the rigid placement and after the xIV deformation, by depth from pia. Hippocampus renders coronal RGB/HALO overlays and, after a reference is composed, 3D reference and multistain views; its fits record `halo_landing` (HALO subfields on atlas labels after deformation) and its `align` stage records tissue and HALO-subfield Dice per stain (`alignment/outline_poses.json`, `independent_checks`). |
 
 Read the MTG `reference_based/consolidation.json` or hippocampal `localization/<donor>_<hemisphere>/consolidation.json` for the outcome. The `reference_based/` archives hold source particle coordinates and masses plus mapped MNI RAS coordinates. MTG uses the recorded atlas plane origin and basis. Hippocampus uses MNI x,z at the selected coronal depth. Review mapped ribbons or HALO contours where available alongside the whole-section transport.
+
+### Runs written before the `alignment/` layout
+
+The saved DLPFC reviews (`results/review/qnp_dlpfc/H20.33.034`, `.../H20.33.043`, Dec 2026) predate the per-run `alignment/` folder: their `transforms.json` is at the run's top level. `--stage graph` reopens them and writes the same graph as before. `--stage qc` cannot, because the stacking report reads `<run>/alignment/transforms.json`; it stops with a missing-file error and writes nothing. Their saved reports and figures remain the record. To regenerate QC with current code, rerun the job in a new run directory from `prepare`. Do not move files inside the saved review.
+
+Each run's identity includes the SHA-256 of `configs/project_config.yaml`, so any edit to that file, even to a comment, stops existing runs from reopening. Its comments therefore still name some retired scripts; the current names are in [section mapping §2](section_mapping.md).
 
 ## Anatomical QC figures
 

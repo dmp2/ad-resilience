@@ -60,6 +60,13 @@ left-hemisphere jobs are refused there, and cortical fits are likely contralater
 ANTsPyX is optional (`configs/requirements-ants.txt`): only donor-MRI registration, transfer QC,
 `compose` and `compare-paths` need it; localization, graphs and the other figures do not.
 
+- **Oblique planes.** The stacking search is coronal. `--stage locate --plane-scan` adds the global
+  pitch × yaw × y scan (`<run>/atlas_scan`, then `--plane-scan dense`); a fit review with `"plane"`
+  and `scan_sha256` fits a scanned plane. Fit only: composition stays on the stacking coordinate.
+- **Post-fit evaluation.** `--stage qc` writes `anatomical_evaluation.json` and
+  `atlas_correspondence.png` for every fit: the independent NeuN HALO ribbon on the atlas labels,
+  rigid vs after xIV, by depth. Report it with the fit; it tests label consistency, not truth.
+
 ### Historical commands
 
 The per-stage CLIs of the November 2026 runs (`map_qnp_sections.py`,

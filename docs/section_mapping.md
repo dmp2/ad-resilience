@@ -250,8 +250,9 @@ The objective is
     pose: both sections are in the QNP local frame, related by the rigid alignment edge M, so
     slide → plane is A(M x − τ).
   - The target is S's own full-level (500 µm) particles.
-- *Legacy (plane export).* A row of the tilted-plane scan table, with the consensus target
-  (historical; at tag `qnp_anatomy_preconsolidation_20261216`).
+- *Scanned plane (review `plane`).* A row of the oblique-plane scan table (`locate
+  --plane-scan`), with the consensus target (`atlas_planes.export_scanned_plane`). Fit only:
+  composition and the run graph follow the coronal stacking coordinate.
 
 **Gate (stacking hand-off).** Without a review `candidate`, a placement must be *eligible for automatic
 export*: nothing recorded may contest it. It is **not** eligible when:
@@ -332,8 +333,9 @@ q="python src/scripts/map_qnp_region.py --job H20.33.043_MTG --run-dir RUN"
 $q --stage run                         # prepare -> particles -> align -> locate (roles ... candidates, priors)
 $q --stage compose --review r.json     # reviewed stacking -> xIV hand-off and multistain transport
 $q --stage fit --review f.json         # optional native xIV refinement of the reviewed placement
-$q --stage qc                          # reports and native-fit QC
+$q --stage qc                          # reports, native-fit QC and post-fit anatomical evaluation
 $q --stage graph                       # realized transformation graph
+$q --stage locate --plane-scan         # optional: oblique-plane scan (then --plane-scan dense)
 ```
 
 The review JSON names the anchor, the hashed evidence and an explicit `candidate` when the
@@ -345,8 +347,9 @@ CLIs used for the November 2026 runs (`map_qnp_sections.py --stage ...`,
 ### Stacking stages (`qnp_mapping.stacking_workflow`)
 
 `map_qnp_region.py --stage locate` runs `run_stack` (and, with priors, `run_landmark`,
-`run_stack`, `run_candidates` in the prior's folder); `--stage qc` runs `run_report`;
-`fit`/`compose` run `run_export_stacking`.
+`run_stack`, `run_candidates` in the prior's folder); `--stage qc` runs `run_report`, the
+driver's fit QC and `atlas_planes.evaluate_fit` for every completed fit; `fit`/`compose` run
+`run_export_stacking`.
 
 | function | does | main outputs (`<run>/localization[/<prior folder>]`) |
 |---|---|---|
@@ -361,9 +364,25 @@ CLIs used for the November 2026 runs (`map_qnp_sections.py --stage ...`,
 | `run_candidates` | admissible vs unconstrained, data only | `candidates.json`, `candidates.png` |
 | `run_export_stacking` | stacking → xIV hand-off (gated; §1.6) | `export.stacking_dir/<run>/S_<plane>[_c]/` archives, `<run folder>/export_S_<plane>[_c].json` |
 
-The legacy tilted-plane scan, plane export, post-fit ribbon-landing evaluation and atlas-feature
-figures are not part of the routine; they are at the same tag. Their numerical parts (plane
-search, scoring, landing, pial distances) remain in `section_mapping`.
+### Oblique planes and post-fit evaluation (`qnp_mapping.atlas_planes`)
+
+The stacking search is coronal; `run_candidates` only checks tilt locally (±10° pitch × yaw,
+refined from the candidate pose). Global oblique localization is the plane scan:
+
+| function | run by | does | outputs (`<run>/atlas_scan`, fits) |
+|---|---|---|---|
+| `scan_planes` | `locate --plane-scan [grid\|dense]` | CPU similarity search on every (representation, pitch × yaw × y plane); resumable; ribbon landing per plane (not used by the fit) | `plane_scores.csv`, `plane_scores_dense.csv` |
+| `summarize_planes` | same | stain-replicate δ, confidence sets (score ≤ best + δ), dense basins | `summary.json`, `score_profiles.png`, `score_vs_ribbon_landing.png`, `dense_basin_profiles.png` |
+| `export_scanned_plane` | `fit` with a review `plane` (+ `scan_sha256` of `plane_scores.csv`) | xIV inputs for that plane (oblique or coronal) | `registration_inputs/planes/<plane>/`, `atlas_scan/[<record_subdir>/]export_<plane>.json`; fit in `fits/atlas_scan/consensus/<plane>/` |
+| `evaluate_fit` | `qc`, every completed fit | NeuN HALO ribbon (never fitted) on the atlas labels (`fine_regions`, other gray, white, outside) at the rigid placement and after xIV, overall and by depth from pia, and its displacement | `<fit>/anatomical_evaluation.json`, `<fit>/atlas_correspondence.png` |
+
+A scanned plane is a hypothesis, not an estimate of the cutting plane; candidates within δ tie.
+Landing fractions test consistency with a population label, not ground truth; when a fit used
+the HALO anatomical term, the annotated landing in `anatomical_diagnostics.json` is what it
+optimised. These were the `scan`, `summarize`, `export --plane` and `evaluate` stages of the
+retired `map_qnp_sections.py` (numerics unchanged). The atlas-feature figures stay retired at tag
+`qnp_anatomy_preconsolidation_20261216`; their channel checks run in every export
+(`_anatomy_checks`).
 
 The prior folders are `region_prior/`, `landmark_slab/` and `region_prior__landmark_slab/`.
 Priors never change the unconstrained run in the base folder.
@@ -436,6 +455,7 @@ General methods live in `src/section_mapping/` (no dataset knowledge). SEA-AD QN
 | workflow (stacking stages, priors, candidates) | `qnp_mapping/stacking_workflow.py` |
 | stacking → xIV hand-off (selection, checks) | `stacking_workflow.select_placement`, `run_export_stacking` |
 | xIV input writer | `qnp_mapping/atlas_planes.py` (`write_xiv_inputs`) |
+| oblique-plane scan, scanned-plane export, post-fit anatomical evaluation | `qnp_mapping/atlas_planes.py` (`scan_planes`, `summarize_planes`, `export_scanned_plane`, `evaluate_fit`) |
 | xIV registration driver | `scripts/framework_script_AtlasToSectionCrossModalBoundary.py` (registration records); trajectories `visualization.cli xiv-trajectory` |
 | regional entry point, run identity, reference dispatch | `scripts/map_qnp_region.py`; adapters `qnp_mapping/regional_cortex.py`, `regional_hippocampus.py`, `regional_native.py`; records `section_mapping/regional_records.py` |
 | hippocampal crops, atlas cache, measures, matched localization, native fits, review | `qnp_mapping/hippocampus_*.py` |

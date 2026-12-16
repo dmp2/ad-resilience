@@ -10,7 +10,8 @@ This package holds the QNP-specific steps that read jobs, slides and saved recor
 ``particles``             slide inventory and gray/white + OD particles
 ``multistain``            rigid inter-stain alignment into the reference stain's frame
 ``stacking_workflow``     roles, stacking coordinate, priors, candidates, stacking -> xIV hand-off
-``atlas_planes``          atlas set-up and the atlas-plane -> xIV input writer
+``atlas_planes``          atlas set-up, oblique-plane scan, the atlas-plane -> xIV input writer
+                          and the post-fit anatomical evaluation
 ``hippocampus_*``         hippocampal crops, atlas cache, measures, matched localization,
                           native fits and anatomical review
 

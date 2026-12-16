@@ -43,6 +43,9 @@ def test_legacy_mtg_policy_and_regional_output_paths(tmp_path):
     assert job["atlas_scan"]["stacking"]["output_dir"] == str(tmp_path / "localization")
     assert job["particle_dir"] == str(tmp_path / "particles")
     assert job["alignment"]["output_dir"] == str(tmp_path / "alignment")
+    # A scanned-plane export writes into the run, never into the shared derivatives.
+    assert job["atlas_scan"]["output_dir"] == str(tmp_path / "atlas_scan")
+    assert job["atlas_scan"]["export"]["source_npz"] == str(tmp_path / "registration_inputs/planes/{plane_id}/ahrav2_tissue_plane.npz")
 
 
 def test_crop_identity_and_named_transform(tmp_path):
@@ -186,3 +189,56 @@ def test_mtg_candidate_record_keeps_native_plane_frame(tmp_path, monkeypatch):
     np.testing.assert_array_equal(result["plane_embedding"]["origin_mm"], [3, -25, 4])
     np.testing.assert_array_equal(Similarity2D.from_dict(result["transform"]["pose"]).section_to_moving([[2, 3]]),
                                   pose.section_to_moving([[2, 3]]))
+
+
+def test_cortical_qc_evaluates_every_completed_fit(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import qnp_mapping.regional_cortex as regional
+    import scripts.framework_script_AtlasToSectionCrossModalBoundary as driver
+
+    context = SimpleNamespace(base_out=tmp_path / "localization")
+    monkeypatch.setattr(regional, "StackContext", lambda *args, **kwargs: context)
+    monkeypatch.setattr(regional, "run_report", lambda ctx: None)
+    monkeypatch.setattr(driver, "run_registration", lambda *args: None)
+    evaluated = []
+    landing = {"all": {"MTG": 0.5, "outside": 0.5}}
+
+    def evaluate(config, scan, record, fit_dir):
+        evaluated.append((record["output_dir"], fit_dir.name))
+        return {"ribbon_landing_rigid": landing, "ribbon_landing_after_xiv": landing}
+
+    monkeypatch.setattr(regional, "evaluate_fit", evaluate)
+    fits = {"localization/NEUN/eligible": ["init_r000_f0"], "atlas_scan/consensus/p+015_w+015_y-062.5": ["init_r000_f0", "init_r001_f1"]}
+    for folder, inits in fits.items():
+        dest = tmp_path / "fits" / folder
+        for init in inits + ["init_unfinished"]:
+            (dest / init).mkdir(parents=True)
+        for init in inits:
+            (dest / init / "COMPLETED.json").write_text("{}")
+        (dest / "registration_record.json").write_text(json.dumps({"output_dir": str(dest)}))
+    regional.run_mapping({}, {}, tmp_path, {"_name": "job", "atlas_scan": {}}, "qc", None)
+    assert sorted(evaluated) == sorted((str(tmp_path / "fits" / f), i) for f, inits in fits.items() for i in inits)
+
+
+def test_scanned_plane_review_is_fitted_not_composed(tmp_path):
+    import qnp_mapping.regional_cortex as regional
+
+    job = {"atlas_scan": {"output_dir": str(tmp_path / "atlas_scan")}}
+    (tmp_path / "atlas_scan").mkdir()
+    (tmp_path / "atlas_scan" / "plane_scores.csv").write_text("representation,plane_id\n")
+    review = {"decision": "scan", "plane": "p+015_w+015_y-062.5", "scan_sha256": "stale"}
+    with pytest.raises(ValueError, match="coronal stacking coordinate"):
+        regional.run_reviewed({}, {}, tmp_path, job, "compose", review)
+    with pytest.raises(ValueError, match="scan_sha256"):
+        regional.run_reviewed({}, {}, tmp_path, job, "fit", {**review, "decision": "fit"})
+
+
+def test_plane_scan_applies_to_locate_only(tmp_path, capsys):
+    from map_qnp_region import main
+
+    run = tmp_path / "run"
+    with pytest.raises(SystemExit, match="2"):
+        main(["--job", "H20.33.034_MTG", "--run-dir", str(run), "--stage", "qc", "--plane-scan"])
+    assert "--plane-scan applies to locate" in capsys.readouterr().err
+    assert not run.exists()

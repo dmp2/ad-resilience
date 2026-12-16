@@ -12,7 +12,7 @@ from config_setup.project_config import resolve_path
 from qnp_mapping.hippocampus_job import MappingJob
 from qnp_mapping.hippocampus_matched import MatchedJob, read, scan
 from qnp_mapping.hippocampus_atlas import atlas_inputs
-from qnp_mapping.hippocampus_rigid import matrix, prepare_pair
+from qnp_mapping.hippocampus_rigid import anatomical_metrics, matrix, prepare_pair
 from qnp_mapping.hippocampus_review import AtlasFigures, consolidate, fits
 from qnp_mapping.hippocampus_sections import loaded, section_inputs
 from qnp_mapping.hippocampus_native_fit import NativeFit
@@ -36,7 +36,16 @@ def alignment(specimen, run):
             poses[stain] = matrix(pose).tolist()
         edges.append({"from": f"qnp_crop_mm:{crop_id(specimen, stain)}",
                       "to": f"qnp_crop_mm:{ref_id}", "units": "mm", "matrix_xy": poses[stain]})
-    result = {"reference_stain": ref, "stain_to_reference_crop_mm": poses, "scores": scores, "edges": edges}
+    fixed, fixed_crop = section_inputs(ref_id, particles=run / "particles")[:2]
+    checks = {}
+    for stain in slides:
+        if stain != ref:
+            moving, crop = section_inputs(crop_id(specimen, stain), particles=run / "particles")[:2]
+            checks[stain] = anatomical_metrics(moving, fixed, crop["pixel_size_mm_rc"], fixed_crop["pixel_size_mm_rc"],
+                                               np.asarray(poses[stain]))
+    result = {"reference_stain": ref, "stain_to_reference_crop_mm": poses, "scores": scores, "edges": edges,
+              "independent_checks": {**checks, "note": "tissue and HALO subfield Dice at the pose (32 um sampling); "
+                                                       "the pose search sees tissue only"}}
     write_json(run / "alignment" / "outline_poses.json", result)
     plot_alignment(specimen, run, poses)
 

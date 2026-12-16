@@ -153,3 +153,54 @@ def test_stacking_handoff_poses_reproduce_their_scores(config):
     assert passenger["host"] == "NEUN"
     for sel in (established, compared, admissible, passenger):
         assert abs(sel["score_check"]["recomputed"] - sel["score_check"]["recorded"]) <= 1e-4
+
+
+# --------------------------------------------------------------------------------------
+# Restored shared operations: oblique-plane summary and post-fit evaluation (saved 034 MTG)
+# --------------------------------------------------------------------------------------
+
+PLANE_SCAN = RESULTS / "qnp_H20.33.034_MTG_atlas_plane_scan"
+
+
+def _close(a, b, where=""):
+    if isinstance(a, dict):
+        assert set(a) == set(b), where
+        for key in a:
+            _close(a[key], b[key], f"{where}.{key}")
+    elif isinstance(a, list):
+        assert len(a) == len(b), where
+        for i, (x, y) in enumerate(zip(a, b)):
+            _close(x, y, f"{where}[{i}]")
+    elif isinstance(a, float) and isinstance(b, (int, float)):
+        assert a == pytest.approx(b, rel=1e-9, abs=1e-12), where
+    else:
+        assert a == b, where
+
+
+@pytest.mark.skipif(not (PLANE_SCAN / "summary.json").is_file(), reason="saved plane scan absent")
+def test_plane_scan_summary_reproduces_the_saved_one(config, tmp_path):
+    from config_setup.qnp_jobs import resolve_qnp_job
+    from qnp_mapping.atlas_planes import summarize_planes
+
+    for name in ("plane_scores.csv", "plane_scores_dense.csv"):
+        shutil.copy2(PLANE_SCAN / name, tmp_path / name)
+    job = resolve_qnp_job(config, "H20.33.034_MTG")
+    summary = summarize_planes(config, job, out_dir=tmp_path)
+    _close(json.loads(json.dumps(summary)), json.loads((PLANE_SCAN / "summary.json").read_text()))
+
+
+@pytest.mark.parametrize("basin", ["A", "B"])
+def test_post_fit_evaluation_reproduces_the_saved_one(config, tmp_path, basin):
+    from config_setup.qnp_jobs import resolve_qnp_job
+    from qnp_mapping.atlas_planes import evaluate_fit
+
+    fit = RESULTS / f"ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_{basin}" / "init_r000_f0"
+    if not (fit / "anatomical_evaluation.json").is_file():
+        pytest.skip("saved basin fit absent")
+    source = Path(json.loads((fit / "input_manifest.json").read_text())["source_particles"])
+    record = {"source_particles": str(source), "qc_strip_cells": str(source.with_name("qnp_ribbon_points_in_plane.npz"))}
+    got = evaluate_fit(config, resolve_qnp_job(config, "H20.33.034_MTG")["atlas_scan"], record, fit, output_dir=tmp_path)
+    saved = json.loads((fit / "anatomical_evaluation.json").read_text())
+    for key in ("plane_id", "ribbon_landing_rigid", "ribbon_landing_after_xiv", "ribbon_displacement_by_xiv_mm"):
+        _close(got[key], saved[key], key)
+    assert (tmp_path / "atlas_correspondence.png").is_file()
