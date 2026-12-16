@@ -693,7 +693,9 @@ def render_complete():
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--stage", choices=("preflight", "build", "baseline-scenes", "omics-inputs", "omics-correspondence", "render-complete"), required=True)
+    p.add_argument("--job", default=QNP_JOB, help=f"QNP job under qnp_section_inputs (default {QNP_JOB})")
     args = p.parse_args()
+    globals()["QNP_JOB"] = args.job  # every stage reads the module-level job name
     {"preflight": preflight, "build": build, "baseline-scenes": baseline_scenes, "omics-inputs": omics_inputs, "omics-correspondence": omics_correspondence, "render-complete": render_complete}[args.stage]()
 
 

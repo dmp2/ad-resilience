@@ -220,6 +220,11 @@ The diagnostics carry no thresholds and decide nothing:
 - the tissue share inside the support;
 - a local ±10° pitch × yaw check.
 
+**Acquisition-informed review.** The [SEA-AD acquisition and DLPFC reassessment](qnp_acquisition_localization.md)
+distinguishes modality-specific dissection rules, atlas phase envelopes and donor block
+provenance. The callosal and commissural domains support review of saved DLPFC candidates.
+The same evidence model applies to HIP–MEC, V1C and later regions.
+
 ### 1.6 Deformable registration (xIV-LDDMM)
 
 The deformable step is handed to the vendored xIV-LDDMM (`vendor/xIV-LDDMM-Particle`; see

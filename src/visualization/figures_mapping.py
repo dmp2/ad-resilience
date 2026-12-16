@@ -76,7 +76,7 @@ def _brain_box(atlas: Mapping) -> np.ndarray:
     return np.array([world.min(0), world.max(0)])  # [[xmin, ymin, zmin], [xmax, ymax, zmax]]
 
 
-def _overlay(ax, labels2d, template2d, extent, structures, alpha=0.45):
+def _overlay(ax, labels2d, template2d, extent, structures, alpha=0.45, *, colors=None):
     from matplotlib.colors import ListedColormap
 
     t = template2d.astype(float)
@@ -87,7 +87,7 @@ def _overlay(ax, labels2d, template2d, extent, structures, alpha=0.45):
         mask = table[np.clip(labels2d, 0, len(table) - 1)] & (labels2d < len(table))
         if not mask.any():
             continue
-        color = _color(name, k)
+        color = colors[name] if colors is not None else _color(name, k)
         ax.imshow(np.where(mask, 1.0, np.nan), cmap=ListedColormap([color]), alpha=alpha, extent=extent,
                   origin="lower", interpolation="nearest", vmin=0, vmax=1)
         ax.contour(np.linspace(extent[0], extent[1], mask.shape[1]), np.linspace(extent[2], extent[3], mask.shape[0]),

@@ -127,6 +127,16 @@ Never reimplement these in a script.
   unless a source establishes them; Allen stain order is only a hypothesis.
 - Joint-specimen and donor-MRI operations are prospective: declare them, do not claim them.
 
+## Required multiscale anatomical QC
+
+Use the same Google Earth–style progression for every anatomical reference, including population atlases, Allen Ding ex vivo anatomy, and donor-native postmortem MRI.
+
+**Whole brain or hemisphere → complete, unclipped ROI with mapped specimen → local 3D cutaway → reference cut face with mapped tissue → complete native histology → linked local biological and computational views.**
+
+Judge placement first against the full ROI. Include hippocampal head, body and tail, or the full extent of the relevant cortical gyri and adjacent context. On donor MRI, identify atlas-transferred labels separately from directly observed image contrast. Link views with projected camera windows and native regions transported through explicit saved graph paths. Use matched scales for detail panels, label changes in view, coordinate frame or display depth, and preserve review states and competing hypotheses. Compare alternate routes in one reference frame with the same section observations wherever possible.
+
+Use the [complete-ROI montages](../../../results/analysis/qnp_checkpoint_placements/multiscale_montage/linked/refined/complete_roi/README.md) as the visual and scientific standard. Reuse the shared surface, camera, cut-face and native-section functions by parameterizing the reference and labels. Include this visualization in anatomical review.
+
 ## Report per section
 
 - role (anchor or passenger);

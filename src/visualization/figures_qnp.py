@@ -75,9 +75,13 @@ def _hbar(fig, mappable, rect, label, ticks=None):
 # A - scale space
 # --------------------------------------------------------------------------------------
 
-def figure_a(config: Mapping, job_name: str, out_dir: Path, representation: dict | None = None) -> list[Path]:
+def figure_a(config: Mapping, job_name: str, out_dir: Path, representation: dict | None = None,
+             stain: str | None = None) -> list[Path]:
+    """Scale space of one section (default: the reference stain; other stains add a suffix)."""
+
     job = S.qnp_job(config, job_name)
-    stain = job["reference_stain"]
+    reference = job["reference_stain"]
+    stain = stain or reference
     slide = job["_slides"][stain]
     maps = S.load_qnp_map(job, stain)
     summary = _summary(job)[stain]["particles"]
@@ -88,17 +92,19 @@ def figure_a(config: Mapping, job_name: str, out_dir: Path, representation: dict
     fig = st.figure(st.FULL_WIDTH_MM, 72)
     axes = [fig.add_axes([0.01 + i * 0.247, 0.27, 0.235, 0.58]) for i in range(4)]
     axes[0].imshow(maps["rgb"].array, extent=maps["rgb"].extent, interpolation="antialiased", rasterized=True)
-    st.panel_title(axes[0], "a", "NeuN histology, 32 µm block mean", "measured")
+    st.panel_title(axes[0], "a", "NeuN histology, 32 µm block mean" if stain == "NEUN"
+                   else f"{STAIN_LABEL.get(stain, stain)}, 32 µm block mean", "measured")
     p = maps["p_wm"].array.astype(float)
     p[~maps["mask"].array.astype(bool)] = np.nan
     im = axes[1].imshow(p, extent=maps["p_wm"].extent, cmap=st.SEQ_BLUE, norm=norm, rasterized=True)
     st.panel_title(axes[1], "b", "p(white matter), 32 µm pixels",
-                   "fixed surrogate reference" if representation else "derived")
+                   (representation.get("status_b", "fixed surrogate reference") if representation else "derived"))
     for ax, letter, tag in ((axes[2], "c", "500um"), (axes[3], "d", "1000um")):
         points = (representation["points"][tag] if representation else
                   S.load_qnp_particles(job["_particle_dir"] / f"{slide.stem}_tissue_classes_{tag}.npz", frame))
         bin_mm = summary[tag]["bin_mm_actual"]
-        _particle_squares(ax, points, bin_mm, points.scalars[representation.get("scalar", "white_fraction") if representation else "white_fraction"].values, st.SEQ_BLUE, norm, bin_mm**2)
+        mass_ref = (representation or {}).get("mass_refs", {}).get(tag, bin_mm**2)
+        _particle_squares(ax, points, bin_mm, points.scalars[representation.get("scalar", "white_fraction") if representation else "white_fraction"].values, st.SEQ_BLUE, norm, mass_ref)
         title = f"{len(points.xy):,} particles, {bin_mm * 1000:.0f} µm bins"
         status = "derived"
         if representation:
@@ -121,7 +127,37 @@ def figure_a(config: Mapping, job_name: str, out_dir: Path, representation: dict
         "position with area proportional to its tissue area (capped at the bin).",
         "These are deterministic binnings of the 32 µm membership, not varifold-optimised representations. Total "
         "tissue area is identical at both scales (390.90 mm²)."])
-    return st.save(fig, out_dir / f"figA_scale_space_{job_name}")
+    return st.save(fig, out_dir / (f"figA_scale_space_{job_name}" + ("" if stain == reference else f"_{stain}")))
+
+
+def compressed_representation(config: Mapping, job_name: str, stain: str) -> dict:
+    """Figure A inputs for the image-varifold compressed sections (no binned panels).
+
+    Panels c and d show the joint (XY + mass) compressions written by
+    ``map_qnp_sections.py --stage compress`` at the two coarsest stacking levels
+    (h 1.0 mm, ~450 particles; h 1.5 mm, ~200), in the slide's own frame.  Marker area is
+    proportional to particle mass on one scale (1 mm^2) in both panels.
+    """
+
+    job = S.qnp_job(config, job_name)
+    stacking = job["atlas_scan"]["stacking"]
+    levels = sorted(stacking["compression"]["levels"].items(), key=lambda kv: kv[1])[:2]  # finest first
+    directory = S.resolve(config, stacking["compressed_dir"])
+    slide = job["_slides"][stain]
+    frame = S.slide_frame(slide)
+    points, titles, statuses = {}, {}, {}
+    for tag, (level, h) in zip(("500um", "1000um"), levels):
+        path = directory / f"{slide.stem}_tissue_classes_{level}.npz"
+        pts = S.load_qnp_particles(path, frame)
+        pts.meta.update(compression_method="image_varifold")
+        points[tag] = pts
+        titles[tag] = f"{len(pts.xy):,} particles, h {h:g} mm"
+        statuses[tag] = "jointly optimised positions and masses"
+    return {"variant": "image-varifold compression", "status_b": "derived", "points": points, "titles": titles, "statuses": statuses,
+            "mass_refs": {"500um": 1.0, "1000um": 1.0}, "scalar": "white_fraction",
+            "color_label": "b: p(WM) per pixel; c, d: white area / tissue area per particle",
+            "caption": [f"{slide.stem}, own slide frame (x right, y down).",
+                        "c, d: joint image-varifold compression of the 500 µm particles; marker area proportional to mass."]}
 
 
 # --------------------------------------------------------------------------------------

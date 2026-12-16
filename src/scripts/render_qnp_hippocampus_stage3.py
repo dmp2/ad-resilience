@@ -96,22 +96,23 @@ def image_border_key():
     return plt.Line2D([], [], color=IMAGE_BORDER_COLOR, linewidth=IMAGE_BORDER_WIDTH, label="QNP image border")
 
 
-def textured_section(plot, rgb, tissue, px, apply_map, y):
+def textured_section(plot, rgb, tissue, px, apply_map, y, *, border=True, name=None, world_map=None):
     h, w = tissue.shape
     rgba = np.dstack((rgb, tissue.astype(np.uint8) * 255))
     # The 2-D texture is attached to a sampled native inverse. Triangle interpolation
     # is exact for a similarity and approximates a nonlinear inverse between samples.
     cc, rr = image_grid(tissue.shape)
     xy = np.column_stack((cc.ravel() * px[1], rr.ravel() * px[0]))
-    xyz = world(apply_map(xy), y)
+    xyz = world(apply_map(xy), y) if world_map is None else world_map(xy)
     q = np.arange(cc.size).reshape(cc.shape)
     corners = np.stack((q[:-1, :-1], q[:-1, 1:], q[1:, 1:], q[1:, :-1]), axis=-1).reshape(-1, 4)
     mesh = pv.PolyData(xyz, np.column_stack((np.full(len(corners), 4), corners)))
     mesh.active_texture_coordinates = np.column_stack(((cc.ravel() + .5) / w, 1 - (rr.ravel() + .5) / h))
     texture = pv.numpy_to_texture(rgba)
     texture.interpolate = True
-    plot.add_mesh(mesh, texture=texture, lighting=False)
-    draw_image_border(plot, xyz[image_perimeter_index(cc.shape)])
+    plot.add_mesh(mesh, texture=texture, lighting=False, name=name)
+    if border:
+        draw_image_border(plot, xyz[image_perimeter_index(cc.shape)])
     return xyz
 
 
@@ -143,9 +144,9 @@ def transform_rings(rings, apply_map, depth):
     return rings, discrepancy
 
 
-def scale_note(ax, img, mm, span):
+def scale_note(ax, img, mm, span, position=(.88, .92)):
     h, w = img.shape[:2]
-    x, y = .88 * w, .92 * h
+    x, y = position[0] * w, position[1] * h
     length = mm * h / span
     ax.plot([x - length, x], [y, y], color="#202b36", linewidth=2)
     ax.text(x - length / 2, y - 8, f"{mm:g} mm", ha="center", va="bottom", fontsize=9)

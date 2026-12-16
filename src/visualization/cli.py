@@ -55,7 +55,7 @@ def cmd_ng_build(args) -> None:
 
     out = {}
     if args.modality in ("qnp", "all"):
-        out.update(ng_scenes.build_qnp(config(), QNP_JOB, level=args.level, overwrite=args.overwrite))
+        out.update(ng_scenes.build_qnp(config(), args.job, level=args.level, overwrite=args.overwrite))
     if args.modality in ("omics", "all"):
         polygons, transform, _ = merfish_polygons()
         xiv = S.load_merfish_xiv(S.PROJECT / MERFISH["xiv_fit"])
@@ -106,15 +106,25 @@ def cmd_figures(args) -> None:
     if args.modality in ("qnp", "all"):
         from . import figures_qnp
 
+        if args.compressed:
+            # Figure A per section with the image-varifold compressions (no binned panels),
+            # beside the reference donor's optimised variant.
+            job = S.qnp_job(config(), args.job)
+            for stain in job["stains"]:
+                rep = figures_qnp.compressed_representation(config(), args.job, stain)
+                paths = figures_qnp.figure_a(config(), args.job, OUT / "qnp" / "iv_structural", representation=rep,
+                                             stain=stain)
+                print("qnp A compressed", stain, [str(p.relative_to(S.PROJECT)) for p in paths])
+            return
         for family in families:
-            paths = getattr(figures_qnp, f"figure_{family.lower()}")(config(), QNP_JOB, OUT / "qnp")
+            paths = getattr(figures_qnp, f"figure_{family.lower()}")(config(), args.job, OUT / "qnp")
             print("qnp", family, [str(p.relative_to(S.PROJECT)) for p in paths])
 
 
 def cmd_validate(args) -> None:
     from . import validate
 
-    report = validate.run(config(), merfish_cells, QNP_JOB, MERFISH, OUT)
+    report = validate.run(config(), merfish_cells, args.job, MERFISH, OUT)
     print(json.dumps(report["summary"], indent=2))
     sys.exit(0 if report["summary"]["all_passed"] else 1)
 
@@ -221,6 +231,7 @@ def main(argv=None) -> None:
         p = sub.add_parser(name)
         p.set_defaults(func=func)
         p.add_argument("--modality", choices=("omics", "qnp", "all"), default="all")
+        p.add_argument("--job", default=QNP_JOB, help=f"QNP job under qnp_section_inputs (default {QNP_JOB})")
         if name == "ng-build":
             p.add_argument("--level", type=int, default=1, help="Aperio level for QNP images (1 = ~2 um/px)")
             p.add_argument("--overwrite", action="store_true", help="rewrite existing OME-Zarr images")
@@ -233,6 +244,8 @@ def main(argv=None) -> None:
             p.add_argument("--viewer-port", type=int, default=0, help="fixed Neuroglancer viewer port (0 = any)")
         if name == "figures":
             p.add_argument("--family", nargs="*", choices=("A", "B", "C"))
+            p.add_argument("--compressed", action="store_true",
+                           help="QNP: Figure A per section with the stacking compressions (h 1.0 / 1.5 mm)")
     args = parser.parse_args(argv)
     args.func(args)
 
