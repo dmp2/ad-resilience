@@ -1,5 +1,7 @@
 # Regional QNP-to-atlas registration plan
 
+> **Historical record.** The script names below are those at tag `qnp_anatomy_preconsolidation_20261216`, where they can be recovered and rerun. Current work uses `src/scripts/map_qnp_region.py` ([regional workflow](qnp_regional_workflow.md)), `python -m section_mapping.transform_graph` and `python -m visualization.cli anatomy`. The retained stage functions live in `src/qnp_mapping/` (see its module docstring for the old → new names).
+
 Unify the orchestration after the [hippocampal scientific baseline](qnp_hippocampus_pr.md) and its native runtime have been approved. The MTG and hippocampus differ in tissue acquisition, feature meaning, atlas support and how anatomical placement is reviewed. The shared scientific contracts are physical millimeter geometry, measured support, explicit coordinate transforms and the existing native xIV loss.
 
 ## Current execution paths

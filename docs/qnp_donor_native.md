@@ -8,7 +8,7 @@ The figures show high signal near the gray ribbon and pial margin, lower signal 
 
 ## Reproduction
 
-Run from the repository root with `ad-resilience-xiv` active. Install ANTsPyX 0.6.3 in an isolated environment or put an isolated installation on `PYTHONPATH` (the December 2026 runs used `/tmp/qnp_native_deps`, which does not survive a reboot). ANTs provides the volumetric atlas → FLAIR registration and point transport only; the section fits use the existing QNP GPU search. A volumetric xIV-LDDMM backend is a planned replacement and is not implemented. [ANTsPy registration API](https://antspy.readthedocs.io/en/latest/registration.html)
+Run from the repository root with `ad-resilience-xiv` active. The section fits use the existing QNP GPU search. ANTs supplied the volumetric atlas → FLAIR registration and its point transport; it is an optional backend (see [Optional ANTsPyX](#optional-antspyx)). A volumetric xIV-LDDMM backend is planned and not implemented.
 
 The donor scan is a `references.donor_flair` entry in `configs/qnp_regions.yaml`: scan path, output folder, support bounds, medial floor and initial pose per donor. Regions carry their transferred label groups (`reference_labels`) and native fitting policy (`reference_fit`: stains, anchor, features, prior, status). The same `map_qnp_region.py` job runs against AHRAv2 or against the donor scan with `--reference donor_flair`. Reference preparation is separate from specimen mapping and writes only the reference folder.
 
@@ -41,7 +41,30 @@ python -m visualization.cli anatomy --figure native-roi                # linked 
 python -m visualization.cli anatomy --figure compare-paths --donor H20.33.034   # atlas vs MRI path
 ```
 
-Left hippocampal jobs are refused: the scans cover the right hemisphere only. A run directory records its resolved job and reference (`resolved_job.json`) and refuses a different one. Native placements carry no review JSON; every one is exploratory and its acceptance stays `unresolved`.
+Left hippocampal jobs are refused: the scans cover the right hemisphere only.
+
+### Optional ANTsPyX
+
+ANTsPyX is not part of the environment and nothing imports it at module load. Only
+`section_mapping.ants_registration` imports `ants`, and only these operations need it:
+`--stage reference --steps register` and `qc` (point round trip), `--stage compose`
+(atlas-frame coordinates) and `visualization.cli anatomy --figure compare-paths`. Without it,
+`inspect`, `support`, `landmarks`, `locate`, `graph` and the `native` / `native-roi` figures
+run unchanged; the operations above stop before writing anything and print the install
+command. Install the versions that produced the December 2026 registrations into a separate
+prefix:
+
+```bash
+export ANTS_PREFIX="$HOME/.local/lib/ad-resilience-antspyx-0.6.3"
+python -m pip install --no-deps --target "$ANTS_PREFIX" -r configs/requirements-ants.txt
+export PYTHONPATH="$PYTHONPATH:$ANTS_PREFIX"
+```
+
+`--no-deps` keeps the environment's numpy, scipy and pandas. Saved registrations are applied
+through `registration.json` (`backend`, transform lists); records without `backend` are ANTs.
+Downstream code calls `donor_mri.transform_points` or `donor_mri.registration_resolver` and never
+the backend, so another estimator only needs to write its own `registration.json` and transform
+application. A run directory records its resolved job and reference (`resolved_job.json`) and refuses a different one. Native placements carry no review JSON; every one is exploratory and its acceptance stays `unresolved`.
 
 Review each `atlas_transfer_qc.png` before interpreting its ROI and search domains. `point_transport_qc.json` records numerical inverse consistency and gross anatomical overlap with the FLAIR-derived support. The ANTs inverse image transform list implements forward native-to-MNI point mapping, with affine inversion as recorded in `section_mapping.donor_mri.transform_points`. The unmasked control is available under `failed_unmasked_registration`. Its temporal labels reached into the bath.
 

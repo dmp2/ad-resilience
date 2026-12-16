@@ -1,0 +1,9 @@
+# Optional ANTsPyX backend for donor-MRI registration and point transport.
+# Not part of the ad-resilience-xiv environment: install into a separate prefix with --no-deps
+# (the environment already provides numpy, scipy, pandas, matplotlib, Pillow, scikit-learn, pyyaml):
+#   python -m pip install --no-deps --target "$ANTS_PREFIX" -r configs/requirements-ants.txt
+#   export PYTHONPATH="$PYTHONPATH:$ANTS_PREFIX"
+# These are the versions that produced the December 2026 donor-native registrations.
+antspyx==0.6.3
+statsmodels==0.15.0
+patsy==1.0.3

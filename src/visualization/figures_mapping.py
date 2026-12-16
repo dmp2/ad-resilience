@@ -1,4 +1,4 @@
-"""Figures of the section-to-atlas mapping workflow (``map_qnp_sections.py``).  Nothing is fitted here.
+"""Figures of the section-to-atlas mapping workflow (``qnp_mapping.stacking_workflow``).  Nothing is fitted here.
 
 A. Anatomical slab prior: 3-D slab in the brain, labelled coronal montage around the landmark,
    sagittal localisation (``render_slab_figures``).

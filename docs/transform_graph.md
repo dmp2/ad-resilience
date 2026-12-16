@@ -6,7 +6,7 @@ The transformation graph describes the following in one JSON document:
 - which mappings were requested;
 - which transforms were calculated, and how far each one can be trusted.
 
-It extends the `transform_graph.json` files that the workflow already writes. Those files come from `qnp_atlas_planes.run_graph` and from the hippocampal stages. The extension adds two optional layers, without a new workflow engine. The numerical methods are unchanged: every implemented operation is an existing stage of [`map_qnp_region.py`](qnp_regional_workflow.md).
+It extends the `transform_graph.json` files that the workflow already writes. Those files came from the former `qnp_atlas_planes.run_graph` and from the hippocampal stages, and now from `map_qnp_region.py --stage graph`. The extension adds two optional layers, without a new workflow engine. The numerical methods are unchanged: every implemented operation is an existing stage of [`map_qnp_region.py`](qnp_regional_workflow.md).
 
 Code: [`section_mapping/transform_graph.py`](../src/section_mapping/transform_graph.py) covers the schema, validation, composition, planning and rendering. [`regional_records.regional_run_graph`](../src/section_mapping/regional_records.py) imports a run's saved records. Examples are in [`configs/transform_graphs/`](../configs/transform_graphs/).
 
@@ -80,7 +80,7 @@ Features that were not measured are `unobserved`, and `"unavailable": "zero"` is
 | `plane_embedding` (`origin_mm`, `u_axis`, `v_axis`) | 2-D → 3-D | No: its inverse is reslicing | Yes |
 | `stack_embedding` (`depth_mm`) | 2-D → 3-D | No | Only at a prescribed depth |
 | `affine_3d` (`matrix_4x4`) | 3-D → 3-D | Yes | Yes |
-| `xiv_plane_flow` | 2-D → 2-D | Separate forward and inverse edges | Only through a runtime resolver (`qnp_regional_mtg_export.native_inverse`) |
+| `xiv_plane_flow` | 2-D → 2-D | Separate forward and inverse edges | Only through a runtime resolver (`qnp_mapping.regional_cortex.native_inverse`) |
 | `nonlinear_3d` | 3-D → 3-D | No | Prospective |
 | `composite_record` | Stored composition | No | Read its record |
 

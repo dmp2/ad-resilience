@@ -12,6 +12,8 @@ figures    static figure families A/B/C        (--modality, --family)
 validate   numerical checks against existing trusted outputs
 xiv-outputs export reference-compatible VTK/PT bundles from saved fits
 anatomy    multiscale anatomical QC of saved QNP mappings (--figure, see below)
+xiv-trajectory  view an xIV fit's saved forward flow (own options: xiv-trajectory --help)
+multimodal MTG QNP + MERFISH 3-D figures / Neuroglancer scene (own options: multimodal --help)
 
 ``anatomy --figure``
 --------------------
@@ -234,6 +236,15 @@ def cmd_xiv_outputs(args) -> None:
 
 
 def cmd_anatomy(args) -> None:
+    from section_mapping.ants_registration import MissingOptionalDependency
+
+    try:
+        _anatomy(args)
+    except MissingOptionalDependency as error:
+        raise SystemExit(str(error)) from None
+
+
+def _anatomy(args) -> None:
     from . import figures_anatomy as FA
     from . import figures_native as FN
     from . import qnp_cases as qc
@@ -282,7 +293,17 @@ def anatomy_parser(sub) -> None:
     p.add_argument("--run-dir", type=Path, help="native mapping run (default <native-dir>/<donor>/A12_R)")
 
 
+# Commands that keep their own argument parsers; the rest of the command line is passed through.
+PASSTHROUGH = {"xiv-trajectory": "visualization.xiv_trajectory", "multimodal": "visualization.figures_multimodal"}
+
+
 def main(argv=None) -> None:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in PASSTHROUGH:
+        import importlib
+
+        importlib.import_module(PASSTHROUGH[argv[0]]).main(argv[1:])
+        return
     parser = argparse.ArgumentParser(prog="visualization.cli", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)

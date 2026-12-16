@@ -2,7 +2,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from prepare_qnp_hippocampus import halo_contours, image_plot
+from qnp_mapping.hippocampus_preparation import halo_contours, image_plot
 from preprocess.qnp_hippocampus import crop_transform, halo_to_native_baseline, transform_xy
 
 
@@ -45,7 +45,7 @@ def test_known_noncentral_rotated_wsi_landmark_reaches_native_crop_once():
 
 def test_asymmetric_texture_and_halo_share_saved_inverse():
     pytest.importorskip("pyvista")
-    from render_qnp_hippocampus_stage3 import transform_rings
+    from visualization.figures_hippocampus import transform_rings
     from visualization.anatomy3d import crop_perimeter, textured_section
 
     class Plot:

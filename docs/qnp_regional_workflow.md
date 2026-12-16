@@ -1,6 +1,6 @@
 # Routine regional QNP registration
 
-Use [`configs/qnp_regions.yaml`](../configs/qnp_regions.yaml) to run cortical (MTG, DLPFC) or hippocampal QNP registration with one command, `src/scripts/map_qnp_region.py`. The reference is a setting: AHRAv2 (default) or a donor-native postmortem MRI (`--reference donor_flair`, see [donor-native mapping](qnp_donor_native.md)). Each run stores its own artifacts and reviewed decisions. The [section mapping](section_mapping.md) and [hippocampal mapping](qnp_hippocampus.md) guides contain the historical replay commands and reviewed results.
+Use [`configs/qnp_regions.yaml`](../configs/qnp_regions.yaml) to run cortical (MTG, DLPFC) or hippocampal QNP registration with one command, `src/scripts/map_qnp_region.py`. Its stages call functions in `src/qnp_mapping/` (stacking, regional cortex, hippocampus, donor-native composition) and the numerical library in `src/section_mapping/`; figures come from `python -m visualization.cli anatomy`. The reference is a setting: AHRAv2 (default) or a donor-native postmortem MRI (`--reference donor_flair`, see [donor-native mapping](qnp_donor_native.md)). Each run stores its own artifacts and reviewed decisions. The [section mapping](section_mapping.md) and [hippocampal mapping](qnp_hippocampus.md) guides contain the historical replay commands and reviewed results.
 
 ## Set up inputs and a job
 

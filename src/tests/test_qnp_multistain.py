@@ -1,33 +1,14 @@
-"""Protect coarse-only variant routing and corresponding fine-start provenance."""
+"""Protect corresponding fine-start provenance in the multistain rigid fit."""
 from pathlib import Path
 import sys
 
 import numpy as np
-import pytest
 
 SRC = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(SRC), str(SRC / 'preprocess'), str(SRC / 'config_setup')]
 
-from scripts import align_qnp_multistain as align
-from scripts.compare_qnp_iv_structural import particle_source
+from qnp_mapping import multistain as align
 from section_mapping.alignment import Similarity2D
-
-
-def test_only_coarse_particles_use_variant_archives(tmp_path):
-    native, iv = tmp_path/'native', tmp_path/'iv'
-    for stain in ('NEUN','LFB','AT','ASYN','GFAP','I6'):
-        stem = f'slide-{stain}'
-        fine = native/f'{stem}_tissue_classes_500um.npz', 'nu_Sub'
-        assert particle_source(native,stem,stain,'fine','baseline',iv) == fine
-        assert particle_source(native,stem,stain,'fine','iv_structural',iv) == fine
-        assert particle_source(native,stem,stain,'coarse','baseline',iv) == (
-            native/f'{stem}_tissue_classes_1000um.npz', 'nu_Sub')
-        assert particle_source(native,stem,stain,'coarse','iv_structural',iv) == (
-            iv/f'{stain}_1000um.npz', 'nu')
-    with pytest.raises(ValueError):
-        particle_source(native,'slide','AT','fine','iv_modality',iv)
-    with pytest.raises(ValueError):
-        particle_source(native,'slide','AT','500um','baseline',iv)
 
 
 def test_each_fine_fit_uses_its_own_coarse_winner(monkeypatch):

@@ -330,7 +330,7 @@ registrations:
     model: *atlas_section_boundary_model
 
   # QNP H20.33.034 MTG consensus (gray/white) <- AHRAv2 tissue-class planes exported by
-  # map_qnp_sections.py --stage export.  The scan left two competing basins
+  # the stacking hand-off (map_qnp_region.py fit/compose).  The scan left two competing basins
   # tied within stain-replicate noise, so both are fitted with one model: A (coronal,
   # y -27.5, annotated ribbon on MTG) and B (pitch/yaw +15, y -62.5, ribbon on fusiform).
   # Inputs are already in the atlas plane frame (rigid scan placement), so they share
@@ -536,8 +536,8 @@ particle_reconstruction_jobs:
 
 # ---------------------------------------------------------------------------------
 # SEA-AD QNP slides -> 2-D particles -> within-QNP alignment -> AHRAv2 stacking -> xIV.
-# Run by src/scripts/prepare_qnp_section_particles.py, align_qnp_multistain.py and
-# map_qnp_sections.py (workflow: docs/section_mapping.md).  Section order and spacing within
+# Run by src/scripts/map_qnp_region.py through qnp_mapping.particles, .multistain and
+# .stacking_workflow (workflow: docs/section_mapping.md).  Section order and spacing within
 # the block are undocumented, so slides stay independent 2-D objects (no z).
 # ---------------------------------------------------------------------------------
 # Shared settings for every QNP job, merged under each qnp_section_inputs block by
@@ -650,11 +650,11 @@ qnp_section_defaults:
       source_npz: "data/derivatives/sea-ad/qnp/registration_inputs/{job}/{plane_id}/ahrav2_tissue_plane.npz"
       target_npz: "data/derivatives/sea-ad/qnp/registration_inputs/{job}/{plane_id}/qnp_consensus_500um_in_plane.npz"
       qc_points_npz: "data/derivatives/sea-ad/qnp/registration_inputs/{job}/{plane_id}/qnp_ribbon_points_in_plane.npz"
-      # map_qnp_sections.py --stage export --section S: the stacking -> xIV hand-off writes
+      # stacking_workflow.run_export_stacking: the stacking -> xIV hand-off writes
       # <stacking_dir>/<run>/<section>_<plane_id>[_<candidate>]/ (same archive formats as above).
       stacking_dir: "data/derivatives/sea-ad/qnp/registration_inputs/{job}/stacking"
     # Stacking coordinate (skill section-to-template-mapping, steps 1-7):
-    # map_qnp_sections.py --stage roles|compress|slabs|profile|passengers|report (or --stage stack).
+    # stacking_workflow run_roles|compress|slabs|profile|passengers|report (run_stack: all).
     stacking:
       output_dir: "results/registrations/qnp_{job}_stacking"
       compressed_dir: "{aligned_dir}/compressed"

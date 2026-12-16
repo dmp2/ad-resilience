@@ -1,5 +1,7 @@
 # Hippocampus QNP preprocessing and feature QC
 
+> **Historical record.** The script names below are those at tag `qnp_anatomy_preconsolidation_20261216`, where they can be recovered and rerun. Current work uses `src/scripts/map_qnp_region.py` ([regional workflow](qnp_regional_workflow.md)), `python -m section_mapping.transform_graph` and `python -m visualization.cli anatomy`. The retained stage functions live in `src/qnp_mapping/` (see its module docstring for the old → new names).
+
 The [Stage 1 decision record](qnp_hippocampus_stage1.md) documents the subsequent reconciliation with MTG, joint RGB OD and HALO particle approximation, the Brodmann reference, and the local rigid pilot. The particle outputs described below are the historical grid-based QC products.
 
 This workflow prepares native Aperio sections from SEA-AD H20.33.034 and H20.33.043 and independent coronal examples from the 2025 AHRAv2 atlas. Atlas planes span the atlas hippocampal extent and are selected from atlas anatomy alone. This stage ends at representation and visual QC.

@@ -1,8 +1,9 @@
-"""Render existing MTG geometry only; never register, fit, or overwrite outputs.
+"""MTG QNP + MERFISH multimodal 3-D figures and Neuroglancer scene from existing geometry.
 
-Run with the wsi-pipeline environment and project PYTHONPATH, e.g.:
-PYTHONPATH=src:src/preprocess:src/config_setup:src/scripts python \
-    src/scripts/render_mtg_multimodal_3d.py
+Renders only; never registers, fits or overwrites outputs.  Run in the wsi-pipeline environment:
+``python -m visualization.cli multimodal [--biological-detail | --serve] [--output-dir DIR]``
+(formerly ``src/scripts/render_mtg_multimodal_3d.py``).  Importing this module redirects
+TMPDIR / MPLCONFIGDIR / XDG_CACHE_HOME under HOME, so the CLI imports it only for that command.
 """
 from __future__ import annotations
 
@@ -435,7 +436,7 @@ def export_neuroglancer(scene, mesh, out):
                                note='Surface cloud and slice point planes; thickness is metadata only in Neuroglancer'))
     command = ('PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:src/preprocess:src/config_setup:src/scripts '
                '/cis/home/dpadova/miniconda3/envs/wsi-pipeline/bin/python '
-               f'src/scripts/render_mtg_multimodal_3d.py --serve --output-dir {out}')
+               f'-m visualization.cli multimodal --serve --output-dir {out}')
     (out/'NEUROGLANCER.md').write_text(
         '# Neuroglancer\n\nStart from the repository root:\n\n```bash\n'+command+
         '\n```\n\nThe command prints a local viewer link. Keep it running while viewing. '
@@ -444,8 +445,8 @@ def export_neuroglancer(scene, mesh, out):
     return paths
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='visualization.cli multimodal', description=__doc__)
     parser.add_argument('--output-dir', type=Path,
                         default=S.PROJECT/'results/analysis/mtg_multimodal_3d_visualization')
     parser.add_argument('--rotations-json', type=Path, help='Mapping stain to display-only degrees')
@@ -460,7 +461,7 @@ def main():
                         help='Render coordinated placement, nine exemplars, and sampling panels')
     parser.add_argument('--prior-scene', type=Path,
                         default=S.PROJECT/'results/analysis/mtg_multimodal_3d_visualization/scene_metadata.json')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     out = args.output_dir.resolve()
     if not out.is_relative_to(Path.home().resolve()):
         parser.error('All outputs must stay under HOME')

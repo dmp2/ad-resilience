@@ -69,7 +69,7 @@ also use the model settings of that time. The MERFISH records need both: see
   expansion shows as larger discs. The 3-D fit (`framework_script_HighFieldToLowFieldIndividual.py`)
   writes upstream's pyvista `plot_registration_3d` view instead, rendered off-screen.
   pyvista 0.49.2 / vtk 9.7.2 are installed in `ad-resilience-xiv`. A rendering failure only warns.
-- `src/scripts/view_xiv_trajectory.py <init_dir>`: opens `trajectory.pt` interactively
+- `python -m visualization.cli xiv-trajectory <init_dir>`: opens `trajectory.pt` interactively
   (default `--viewer 3d`, with time slider, target overlay and π_ST toggles; `--viewer 2d`
   for matplotlib). Add `--save DIR [--times ...] [--pi]` to write images instead.
 - `src/scripts/framework_script_HighFieldToLowFieldIndividual.py`: `model.transform`. It

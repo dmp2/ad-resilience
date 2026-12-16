@@ -411,7 +411,7 @@ def annotated_tissue_masses(maps_file: str | Path, target_X: np.ndarray, target_
     """Annotated tissue area (mm^2, QNP local frame) for each consensus particle.
 
     ``target_X`` / ``target_nu`` are the consensus particles in the local frame (as
-    written by ``align_qnp_multistain.py``) and ``downsample_factor`` is their block size
+    written by ``qnp_mapping.multistain``) and ``downsample_factor`` is their block size
     in 32 um map pixels (``metadata["particles"]["downsample_factor"]``).
 
     Returns ``(masses, record)``: ``masses`` is (N, 1) float64 with

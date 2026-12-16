@@ -82,15 +82,15 @@ def cortical_face(ax, case, atlas, t1, limits):
 
 
 def hippocampal_review(case):
-    from render_qnp_hippocampus_stage3 import medial_temporal_surfaces
-    from review_qnp_hippocampus_stage3 import ReviewAtlas
+    from visualization.figures_hippocampus import medial_temporal_surfaces
+    from qnp_mapping.hippocampus_review import ReviewAtlas
 
     review = ReviewAtlas(qc.hip_job(case["donor"], case["roi"][-1]), depth=case["y"])
     return review, medial_temporal_surfaces(review)
 
 
 def local_panel(case, output, cortex, t1, cortical_meshes):
-    from review_qnp_hippocampus_stage3 import transport_rings
+    from qnp_mapping.hippocampus_review import transport_rings
     from skimage.measure import find_contours
 
     fig, axes = plt.subplots(1, 3, figsize=(14.4, 5.0), layout="constrained", facecolor=BG)
@@ -245,7 +245,7 @@ def tissue(ax, case, letter, *, detail=False):
         panel(ax, f"{letter}  {'NeuN · native RGB / HALO' if detail else 'LFB · native RGB'}",
               crop(source, bounds))
     else:
-        from prepare_qnp_section_particles import LAYER_ORDER
+        from qnp_mapping.particles import LAYER_ORDER
         from .panels import LAYER_COLORS
 
         job = scene.qnp_job(scene.load_project_config(), f"{donor}_MTG")
@@ -412,7 +412,7 @@ def case_geometry(case, saved, cortex_mesh, territories):
 
 
 def coronal(ax, case, data, atlas, t1, title):
-    from review_qnp_hippocampus_stage3 import transport_rings
+    from qnp_mapping.hippocampus_review import transport_rings
 
     lo, hi = data["face"]
     review = data["review"]

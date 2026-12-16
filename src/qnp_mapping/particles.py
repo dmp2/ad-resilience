@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Inventory one donor's QNP slides and turn each into 2-D feature particles.
 
 Inputs and outputs are named by ``qnp_section_inputs.<job>`` in the project YAML.
@@ -15,15 +14,12 @@ Stage ``particles`` (gate 2)
     bins; see ``preprocess.qnp_particles``).  Also writes 32 um maps for overlays,
     ribbon QC points with approximate depth from pia, and QC figures.
 
-Usage::
-
-    PYTHONPATH=src:src/config_setup:src/preprocess python src/scripts/prepare_qnp_section_particles.py \
-        --config configs/project_config.yaml --job H20.33.034_MTG --stage inventory
+Run through ``map_qnp_region.py --job <job> --run-dir <run> --stage inventory|particles`` (the historical
+CLI is at tag ``qnp_anatomy_preconsolidation_20261216``).
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 from typing import Any
@@ -33,8 +29,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from config_setup.project_config import load_config, resolve_path
-from config_setup.qnp_jobs import resolve_qnp_job
+from config_setup.project_config import resolve_path
 from preprocess.particle_utils import FeatureDefinition, save_particle_archive
 from preprocess.qnp_particles import (
     LAYER_ORDER,
@@ -75,17 +70,6 @@ TISSUE_FEATURES = FeatureDefinition(fine_ids=(0, 1), fine_names=("gray_matter", 
 MAP_REDUCTION = 4  # level-2 pixels (~8 um) per overlay-map pixel (~32 um)
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", required=True)
-    parser.add_argument("--job", required=True, help="Name under qnp_section_inputs.")
-    parser.add_argument("--stage", required=True, choices=["inventory", "particles"])
-    parser.add_argument("--stain", action="append", help="Restrict --stage particles to these stains.")
-    parser.add_argument("--overwrite", action="store_true")
-    parser.add_argument("--no-binned-figures", action="store_true",
-                        help="Skip particles_<tag>.png (binned-particle QC); the image-varifold "
-                             "compression figures replace them.")
-    return parser.parse_args()
 
 
 def slide_paths(config: dict, job: dict) -> dict[str, Path]:
@@ -307,23 +291,3 @@ def run_particles(config, job, *, stains=None, overwrite=False, no_binned_figure
         tag = f"{int(round(bin_mm * 1000))}um"
         particle_qc_figure(out_dir, finished, tag, qc_dir / f"particles_{tag}.png")
     print(f"Wrote particles to {out_dir} and QC to {qc_dir}")
-
-
-
-def main() -> None:
-    args = parse_args()
-    config = load_config(args.config)
-    job = resolve_qnp_job(config, args.job)
-    qc_dir = resolve_path(config, job["qc_dir"])
-    qc_dir.mkdir(parents=True, exist_ok=True)
-
-    if args.stage == "inventory":
-        inventory = run_inventory(config, job, qc_dir)
-        print(json.dumps(inventory["readiness"], indent=2))
-        return
-
-    run_particles(config, job, stains=args.stain, overwrite=args.overwrite,
-                  no_binned_figures=args.no_binned_figures)
-
-if __name__ == "__main__":
-    main()

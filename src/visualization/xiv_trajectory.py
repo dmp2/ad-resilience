@@ -18,7 +18,7 @@ flow) to ``DIR/registration_t<t>[_pi].png``, using upstream's own slider and tog
 
 Usage::
 
-    PYTHONPATH=src:src/config_setup python src/scripts/view_xiv_trajectory.py \
+    PYTHONPATH=src:src/config_setup python -m visualization.cli xiv-trajectory \
         results/registrations/<registration>/init_r000_f0 [--viewer 2d] [--save DIR]
 """
 
@@ -40,8 +40,8 @@ MEASURES = ("S", "w_S", "zeta_S", "T", "w_T", "zeta_T")
 CLASS_COLORS = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948")
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="visualization.cli xiv-trajectory", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("fit_dir", type=Path, help="An init_* directory containing trajectory.pt.")
     parser.add_argument("--config", default="configs/project_config.yaml", help="Project YAML (selects xmodmap).")
     parser.add_argument("--viewer", choices=["2d", "3d"], default="3d")
@@ -49,7 +49,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--times", type=float, nargs="+", default=[0.0, 0.5, 1.0],
                         help="Flow fractions to save with --save.")
     parser.add_argument("--pi", action="store_true", help="With --save and the 3d viewer: also save pi_ST-mapped colours.")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def write_trajectory(path: Path, measures: dict[str, Any], frames: list, *, pi_ST=None, stages=("affine+diffeo",),
@@ -199,7 +199,7 @@ def registration_figure_2d(xmodmap, data: dict, k: int, t: float):
 # --------------------------------------------------------------------------------------
 
 # One colour per meaning across the whole QC figure.  The gyral hues are the first three
-# categorical slots (they validate all-pairs) and match map_qnp_sections'
+# categorical slots (they validate all-pairs) and match qnp_mapping.stacking_workflow's
 # ANATOMY_COLORS; other gray / white matter are neutrals.  The structural row draws gray /
 # white in neutrals so no hue means two things.
 QC_ANATOMY_COLORS = {"STG_gray_matter": "#eb6834", "MTG_gray_matter": "#2a78d6", "ITG_gray_matter": "#1baf7a",
@@ -417,8 +417,8 @@ def registration_qc_figure(payload: dict):
     return figure
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv=None) -> None:
+    args = parse_args(argv)
     if args.save is not None:
         import matplotlib
         matplotlib.use("Agg")

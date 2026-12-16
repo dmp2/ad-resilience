@@ -57,25 +57,19 @@ the localization review, optional native fitting, composition and QC. A new cort
 a `regions:` block with the `mtg` adapter and its own `atlas_scan` (see `dlpfc`); a new
 reference is a `references:` block. The donor FLAIR scans cover the right hemisphere only:
 left-hemisphere jobs are refused there, and cortical fits are likely contralateral comparisons.
+ANTsPyX is optional (`configs/requirements-ants.txt`): only donor-MRI registration, transfer QC,
+`compose` and `compare-paths` need it; localization, graphs and the other figures do not.
 
-### Historical MTG commands
+### Historical commands
 
-The environment is `ad-resilience-xiv`. Set `PYTHONPATH=src:src/config_setup:src/preprocess:src/scripts`.
-A new donor needs only `{donor, region}` under `qnp_section_inputs`.
+The per-stage CLIs of the November 2026 runs (`map_qnp_sections.py`,
+`prepare_qnp_section_particles.py`, `align_qnp_multistain.py`, the hippocampal stage scripts)
+are at tag `qnp_anatomy_preconsolidation_20261216`. Their stages now run inside
+`map_qnp_region.py` (`locate` = roles → compress → slabs → profiles → passengers → report, plus
+landmark and candidates for configured priors; `fit`/`compose` = the gated hand-off). Do not
+restore them as scripts; call `qnp_mapping` functions instead.
 
-```bash
-C="--config configs/project_config.yaml --job <donor>_MTG"
-python src/scripts/prepare_qnp_section_particles.py $C --stage inventory   # then --stage particles
-python src/scripts/align_qnp_multistain.py $C
-python src/scripts/map_qnp_sections.py $C --stage stack      # roles, compress, slabs, profiles, passengers, report
-python src/scripts/map_qnp_sections.py $C --stage landmark   # optional LGN slab prior; then profile/report/candidates
-                                                             # with --region-prior --landmark-slab
-python src/scripts/map_qnp_sections.py $C --stage export --section NEUN   # stacking -> xIV inputs (gated)
-# then a registrations.<name> record on the printed paths, framework_script_... --stage support-check / single,
-# and map_qnp_sections.py --stage evaluate --section NEUN --plane <id> --fit-dir <init dir>
-```
-
-**Hand-off gate.** `export --section` exports automatically only an *eligible* placement. A
+**Hand-off gate.** The stacking hand-off (`fit`/`compose`) exports automatically only an *eligible* placement. A
 placement is not eligible when it has:
 
 - a search-boundary flag;
@@ -89,23 +83,27 @@ Otherwise the export refuses and lists why.
 Eligibility only means nothing recorded contests the placement. It is **not** an established
 anatomical correspondence. Report the record's `anatomical_correspondence` field alongside any fit.
 
-Never work around a refusal silently. Choose `--candidate report|unconstrained|admissible|admissible-refined`
-only as a stated decision, and report it.
+Never work around a refusal silently. Name `"candidate": report|unconstrained|admissible|admissible-refined`
+in the review only as a stated decision, and report it.
 
 - A passenger exports with its host anchor's pose. It is not warped on its own evidence: carry
   it through the anchor's map, or fit it rigid.
 - Every export re-scores its pose and records the slide → local → plane composition and the
   mass scaling (`stacking_handoff` in the record).
-- `export --plane` (tilted-plane scan table, consensus target) is the legacy path.
 
-Library code is in `src/section_mapping/`:
+Library code is in `src/section_mapping/` (general, no dataset knowledge):
 
 - `measures`: representation;
 - `atlas`: labels, planes, landmark and slab;
 - `alignment` and `alignment_gpu`: score and search;
-- `stacking`: profiles, δ, windows, decision rules.
+- `stacking`: profiles, δ, windows, decision rules;
+- `transform_graph`, `regional_records`: graphs, run identity;
+- `donor_mri`: donor-MRI reference preparation, transport, cut faces;
+- `ants_registration`: the only module that imports the optional ANTsPyX.
 
-Never reimplement these in a script.
+QNP-specific steps are in `src/qnp_mapping/` (adapters, particles, multistain, stacking workflow,
+hippocampal modules); figures in `src/visualization/`. Never reimplement these in a script, and
+keep ANTs behind `ants_registration` and `donor_mri.transform_points`.
 
 ## Defaults that matter (change only with evidence)
 
@@ -132,7 +130,7 @@ Never reimplement these in a script.
 - **xIV:**
   - one stage `affine+diffeo`, RKHS 8/4/2, varifold 8/4/2/1, `dens_sigma_mm` 0.5, float32;
   - source uncompressed;
-  - run `--stage support-check` before `single`.
+  - run the driver's `--stage support-check` before `single`.
 
 ## Decision rules
 
@@ -141,8 +139,8 @@ Never reimplement these in a script.
 - **Distant candidates:** decide only at full resolution, never on compressed scores.
 - **Model changes** (tilt, scale, features): rerun the global search. Never warm-start.
   Check both flips before inheriting a saved pose.
-- **Priors** (`--region-prior`, `--landmark-slab`) are reported as priors:
-  - always follow them with `--stage candidates` (data-only comparison);
+- **Priors** (region prior, landmark slab; `priors:` in the region config) are reported as priors:
+  - always follow them with the data-only candidates comparison (`locate` does);
   - read `windows_at_prior_bound`;
   - keep ITG in the region support.
 - **HALO MTG supervision** fixes the gyrus, not the depth. Do not use it to pick depth.

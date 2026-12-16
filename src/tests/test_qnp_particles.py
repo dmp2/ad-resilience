@@ -42,7 +42,7 @@ def test_tissue_class_particles_conserve_area_and_split_by_membership():
 def od_export_case(tmp_path):
     import json
     from preprocess.dense_image_utils import save_dense_particle_archive
-    from scripts import align_qnp_multistain as align
+    from qnp_mapping import multistain as align
 
     native, aligned = tmp_path / "native", tmp_path / "aligned"
     aligned.mkdir()
@@ -85,10 +85,8 @@ def test_od_export_only_preserves_features_and_provenance(od_export_case, monkey
         monkeypatch.setattr(align, name, forbidden)
     monkeypatch.setattr(dense_image_utils, "fit_intensity_transform", forbidden)
     monkeypatch.setattr(qnp_particles, "optical_density_particles", forbidden)
-    monkeypatch.setattr(align, "load_config", lambda _: {"qnp_section_inputs": {"synthetic": job}})
-    monkeypatch.setattr(sys, "argv", ["align_qnp_multistain.py", "--config", "unused", "--job", "synthetic",
-                                     "--export-od-only"])
-    align.main()  # No inventory, SVS, maps or tissue-class archives exist in this fixture.
+    # No inventory, SVS, maps or tissue-class archives exist in this fixture.
+    align.run_alignment({"qnp_section_inputs": {"synthetic": job}}, job, export_od_only=True)
     for source, original in sources.items():
         assert source.read_bytes() == original
         target = aligned / f"{source.stem}_local.npz"
@@ -118,10 +116,10 @@ def test_od_export_only_preserves_features_and_provenance(od_export_case, monkey
             matrix = np.asarray(new["slide_to_local"])
             np.testing.assert_allclose(after["X"][:, :2], before["X"][:, :2] @ matrix[:2, :2].T + matrix[:2, 2], atol=1e-6)
     assert (aligned / "transforms.json").read_bytes() == transforms_before
+    config = {"qnp_section_inputs": {"synthetic": job}}
     with pytest.raises(FileExistsError):
-        align.main()
-    monkeypatch.setattr(sys, "argv", sys.argv + ["--overwrite"])
-    align.main()
+        align.run_alignment(config, job, export_od_only=True)
+    align.run_alignment(config, job, export_od_only=True, overwrite=True)
     assert len(list(aligned.glob("*.npz"))) == 4
 
 

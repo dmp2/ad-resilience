@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
-"""Prepare native-orientation bilateral QNP hippocampal sections and atlas QC."""
+"""Native-orientation bilateral QNP hippocampal crops: slide inventory, masks, HALO contours and
+section QC figures (formerly ``prepare_qnp_hippocampus.py``).
+"""
 
 from __future__ import annotations
 
-import argparse
 import csv
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +11,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-import yaml
 from matplotlib.colors import to_rgb
 from matplotlib.patches import Patch
 from PIL import Image
@@ -338,39 +337,3 @@ def process_slide(path, annotation_paths, config, *, derivatives=DERIVATIVES,
     write_json(section_dir / "manifest.json", record)
     print(f"{path.stem}: {len(groups)} crops, {len(polygons)} HALO labels", flush=True)
     return record
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=("inventory", "sections", "atlas", "comparison", "all"), default="all")
-    parser.add_argument("--acquire", action="store_true", help="Download missing WSIs and vectors from the cached inventory")
-    parser.add_argument("--slide", action="append", help="Process only this WSI stem (repeatable)")
-    args = parser.parse_args()
-    config = yaml.safe_load(Path("configs/qnp_hippocampus.yaml").read_text())
-    project_config = yaml.safe_load(Path("configs/project_config.yaml").read_text())["qnp_section_defaults"]
-    if args.stage in {"inventory", "sections", "all"}:
-        objects = inventory(args.acquire)
-        write_json(DERIVATIVES / "inventory.json", objects)
-    if args.stage in {"sections", "all"}:
-        for row in objects:
-            path = Path(row["local_path"])
-            if path.suffix != ".svs" or (args.slide and path.stem not in args.slide):
-                continue
-            vectors = [Path(obj["local_path"]) for obj in objects if obj["key"].split("/")[2] == path.stem
-                       and obj["key"].endswith(".annotations")]
-            missing = [p for p in [path, *vectors] if not p.exists()]
-            if missing:
-                raise FileNotFoundError(f"{path.stem}: rerun with --acquire for {missing}")
-            process_slide(path, vectors, {**project_config, **config})
-    if args.stage in {"atlas", "all"}:
-        from qnp_hippocampus_atlas import build_atlas
-
-        build_atlas(DERIVATIVES / "atlas", QC_ROOT / "atlas", config["atlas"])
-    if args.stage in {"comparison", "all"}:
-        from qnp_hippocampus_atlas import comparison
-
-        comparison(DERIVATIVES, QC_ROOT)
-
-
-if __name__ == "__main__":
-    main()

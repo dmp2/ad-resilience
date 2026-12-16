@@ -123,7 +123,7 @@ def figure_a(config: Mapping, job_name: str, out_dir: Path, representation: dict
     st.caption(fig, representation["caption"] if representation else [
         f"{slide.stem} in its own frame {frame}: x right, y down, origin at the top-left baseline pixel; the block's "
         "anatomical orientation is undocumented.",
-        "c, d: binned soft gray/white area masses (prepare_qnp_section_particles); each square sits at the particle "
+        "c, d: binned soft gray/white area masses (qnp_mapping.particles); each square sits at the particle "
         "position with area proportional to its tissue area (capped at the bin).",
         "These are deterministic binnings of the 32 µm membership, not varifold-optimised representations. Total "
         "tissue area is identical at both scales (390.90 mm²)."])
@@ -134,7 +134,7 @@ def compressed_representation(config: Mapping, job_name: str, stain: str) -> dic
     """Figure A inputs for the image-varifold compressed sections (no binned panels).
 
     Panels c and d show the joint (XY + mass) compressions written by
-    ``map_qnp_sections.py --stage compress`` at the two coarsest stacking levels
+    ``qnp_mapping.stacking_workflow.run_compress`` at the two coarsest stacking levels
     (h 1.0 mm, ~450 particles; h 1.5 mm, ~200), in the slide's own frame.  Marker area is
     proportional to particle mass on one scale (1 mm^2) in both panels.
     """

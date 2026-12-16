@@ -5,8 +5,9 @@ A donor MRI reference is prepared once per scan, independently of any specimen:
 ``inspect``    header record and orthogonal native-RAS review sheet of the acquired volume;
 ``support``    a coarse tissue envelope from local texture, bounded per scan and with a reviewed
                medial floor that removes container artifacts;
-``register``   ANTs registration of the unilateral AHRAv2 template to the scan (shape-distance
-               affine, then masked SyN), which transfers the gyral and Brodmann labels into the scan;
+``register``   registration of the unilateral AHRAv2 template to the scan, which transfers the
+               gyral and Brodmann labels into the scan.  The estimator is ANTs (shape-distance
+               affine, then masked SyN; :mod:`section_mapping.ants_registration`, optional);
 ``qc``         transferred outlines on the scan, point round-trip error and envelope overlap;
 ``landmarks``  atlas-transferred acquisition landmarks (LGN anterior appearance, AC, CC) and the
                slab and commissural search envelopes in scanner RAS mm.
@@ -16,8 +17,13 @@ Specimen mapping then reuses the resulting labels, support and point transport
 (:func:`cut_face_lattice`, :func:`mri_features`, :func:`face_measures`).  Labels on the scan are
 always *atlas-transferred proposals*; only the acquired intensity is observed.
 
-Coordinates are scanner RAS mm.  ANTs point transport works in LPS and in the direction opposite
-to the image warp; :func:`transform_points` hides both conventions.  ``ants`` is imported lazily.
+Responsibilities are kept apart: preparing the reference volumes (here, nibabel only),
+estimating the transformation (``register``, the backend named in ``registration.json``),
+applying saved transformations to labels and points (:func:`transform_points`, dispatching on
+that record's ``backend``; records without the field are ANTs) and composing graph paths
+(:mod:`section_mapping.transform_graph`, via :func:`registration_resolver`).  Only point
+transport, registration and transfer QC need the backend; everything downstream reads saved
+labels, cut faces and mapped coordinates.  Coordinates are scanner RAS mm.
 """
 
 from __future__ import annotations
@@ -35,8 +41,6 @@ from scipy import ndimage as ndi
 from scipy.special import expit
 
 from section_mapping.atlas import build_slab_prior, locate_landmark, voxel_labels
-
-RAS_LPS = np.diag([-1, -1, 1, 1])
 QC_COLORS = ("#ec7936", "#3889ac", "#79a76c", "#bc69b3", "#e7c54f", "#6e9da2")
 # Transferred outlines drawn on the QC sheet: gyral MTG, MFG, SFG, LGN, AC, CC; Brodmann HF head/body/tail.
 QC_GYRAL = (30, 5, 4, 174, 222, 223)
@@ -170,9 +174,7 @@ def tissue_envelope(scan: Path, output: Path, bounds_mm: Sequence[Sequence[float
 # --------------------------------------------------------------------------------------
 
 def _mri_volume(image, mask, output, name):
-    """Write soft outer distance and masked intensity on the same bounded grid."""
-    import ants
-
+    """Write soft outer distance, masked intensity and mask on the same bounded grid; return paths."""
     spacing = image.header.get_zooms()[:3]
     distance = ndi.distance_transform_edt(mask, sampling=spacing)
     distance -= ndi.distance_transform_edt(~mask, sampling=spacing)
@@ -180,11 +182,11 @@ def _mri_volume(image, mask, output, name):
     raw = image.get_fdata(dtype=np.float32)
     low, high = np.percentile(raw[mask], [1, 99])
     values = (np.clip((raw - low) / (high - low), 0, 1) * mask).astype(np.float32)
-    result = []
+    result = {}
     for key, data in (("shape", soft), ("intensity", values), ("mask", mask.astype(np.uint8))):
         path = output / f"{name}_{key}.nii.gz"
         save_image(data, image.affine, path)
-        result.append(ants.image_read(str(path)))
+        result[key] = path
     return result
 
 
@@ -200,15 +202,17 @@ def register_atlas(scan: Path, atlas: Path, output: Path, initial_pose: Mapping[
     """Unilateral AHRAv2 -> scan registration; writes ``native_{gyral,brodmann}.nii.gz``.
 
     ``initial_pose`` {pitch_deg, shift_mm}: the coarse manual atlas-to-native pose from the
-    orthogonal QC.  Requires ``mri_support.nii.gz`` in ``output``.
+    orthogonal QC.  Requires ``mri_support.nii.gz`` in ``output``.  Estimation and label warping
+    use ANTs (optional dependency, :mod:`section_mapping.ants_registration`).
     """
-    import ants
     from scipy.spatial.transform import Rotation
+
+    from section_mapping import ants_registration
 
     if side != "R":
         raise ValueError("Only the right-hemisphere template crop is configured")
+    ants_registration.load()  # fail before writing anything if the backend is missing
     output.mkdir(parents=True, exist_ok=True)
-    flair = ants.image_read(str(scan))
     template_path = atlas / "ahrav2_icbm2009b_symmetric_template_500um_1mm.nii.gz"
     geom = nib.load(template_path)
     labels = {}
@@ -233,39 +237,22 @@ def register_atlas(scan: Path, atlas: Path, output: Path, initial_pose: Mapping[
         data = np.array(raw.dataobj, dtype=np.int16)
         data[np.isin(data, list(excluded | {464}))] = 0
         save_image(data, raw.affine, path)
-    atlas_shape, atlas_intensity, atlas_mask = _mri_volume(geom, mask, output, "atlas")
+    atlas_volumes = _mri_volume(geom, mask, output, "atlas")
 
     support = nib.load(output / "mri_support.nii.gz")
     mri = resample_from_to(nib.load(scan), support, order=1)
-    native_shape, native_intensity, native_mask = _mri_volume(
-        mri, np.asarray(support.dataobj, dtype=bool), output, "flair")
+    native_volumes = _mri_volume(mri, np.asarray(support.dataobj, dtype=bool), output, "flair")
     seed_file = output / "initial_atlas_to_native.mat"
     seed = np.eye(4)
     seed[:3, :3] = Rotation.from_euler("x", initial_pose["pitch_deg"], degrees=True).as_matrix()
     seed[:3, 3] = initial_pose["shift_mm"]
-    lps = RAS_LPS @ seed @ RAS_LPS
-    ants.write_transform(
-        ants.create_ants_transform(matrix=lps[:3, :3], translation=lps[:3, 3]), str(seed_file)
-    )
-    affine_reg = ants.registration(
-        atlas_shape, native_shape, "Affine", initial_transform=str(seed_file),
-        outprefix=str(output / "shape_"), aff_metric="meansquares", aff_random_sampling_rate=0.55,
-        aff_iterations=(100, 80, 45, 15), verbose=True,
-    )
-    reg = ants.registration(
-        atlas_intensity, native_intensity, "SyNOnly", initial_transform=affine_reg["fwdtransforms"],
-        outprefix=str(output / "native_to_mni_"), mask=atlas_mask, moving_mask=native_mask,
-        mask_all_stages=True, syn_metric="mattes", reg_iterations=(32, 20, 10),
-        multivariate_extras=[("MeanSquares", atlas_shape, native_shape, 0.25, 0)],
-        verbose=True,
-    )
-    ants.image_write(reg["warpedmovout"], str(output / "flair_in_mni.nii.gz"))
+    ants_registration.write_seed(seed, seed_file)
+    reg = ants_registration.estimate(atlas_volumes, native_volumes, seed_file, output)
     for family, path in labels.items():
-        warped = ants.apply_transforms(flair, ants.image_read(str(path)), reg["invtransforms"],
-                                       interpolator="nearestNeighbor")
-        ants.image_write(warped, str(output / f"native_{family}.nii.gz"))
+        ants_registration.apply_to_labels(scan, path, reg["invtransforms"], output / f"native_{family}.nii.gz")
     record = {
         "donor": donor, "side": side, "flair": str(scan), "atlas": str(template_path),
+        "backend": "ants",
         "method": "ANTs shape-distance affine, masked SyN with FLAIR/T1 Mattes and shape term",
         "initial_atlas_to_native_ras": seed.tolist(),
         "atlas_to_native_image_transform_list": [Path(p).name for p in reg["invtransforms"]],
@@ -278,19 +265,31 @@ def register_atlas(scan: Path, atlas: Path, output: Path, initial_pose: Mapping[
 
 
 def transform_points(folder: Path, points, to_atlas: bool = True) -> np.ndarray:
-    """Scanner-RAS points -> atlas RAS (``to_atlas``) or back, through the saved ANTs transforms."""
-    import ants
-    import pandas as pd
+    """Scanner-RAS points -> atlas RAS (``to_atlas``) or back, through the reference's saved transforms.
 
-    run = read_json(folder / "registration.json")
-    direction = "atlas_to_native" if to_atlas else "native_to_atlas"
-    names = run[f"{direction}_image_transform_list"]
-    paths = [str(folder / name) for name in names]
-    lps = np.array([-1, -1, 1])
-    table = pd.DataFrame(np.asarray(points) * lps, columns=list("xyz"))
-    placed = ants.apply_transforms_to_points(3, table, paths,
-                                            whichtoinvert=[name.endswith(".mat") and to_atlas for name in names])
-    return placed[list("xyz")].to_numpy() * lps
+    Dispatches on ``registration.json``'s ``backend`` (default ``ants``: the records written
+    before the field existed).  Only this call and registration need the backend installed.
+    """
+    record = read_json(folder / "registration.json")
+    backend = record.get("backend", "ants")
+    if backend != "ants":
+        raise ValueError(f"{folder}: no point transport for registration backend {backend!r}")
+    from section_mapping import ants_registration
+
+    return ants_registration.apply_to_points(folder, record, points, to_atlas)
+
+
+def require_transport(folder: Path) -> None:
+    """Raise now (not after partial outputs) if the reference's point transport is unavailable."""
+    if read_json(folder / "registration.json").get("backend", "ants") == "ants":
+        from section_mapping import ants_registration
+
+        ants_registration.load()
+
+
+def registration_resolver(folder: Path, to_atlas: bool = True):
+    """:func:`section_mapping.transform_graph.compose` resolver for a saved reference registration edge."""
+    return lambda edge: (lambda points: transform_points(folder, points, to_atlas))
 
 
 # --------------------------------------------------------------------------------------
@@ -298,9 +297,10 @@ def transform_points(folder: Path, points, to_atlas: bool = True) -> np.ndarray:
 # --------------------------------------------------------------------------------------
 
 def transfer_qc(folder: Path, scan: Path, donor: str, write) -> dict:
-    """Transferred outlines on the scan, point round trip and envelope overlap."""
+    """Transferred outlines on the scan, point round trip and envelope overlap (needs point transport)."""
     import matplotlib.pyplot as plt
 
+    require_transport(folder)
     flair = nib.load(scan)
     gy = nib.load(folder / "native_gyral.nii.gz")
     brod = nib.load(folder / "native_brodmann.nii.gz")

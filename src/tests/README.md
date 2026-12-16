@@ -8,7 +8,7 @@ A separate end-to-end test should be run on Dalet with the pinned xmodmap reposi
 one legacy particle case, and one known registration output. These unit tests do not
 validate PyKeOps kernels or the numerical optimizer.
 
-Section-to-atlas mapping (`src/section_mapping`, `src/scripts/map_qnp_sections.py`), one
+Section-to-atlas mapping (`src/section_mapping`, `src/qnp_mapping`, `src/scripts/map_qnp_region.py`), one
 file per module; the GPU tests fall back to CPU torch:
 
 | file | covers |

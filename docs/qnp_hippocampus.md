@@ -1,5 +1,7 @@
 # Hippocampal QNP-to-atlas mapping
 
+> **Historical record.** The script names below are those at tag `qnp_anatomy_preconsolidation_20261216`, where they can be recovered and rerun. Current work uses `src/scripts/map_qnp_region.py` ([regional workflow](qnp_regional_workflow.md)), `python -m section_mapping.transform_graph` and `python -m visualization.cli anatomy`. The retained stage functions live in `src/qnp_mapping/` (see its module docstring for the old → new names).
+
 This entry point covers H20.33.034 and H20.33.043, both hemispheres, using the AHRAv2 Brodmann atlas. The recommended workflow uses observed positive HALO support, the original four per-section RGB optical-density classes and calibrated coronal placement. The archived fits remain the comparison baseline.
 
 ## Which mapping to use

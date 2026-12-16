@@ -1,5 +1,7 @@
 # Hippocampal QNP Stage 2
 
+> **Historical record.** The script names below are those at tag `qnp_anatomy_preconsolidation_20261216`, where they can be recovered and rerun. Current work uses `src/scripts/map_qnp_region.py` ([regional workflow](qnp_regional_workflow.md)), `python -m section_mapping.transform_graph` and `python -m visualization.cli anatomy`. The retained stage functions live in `src/qnp_mapping/` (see its module docstring for the old → new names).
+
 The anatomically matched follow-up is documented in [Stage 3](qnp_hippocampus_stage3.md).
 
 Stage 2 uses the reviewed A12 crop coordinates and OD/HALO products from [Stage 1](qnp_hippocampus_stage1.md). The atlas is the moving source and each stain is a separate fixed target. Every fitted candidate retains its MNI plane, initial similarity, learned cross-modal feature law and a native xIV forward and inverse map. The coronal depth is a template localization hypothesis. The A12 stains have no verified physical order, spacing or common-cell correspondence.

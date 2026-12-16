@@ -1,13 +1,13 @@
 """Regional QNP mapping into a donor-native MRI reference (``map_qnp_region.py --reference donor_flair``).
 
 Reference preparation (``--stage reference``) runs once per scan and writes only the reference
-directory.  Specimen mapping reuses its transferred labels, support and ANTs point transport:
+directory.  Specimen mapping reuses its transferred labels, support and saved point transport:
 
 ``locate``   saved joint-compressed section measures against axis-aligned scan cut faces: a broad
              coarse scan of the usable AP extent, acquisition-constrained candidates where the region
              defines a prior, then fresh full-resolution searches around every candidate depth;
 ``graph``    the realized graph: saved inter-stain alignments, the illustrative stack embedding,
-             every candidate placement edge and the ANTs registration edge, without transport;
+             every candidate placement edge and the reference registration edge, without transport;
 ``compose``  the graph plus transport of the anchor and inherited stains to scanner RAS and to the
              atlas frame, label landing (QC only) and independent-anchor agreement.
 
@@ -400,6 +400,7 @@ def inherited_samples(specimen: dict, stem: str):
 def compose(reference: dict, specimen: dict, run: Path, atlas_frame: str):
     """Graph, anchor and inherited-stain transport to scanner RAS and the atlas frame."""
     folder = Path(reference["output"])
+    donor_mri.require_transport(folder)  # the atlas-frame coordinates need the registration backend
     doc, paths, matrices, candidates, anchor, row = write_graph(reference, specimen, run, atlas_frame)
     x, mass, source = section(specimen, anchor, True)
     native = tg.compose(doc, paths[anchor][:-1], x, purpose="exploratory")["points"]

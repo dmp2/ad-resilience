@@ -1,11 +1,11 @@
-#!/usr/bin/env python3
-"""Map one donor's QNP sections onto the AHRAv2 atlas: roles, stacking coordinate, priors, xIV hand-off.
+"""Cortical QNP stacking workflow on a job's files: roles, stacking coordinate, priors, xIV hand-off.
 
-The workflow entry point (methodology, workflow and implementation map: docs/section_mapping.md).
-Computations live in ``src/section_mapping``; this script reads the job's files, calls them and
-writes results.  Roles: atlas plane = template (moving), QNP section = target (fixed).  A coronal
-plane's stacking coordinate is its MNI y.  Prerequisites: ``prepare_qnp_section_particles.py``
-(``--stage inventory``, ``particles``) and ``align_qnp_multistain.py`` for the job.
+Called by the cortical adapter of ``map_qnp_region.py`` (:mod:`qnp_mapping.regional_cortex`;
+methodology and implementation map: docs/section_mapping.md).  Computations live in
+``src/section_mapping``; this module reads the job's files, calls them and writes results.
+Roles: atlas plane = template (moving), QNP section = target (fixed).  A coronal plane's
+stacking coordinate is its MNI y.  Prerequisites: :mod:`qnp_mapping.particles` and
+:mod:`qnp_mapping.multistain` for the job (``map_qnp_region.py --stage particles|align``).
 
 Stacking stages (``atlas_scan.stacking``; outputs in ``stacking.output_dir``)
 ------------------------------------------------------------------------------
@@ -29,33 +29,19 @@ Priors (off by default; each run goes to its own sub-folder beside the unconstra
 ``--landmark-slab`` AP interval of the anatomical slab prior (``stacking.landmark_slab``) -> ``landmark_slab/``
                     (both: ``region_prior__landmark_slab/``)
 
-Plane stages (``qnp_atlas_planes.py``; outputs in ``atlas_scan.output_dir``)
-----------------------------------------------------------------------------
-``scan``, ``summarize``  tilted-plane scan of the consensus representations and its noise summary
-``export``               xIV inputs for one plane of the scan table (``--plane``, default the best scanned plane)
-``evaluate``             after the xIV fit (``--plane``, ``--fit-dir``): ribbon landing before / after
+Stacking -> xIV hand-off (:func:`run_export_stacking`)
+-----------------------------------------------------
+xIV inputs at a section's stacking coordinate with its stacking pose (a passenger takes its host
+anchor's pose).  Unresolved, prior-driven or flagged placements are refused unless a candidate
+names the placement: ``report``, ``unconstrained``, ``admissible`` or ``admissible-refined``.
+Outputs: ``export.stacking_dir/<run>/<id>/``, record ``<run folder>/export_<id>.json``.
 
-Stacking -> xIV hand-off (``--section S``, with the run's prior flags)
-----------------------------------------------------------------------
-``export --section S``   xIV inputs at S's stacking coordinate with its stacking pose (a passenger takes its
-                         host anchor's pose).  Unresolved, prior-driven or flagged placements are refused unless
-                         ``--candidate`` names the placement: ``report`` (this run's report pose),
-                         ``unconstrained``, ``admissible`` or ``admissible-refined`` (from the run's
-                         ``candidates.json``).  Outputs: ``export.stacking_dir/<run>/<id>/``, record
-                         ``<run folder>/export_<id>.json``.
-``evaluate --section S --plane P --fit-dir D``  the same evaluation for that export
-``graph``                transform graph of slides, QNP frame, plane hypotheses and MNI
-``atlas-features``       anatomical atlas channels: checks and figures
-
-Usage::
-
-    PYTHONPATH=src:src/config_setup:src/preprocess:src/scripts \\
-    python src/scripts/map_qnp_sections.py --config configs/project_config.yaml --job H20.33.034_MTG --stage stack
+The historical per-stage CLI (``map_qnp_sections.py --stage ...``) and the legacy tilted-plane
+stages are at tag ``qnp_anatomy_preconsolidation_20261216``.
 """
 
 from __future__ import annotations
 
-import argparse
 import csv
 import json
 import time
@@ -64,42 +50,12 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage as ndi
 
-from config_setup.project_config import load_config, resolve_path
-from config_setup.qnp_jobs import resolve_qnp_job
+from config_setup.project_config import resolve_path
 from section_mapping.alignment import Similarity2D
 from section_mapping.atlas import FINE_ORDER_TAIL, code_tables
 
-STACK_STAGES = ("roles", "compress", "slabs", "profile", "passengers", "report", "stack", "landmark", "candidates")
-PLANE_STAGES = ("scan", "summarize", "export", "evaluate", "graph", "atlas-features")
-STAGE_ALIASES = {"stack-report": "report"}
 
 
-def parse_args(argv=None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", required=True)
-    parser.add_argument("--job", required=True, help="Name under qnp_section_inputs.")
-    parser.add_argument("--stage", required=True, choices=[*STACK_STAGES, *PLANE_STAGES, *STAGE_ALIASES])
-    parser.add_argument("--level", help="--stage profile: stacking level (stacking.levels); default: the first "
-                                        "level not yet profiled")
-    parser.add_argument("--families", action="store_true",
-                        help="--stage profile: per-reflection-family depth profiles instead of one global search "
-                             "over both reflections")
-    parser.add_argument("--overwrite", action="store_true", help="--stage compress: recompute existing archives")
-    parser.add_argument("--region-prior", action="store_true", help="stacking stages: dissection-region prior")
-    parser.add_argument("--landmark-slab", action="store_true", help="stacking stages: anatomical slab prior")
-    parser.add_argument("--representation", action="append", help="--stage scan: only these representations")
-    parser.add_argument("--plane", help="--stage export/evaluate: plane id (pitch_yaw_y0); export default: the best")
-    parser.add_argument("--fit-dir", help="--stage evaluate: the xIV init_* directory")
-    parser.add_argument("--section", help="--stage export/evaluate: take the pose from the stacking report of this "
-                                          "section (anchor, or passenger via its host anchor)")
-    parser.add_argument("--candidate", choices=["report", "unconstrained", "admissible", "admissible-refined"],
-                        help="--stage export/evaluate --section: explicitly selected placement (required when the "
-                             "placement is unresolved, prior-driven or flagged)")
-    parser.add_argument("--dense", action="store_true",
-                        help="--stage scan/summarize: re-search atlas_scan.dense_search (search-robustness check)")
-    args = parser.parse_args(argv)
-    args.stage = STAGE_ALIASES.get(args.stage, args.stage)
-    return args
 
 
 # --------------------------------------------------------------------------------------
@@ -149,7 +105,7 @@ class StackContext:
     @property
     def atlas(self) -> dict:
         if self._atlas is None:
-            from qnp_atlas_planes import atlas_setup
+            from qnp_mapping.atlas_planes import atlas_setup
 
             self._atlas = atlas_setup(self.config, self.scan)
         return self._atlas
@@ -1092,7 +1048,7 @@ def run_export_stacking(ctx: StackContext, section: str, candidate: str | None) 
     """
 
     from preprocess.qnp_particles import section_annotation_masses
-    from qnp_atlas_planes import write_xiv_inputs
+    from qnp_mapping.atlas_planes import write_xiv_inputs
     from section_mapping.atlas import plane_id
 
     if section not in ctx.stains:
@@ -1166,44 +1122,3 @@ def run_stack(ctx: StackContext, args, *, resume=False) -> None:
             run_profile(ctx, level, args.families or bool(ctx.cfg.get("families", False)))
     run_passengers(ctx)
     run_report(ctx)
-
-
-def main(argv=None) -> None:
-    args = parse_args(argv)
-    config = load_config(args.config)
-    job = resolve_qnp_job(config, args.job)
-    if args.stage in ("export", "evaluate") and args.section:
-        ctx = StackContext(config, job, region_prior=args.region_prior, landmark_slab=args.landmark_slab)
-        if args.stage == "export":
-            run_export_stacking(ctx, args.section, args.candidate)
-            return
-        import qnp_atlas_planes
-
-        if not (args.plane and args.fit_dir):
-            raise SystemExit("--stage evaluate --section needs --plane (the exported plane id) and --fit-dir")
-        qnp_atlas_planes.run_evaluate(args, config, job, job["atlas_scan"], ctx.out,
-                                      record_file=ctx.out / f"export_{export_id(args.section, args.plane, args.candidate)}.json")
-        return
-    if args.stage in PLANE_STAGES:
-        import qnp_atlas_planes
-
-        qnp_atlas_planes.run_stage(args, config, job)
-        return
-    ctx = StackContext(config, job, region_prior=args.region_prior,
-                       landmark_slab=args.landmark_slab or args.stage == "landmark")
-    if args.stage == "profile":
-        level = args.level or next((lv for lv in ctx.levels if not (ctx.out / f"profile_{lv}.json").exists()), None)
-        if level not in ctx.levels:
-            raise SystemExit(f"--level must be one of {ctx.levels} (all profiled already?)")
-        run_profile(ctx, level, args.families or bool(ctx.cfg.get("families", False)))
-    elif args.stage == "compress":
-        run_compress(ctx, args.overwrite)
-    elif args.stage == "stack":
-        run_stack(ctx, args)
-    else:
-        {"roles": run_roles, "slabs": run_slabs, "passengers": run_passengers, "report": run_report,
-         "landmark": run_landmark, "candidates": run_candidates}[args.stage](ctx)
-
-
-if __name__ == "__main__":
-    main()

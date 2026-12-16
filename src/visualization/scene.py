@@ -506,9 +506,9 @@ def load_halo_polygons(annotation_path: str | Path, mpp_um: float) -> Polygons:
 
 
 def load_qnp_map(job: Mapping, stain: str) -> dict[str, Raster]:
-    """The 32 um overlay maps of one slide (``prepare_qnp_section_particles``), slide frame."""
+    """The 32 um overlay maps of one slide (``qnp_mapping.particles``), slide frame."""
 
-    from prepare_qnp_section_particles import MAP_REDUCTION
+    from qnp_mapping.particles import MAP_REDUCTION
 
     slide = job["_slides"][stain]
     path = job["_particle_dir"] / f"{slide.stem}_maps_32um.npz"
@@ -589,7 +589,7 @@ def atlas_plane_classes(config: Mapping, job: Mapping, plane: Mapping, spacing_m
     import nibabel as nib
     from scipy import ndimage as ndi
 
-    from qnp_atlas_planes import atlas_setup
+    from qnp_mapping.atlas_planes import atlas_setup
     from section_mapping.atlas import FINE_ORDER_TAIL, reslice_labels
 
     scan = job["atlas_scan"]
@@ -648,7 +648,7 @@ def build_mtg_multimodal_3d(config: Mapping, rotations: Mapping[str, float] | No
     Display z means the coronal plane normal (MNI -Y), not MNI superior Z.
     Optional donor sections inherit the reviewed section's affine without fitting.
     """
-    from qnp_atlas_planes import atlas_setup
+    from qnp_mapping.atlas_planes import atlas_setup
     from skimage.measure import marching_cubes
 
     rotations = dict(rotations or {})

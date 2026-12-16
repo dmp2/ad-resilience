@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from map_qnp_region import REFERENCE_ONLY, main
-from qnp_regional_native import case_key, reference_record
+from qnp_mapping.regional_native import case_key, reference_record
 from section_mapping.donor_mri import landing
 from section_mapping.regional_records import resolve_specimen
 
@@ -84,3 +84,24 @@ def test_landing_reports_mass_fractions_on_transferred_labels(tmp_path):
     mass = np.array([[1.], [1.], [2.], [4.]])
     fractions = landing(path, points, mass, {"MFG": [5], "SFG": [4]})
     assert fractions == pytest.approx({"MFG": .25, "SFG": .25, "outside_transferred_labels": .5})
+
+
+def test_point_transport_names_the_optional_backend_only_when_needed(tmp_path, monkeypatch):
+    import json
+    import sys
+
+    from section_mapping import donor_mri
+    from section_mapping.ants_registration import MissingOptionalDependency
+
+    monkeypatch.setitem(sys.modules, "ants", None)  # ANTsPyX absent
+    (tmp_path / "registration.json").write_text(json.dumps({"atlas_to_native_image_transform_list": ["a.mat"]}))
+    with pytest.raises(MissingOptionalDependency, match="requirements-ants.txt"):
+        donor_mri.transform_points(tmp_path, np.zeros((1, 3)))
+    with pytest.raises(MissingOptionalDependency):
+        donor_mri.require_transport(tmp_path)
+    resolver = donor_mri.registration_resolver(tmp_path)({"kind": "nonlinear_3d"})
+    with pytest.raises(MissingOptionalDependency):
+        resolver(np.zeros((1, 3)))
+    (tmp_path / "registration.json").write_text(json.dumps({"backend": "xiv"}))
+    with pytest.raises(ValueError, match="no point transport for registration backend 'xiv'"):
+        donor_mri.transform_points(tmp_path, np.zeros((1, 3)))

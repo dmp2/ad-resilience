@@ -1,4 +1,6 @@
-"""Routine hippocampal stages using the existing matched-support implementation."""
+"""Hippocampal adapter of ``map_qnp_region.py`` into AHRAv2: preparation, matched-support
+localization, native fits, composition and QC (formerly ``qnp_regional_hippocampus.py``).
+"""
 
 import json
 from pathlib import Path
@@ -7,13 +9,13 @@ import numpy as np
 import yaml
 
 from config_setup.project_config import resolve_path
-from map_qnp_hippocampus import MappingJob
-from map_qnp_hippocampus_stage3 import MatchedJob, read, scan
-from qnp_hippocampus_atlas import atlas_inputs
-from qnp_hippocampus_rigid import matrix, prepare_pair
-from qnp_hippocampus_stage2_qc import AtlasFigures, consolidate, fits
-from qnp_hippocampus_stage1_qc import loaded, section_inputs
-from qnp_hippocampus_xiv_stage2 import NativeFit
+from qnp_mapping.hippocampus_job import MappingJob
+from qnp_mapping.hippocampus_matched import MatchedJob, read, scan
+from qnp_mapping.hippocampus_atlas import atlas_inputs
+from qnp_mapping.hippocampus_rigid import matrix, prepare_pair
+from qnp_mapping.hippocampus_review import AtlasFigures, consolidate, fits
+from qnp_mapping.hippocampus_sections import loaded, section_inputs
+from qnp_mapping.hippocampus_native_fit import NativeFit
 from section_mapping.alignment import Similarity2D
 from section_mapping.regional_records import file_sha256, similarity_candidate, write_json
 
@@ -41,8 +43,8 @@ def alignment(specimen, run):
 
 def plot_alignment(specimen, run, poses):
     import matplotlib.pyplot as plt
-    from prepare_qnp_hippocampus import image_plot, save_figure
-    from qnp_hippocampus_stage1_qc import scale_bar
+    from qnp_mapping.hippocampus_preparation import image_plot, save_figure
+    from visualization.panels import scale_bar
 
     reference = crop_id(specimen, specimen["alignment_reference"])
     _, crop, rgb, _ = section_inputs(reference, particles=run / "particles")
@@ -250,7 +252,7 @@ def compose(job, review):
 
 def render(job):
     import matplotlib.pyplot as plt
-    from prepare_qnp_hippocampus import save_figure
+    from qnp_mapping.hippocampus_preparation import save_figure
 
     atlas = AtlasFigures(job)
     for stain in job.stains:
@@ -270,8 +272,8 @@ def render(job):
         fig.suptitle(f"{job.name} {stain}")
         save_figure(fig, job.qc / f"{stain}_profiles.png")
         from preprocess.qnp_hippocampus import COLORS
-        from prepare_qnp_hippocampus import overlay
-        from qnp_hippocampus_stage1_qc import scale_bar
+        from qnp_mapping.hippocampus_preparation import overlay
+        from visualization.panels import scale_bar
 
         _, crop, rgb, historical = section_inputs(job.crop_id(stain), particles=job.particles)
         px = np.asarray(crop["pixel_size_mm_rc"])
@@ -305,8 +307,8 @@ def render_reference(job):
     decision = read(record)
     if decision["status"] == "withheld":
         return
-    from render_qnp_hippocampus_stage3 import brain_envelope, medial_temporal_surfaces, multistain, principal
-    from review_qnp_hippocampus_stage3 import ReviewAtlas
+    from visualization.figures_hippocampus import brain_envelope, medial_temporal_surfaces, multistain, principal
+    from qnp_mapping.hippocampus_review import ReviewAtlas
 
     atlas = ReviewAtlas(job, depth=decision["reference_y_mm"])
     brain = brain_envelope(job)

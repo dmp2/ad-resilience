@@ -1,4 +1,10 @@
-"""Physical-frame anatomical QC and explicit passenger-map composition for Stage 2."""
+"""Hippocampal anatomical review: physical-frame atlas figures, passenger-map composition, consolidation.
+
+``AtlasFigures`` draws the restricted Brodmann atlas in physical frames; ``ReviewAtlas`` adds the
+desaturated review palette and EC labels (formerly ``review_qnp_hippocampus_stage3``);
+``consolidate`` composes the
+reviewed reference and its passengers (formerly ``qnp_hippocampus_stage2_qc``).
+"""
 
 from __future__ import annotations
 
@@ -6,21 +12,24 @@ import csv
 import json
 from pathlib import Path
 
+import matplotlib.patheffects as path_effects
 import matplotlib.pyplot as plt
 import nibabel as nib
 import numpy as np
-from matplotlib.colors import to_hex
+from matplotlib.colors import to_hex, to_rgb
 from matplotlib.patches import Patch
 
-from map_qnp_hippocampus import STAINS
-from prepare_qnp_hippocampus import image_plot, overlay, save_figure, write_json
+from qnp_mapping.hippocampus_job import STAINS
+from qnp_mapping.hippocampus_preparation import image_plot, overlay, save_figure, write_json
 from preprocess.qnp_hippocampus import COLORS
-from qnp_hippocampus_atlas import label_palette
-from qnp_hippocampus_rigid import apply, matrix, prepare_pair
-from qnp_hippocampus_stage1_qc import APPEARANCE_COLORS, discs, loaded, mixtures, scale_bar, section_inputs
-from qnp_hippocampus_xiv_stage2 import NativeFit, world
+from qnp_mapping.hippocampus_atlas import label_palette
+from qnp_mapping.hippocampus_rigid import apply, matrix, prepare_pair
+from qnp_mapping.hippocampus_sections import loaded, section_inputs
+from visualization.panels import APPEARANCE_COLORS, discs, mixtures, scale_bar
+from qnp_mapping.hippocampus_native_fit import NativeFit, world
 from section_mapping.regional_records import relative_affine
 from section_mapping.alignment import Similarity2D
+from visualization.style import ATLAS_COLORS, ATLAS_REVIEW_LABELS, HALO_COLORS, HALO_STYLES
 
 
 class AtlasFigures:
@@ -160,61 +169,6 @@ def fits(job, stain):
     return [(p.parent, json.loads(p.read_text())) for p in paths]
 
 
-def render(job):
-    atlas = AtlasFigures(job)
-    atlas.write_color_key()
-    fig, axes = plt.subplots(2, 3, figsize=(14, 7), layout="constrained")
-    fig.suptitle(f"{job.name} independent candidate localization · lower within-stain geometry score is better")
-    choices = {}
-    for stain, ax in zip(STAINS, axes.flat):
-        folder = job.output / stain
-        if not (folder / "scan.json").exists():
-            continue
-        scan = json.loads((folder / "scan.json").read_text())
-        for level, marker in (("coarse", "o"), ("fine", ".")):
-            rows = scan[level]
-            ax.plot([r["y_mm"] for r in rows], [r["score"] for r in rows], marker=marker,
-                    color="#9b9b9b" if level == "coarse" else "#3b6b99", label=level)
-        all_fits = fits(job, stain)
-        choices[stain] = {p.name: {"y_mm": r["y_mm"], "scores": r["scores"], "support": r["support"],
-                                 "global_scale": r["affine_summary_qnp_to_mni_plane"]["scale"]} for p, r in all_fits}
-        for folder, r in all_fits:
-            if r["transform"] != "affine":
-                marker, label = "*", "nonlinear"
-            elif r.get("halo_formation_supervision", folder.name.startswith("supervised")):
-                marker, label = "^", "HALO supervised"
-            else:
-                marker, label = "s", "appearance similarity"
-            ax.scatter(r["y_mm"], r["scores"]["primary_end"], marker=marker, color="#ad4c28", label=label, zorder=3)
-            atlas.pair(stain, folder)
-        ax.set(title=f"{stain} · {scan['feature'].replace('positive HALO hippocampal formation', 'HALO formation')}",
-               xlabel="MNI y (mm)")
-        handles, labels = ax.get_legend_handles_labels()
-        unique = dict(zip(labels, handles))
-        ax.legend(unique.values(), unique.keys(), loc="best", fontsize=6)
-    save_figure(fig, job.qc / "localization_profiles.png")
-    write_json(job.output / "fit_comparison.json", choices)
-    placement_3d(job, choices)
-    write_graph(job)
-
-
-def placement_3d(job, choices):
-    fig = plt.figure(figsize=(11, 7), layout="constrained")
-    ax = fig.add_subplot(projection="3d")
-    i, j, k = np.nonzero(np.isin(job.restricted, job.hip))
-    x, y, z = job.axes
-    ax.scatter(x[i[::24]], y[j[::24]], z[k[::24]], c="#b99d79", alpha=.18, s=3)
-    for stain, color in zip(STAINS, plt.get_cmap("tab10").colors):
-        entries = choices.get(stain, {})
-        selected = [n for n in entries if n.startswith("nonlinear")] or [n for n in entries if n.startswith("similarity")]
-        for index, name in enumerate(selected):
-            points = loaded(job.output / stain / name / "mappings.npz")["target_inverse_MNI"]
-            ax.scatter(*points[::7].T, color=color, s=5, alpha=.45, label=stain if index == 0 else None)
-    ax.set(xlabel="MNI x (mm)", ylabel="MNI y (mm)", zlabel="MNI z (mm)", title="Independent mapped candidates in the Brodmann hippocampus")
-    ax.legend(loc="upper left", fontsize=8)
-    save_figure(fig, job.qc / "independent_3d.png")
-
-
 def outline_poses(job):
     out = job.output / "outline_poses.json"
     if out.exists():
@@ -345,3 +299,61 @@ def write_graph(job):
                           "type": reference_type, "reference": data["reference"],
                           "matrix_to_reference_crop_mm": result["matrix_3x3"], "record": str(conso)})
     write_json(job.output / "transform_graph.json", {"nodes": nodes, "edges": edges})
+
+
+# --------------------------------------------------------------------------------------
+# review atlas and matched-search profiles
+# --------------------------------------------------------------------------------------
+
+
+
+class ReviewAtlas(AtlasFigures):
+    def __init__(self, job, depth=None):
+        super().__init__(job)
+        self.palette = .29 * self.palette + .71 * np.mean(self.palette, axis=1, keepdims=True)
+        self.palette = .35 * self.palette + .65 * np.array([1., 1., 1.])
+        for code, color in ATLAS_COLORS.items():
+            if code in job.codes:
+                self.palette[np.searchsorted(self.codes, code)] = to_rgb(color)
+        if depth is None:
+            from qnp_mapping.hippocampus_matched import ANCHORS
+
+            _, depth, _ = ANCHORS[job.donor, job.side]
+        i, k = np.nonzero(np.isin(job.restricted[:, job.plane_index(depth), :], job.hip))
+        x = job.axes[0][i].mean()
+        z = job.axes[2][k].mean() - (5. if job.context else 0.)
+        self.local = (x - 16, x + 16, z - 16, z + 16)
+
+    def anatomy(self, ax, y, local):
+        super().anatomy(ax, y, local)
+        if not local:
+            return
+        iy = int(round((y - self.image.affine[1, 3]) / .5))
+        plane = self.values[:, iy, :]
+        x0, x1, z0, z1 = self.local
+        for code in self.job.ec:
+            i, k = np.nonzero((plane == code) & ((self.x >= x0) & (self.x <= x1))[:, None]
+                              & ((self.z >= z0) & (self.z <= z1)))
+            if len(i) >= 12:
+                ax.text(self.x[i].mean(), self.z[k].mean(), str(code), color="#1f2630", fontsize=6,
+                        ha="center", va="center", bbox={"facecolor": "white", "alpha": .66, "pad": .4, "edgecolor": "none"})
+
+    def present_codes(self, y):
+        j = int(round((y - self.image.affine[1, 3]) / .5))
+        x0, x1, z0, z1 = self.local
+        sx = (self.x >= x0) & (self.x <= x1)
+        sz = (self.z >= z0) & (self.z <= z1)
+        present = set(np.unique(self.values[:, j, :][np.ix_(sx, sz)]))
+        return [c for c in ATLAS_REVIEW_LABELS if c in present]
+
+
+def transport_rings(ax, rings, pose=None, *, light_halo=False):
+    for name, polygons in rings.items():
+        label = name.rsplit("-", 1)[0]
+        for ring in polygons:
+            points = (np.asarray(ring["xyz_mni"])[:, [0, 2]] if pose is None
+                      else pose.section_to_moving(ring["xy_crop_mm"]))
+            style = "--" if ring["negative_roa"] else HALO_STYLES[label]
+            casing = "#fffef4" if light_halo else "#212329"
+            ax.plot(*points.T, color=HALO_COLORS[label], linestyle=style, linewidth=1.2,
+                    path_effects=[path_effects.withStroke(linewidth=2.4, foreground=casing, alpha=.9)])

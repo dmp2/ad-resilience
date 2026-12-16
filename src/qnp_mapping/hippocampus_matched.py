@@ -1,18 +1,15 @@
-#!/usr/bin/env python3
-"""Stage 3 matched support, physically calibrated localization and native reference fits."""
+"""Matched-support hippocampal localization: physically calibrated independent, fixed and narrow
+depth searches (``MatchedJob``, ``scan``; formerly ``map_qnp_hippocampus_stage3.py``).
+"""
 
-import argparse
 import json
-from pathlib import Path
 
 import numpy as np
 
-from map_qnp_hippocampus import HALO_FORMATION, MappingJob, QC, ROOT as STAGE2
-from prepare_qnp_hippocampus import write_json
-from qnp_hippocampus_stage1_qc import loaded, section_inputs
-from qnp_hippocampus_stage2_qc import consolidate, outline_poses
-from qnp_hippocampus_xiv_stage2 import NativeFit
-from reconcile_qnp_hippocampus import REFERENCE_MM, indexed_reference, joint
+from qnp_mapping.hippocampus_job import HALO_FORMATION, MappingJob, QC, ROOT as STAGE2
+from qnp_mapping.hippocampus_preparation import write_json
+from qnp_mapping.hippocampus_sections import loaded, section_inputs
+from qnp_mapping.hippocampus_measures import REFERENCE_MM, indexed_reference, joint
 from section_mapping.alignment import Similarity2D
 from section_mapping.regional_records import relative_affine
 from section_mapping.stacking import distinct_minima, make_scorer, search_depths
@@ -201,72 +198,3 @@ def scan(job, stains, *, modes=("independent", "fixed", "narrow"), filename="pro
                           "modes": profiles})
 
 
-def fit(job, stains):
-    native = NativeFit(job)
-    for stain in stains:
-        profile = read(job.output / stain / "profiles.json")["modes"]["fixed"]
-        # Compare a reviewed posterior candidate and the independently preferred fixed-scale candidate.
-        rows = {r["y_mm"]: r for r in profile["fine"]}
-        candidates = [profile["best"]["y_mm"]]
-        if stain == job.anchor and job.anchor_y not in candidates and job.anchor_y in rows:
-            candidates.append(job.anchor_y)
-        for y in candidates:
-            pose = Similarity2D.from_dict(rows[y]["pose"])
-            path = job.output / stain / f"matched_rigid_y{y:+06.1f}"
-            native.fit(stain, y, pose, "rigid", path, supervised=True)
-            if job.name == "H20.33.034_L" and stain == "GFAP" and y == job.anchor_y:
-                appearance = job.output / stain / f"matched_od_only_y{y:+06.1f}"
-                native.fit(stain, y, pose, "rigid", appearance)
-
-
-def scale_control(job):
-    path = job.output / job.anchor / "profiles.json"
-    modes = read(path)["modes"]
-    depths = sorted({job.anchor_y, *(modes[m]["best"]["y_mm"] for m in modes)})
-    write_json(job.output / "scale_control.json", {
-        "purpose": "separate scale from pose branch at shortlisted native planes",
-        "stain": job.anchor, "depths_mm": depths,
-        "locked_wide_scale": rank(job, job.anchor, depths, False, "locked_wide"),
-        "locked_fixed_scale": rank(job, job.anchor, depths, False, "fixed")})
-
-
-def record_graph(job):
-    path = job.output / "transform_graph.json"
-    graph = read(path)
-    graph["stage2_comparison_graph"] = str(job.previous / "transform_graph.json")
-    graph["matched_support"] = {
-        "atlas_label_ids": job.selected,
-        "crop_features": "Original OD cluster assignments on observed positive HALO",
-        "anatomical_context": "Formation and EC" if job.context else "Formation",
-        "calibration": str(job.output / "calibration.json"),
-        "depth_profiles": [str(p) for p in sorted(job.output.glob("*/profiles.json"))],
-    }
-    write_json(path, graph)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--donor", required=True)
-    parser.add_argument("--side", choices=("L", "R"), required=True)
-    parser.add_argument("--stage", choices=("scan", "fit", "scale-control", "consolidate"), required=True)
-    parser.add_argument("--stain", action="append")
-    parser.add_argument("--review", type=Path)
-    argv = parser.parse_args()
-    job = MatchedJob(argv.donor, argv.side)
-    if argv.stage == "consolidate":
-        if argv.review is None:
-            parser.error("--stage consolidate requires a recorded anatomical decision in --review")
-        if job.outlines is not None:
-            write_json(job.output / "outline_poses.json", job.outlines)
-        consolidate(job, argv.review, full_section=super(MatchedJob, job).section, draw=False)
-        record_graph(job)
-    elif argv.stage == "scale-control":
-        scale_control(job)
-    else:
-        if job.outlines is None:
-            job.outlines = outline_poses(job)
-        (scan if argv.stage == "scan" else fit)(job, argv.stain or job.stains)
-
-
-if __name__ == "__main__":
-    main()

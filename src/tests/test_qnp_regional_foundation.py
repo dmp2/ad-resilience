@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from map_qnp_hippocampus import MappingJob
+from qnp_mapping.hippocampus_job import MappingJob
 from map_qnp_region import mtg_job
 from section_mapping.alignment import Similarity2D
 from section_mapping.regional_records import open_run, relative_affine, resolve_specimen, similarity_candidate
@@ -67,7 +67,7 @@ def test_crop_identity_and_named_transform(tmp_path):
 def test_review_selects_current_independent_candidate(tmp_path):
     from types import SimpleNamespace
 
-    from qnp_regional_hippocampus import calibrate
+    from qnp_mapping.regional_hippocampus import calibrate
     from section_mapping.regional_records import file_sha256
 
     folder = tmp_path / "GFAP"
@@ -94,7 +94,7 @@ def test_review_selects_current_independent_candidate(tmp_path):
 def test_mtg_transport_uses_the_same_chain_for_particles_and_ribbon(tmp_path, monkeypatch, decision):
     from types import SimpleNamespace
 
-    import qnp_regional_mtg_export as regional
+    import qnp_mapping.regional_cortex as regional
     from section_mapping.regional_records import file_sha256
 
     points = np.array([[4, 2], [8, -3], [-1, 9]])
@@ -167,10 +167,10 @@ def test_invalid_review_does_not_initialize_run(tmp_path, capsys, stage, review,
 def test_mtg_candidate_record_keeps_native_plane_frame(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from map_qnp_sections import search_row, write_rows
-    from qnp_regional_mtg import export_profiles
+    from qnp_mapping.stacking_workflow import search_row, write_rows
+    from qnp_mapping.regional_cortex import export_profiles
 
-    monkeypatch.setattr("qnp_atlas_planes.plane_geometry",
+    monkeypatch.setattr("qnp_mapping.atlas_planes.plane_geometry",
                         lambda *args: (np.array([3, -25, 4]), np.array([1, 0, 0]),
                                        np.array([0, 0, 1]), np.array([0, -1, 0])))
     (tmp_path / "report.json").write_text('{"final_level": "500um"}')

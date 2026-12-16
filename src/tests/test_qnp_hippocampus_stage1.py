@@ -1,8 +1,8 @@
 import numpy as np
 
-from qnp_hippocampus_rigid import warped
-from qnp_hippocampus_stage1_audit import endpoints
-from reconcile_qnp_hippocampus import fit_appearance, indexed_reference
+from qnp_mapping.hippocampus_rigid import warped
+from qnp_mapping.hippocampus_audit import endpoints
+from qnp_mapping.hippocampus_measures import fit_appearance, indexed_reference
 
 
 def test_appearance_uses_only_tissue_and_its_native_area():

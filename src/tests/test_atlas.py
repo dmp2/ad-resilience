@@ -207,7 +207,7 @@ def test_real_atlas_channels_match_the_segmentation():
     pytest.importorskip("nibabel")
     from config_setup.project_config import load_config
     from config_setup.qnp_jobs import resolve_qnp_job
-    from scripts.qnp_atlas_planes import _anatomy_checks, atlas_setup
+    from qnp_mapping.atlas_planes import _anatomy_checks, atlas_setup
 
     config = load_config(REPO / "configs/project_config.yaml")
     scan = resolve_qnp_job(config, "H20.33.034_MTG")["atlas_scan"]
@@ -316,7 +316,7 @@ def test_slab_consistency_identifies_containing_slabs():
 
 
 def test_stacking_search_range_with_and_without_prior():
-    from map_qnp_sections import StackContext
+    from qnp_mapping.stacking_workflow import StackContext
 
     ctx = object.__new__(StackContext)
     ctx.cfg = {"slabs": {"y_pad_mm": 5.0}}

@@ -22,6 +22,7 @@ import yaml
 
 from config_setup.project_config import load_config, project_root, resolve_path
 from config_setup.qnp_jobs import deep_merge, resolve_qnp_job
+from section_mapping.ants_registration import MissingOptionalDependency
 from section_mapping.regional_records import file_sha256, open_run, regional_run_graph, resolve_specimen, write_json
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -68,7 +69,7 @@ def mtg_job(config, specimen, run):
 
 
 def run_mtg(config, specimen, run, stage, review):
-    from prepare_qnp_section_particles import run_inventory, run_particles
+    from qnp_mapping.particles import run_inventory, run_particles
 
     job = mtg_job(config, specimen, run)
     if stage == "prepare":
@@ -78,18 +79,18 @@ def run_mtg(config, specimen, run, stage, review):
     elif stage == "particles":
         run_particles(config, job)
     elif stage == "align":
-        from align_qnp_multistain import run_alignment
+        from qnp_mapping.multistain import run_alignment
 
         run_alignment(config, job)
     else:
-        from qnp_regional_mtg import run_mapping
+        from qnp_mapping.regional_cortex import run_mapping
 
         run_mapping(config, specimen, run, job, stage, review)
 
 
 def run_hippocampus(config, specimen, run, stage, review):
     if stage not in {"prepare", "particles"}:
-        from qnp_regional_hippocampus import alignment, run_mapping
+        from qnp_mapping.regional_hippocampus import alignment, run_mapping
 
         if stage == "align":
             alignment(specimen, run)
@@ -97,8 +98,8 @@ def run_hippocampus(config, specimen, run, stage, review):
             run_mapping(config, specimen, run, stage, review)
         return
 
-    from prepare_qnp_hippocampus import inventory, process_slide
-    from reconcile_qnp_hippocampus import sections
+    from qnp_mapping.hippocampus_preparation import inventory, process_slide
+    from qnp_mapping.hippocampus_measures import sections
 
     crops = run / "crops"
     if stage == "particles":
@@ -132,7 +133,7 @@ def run_hippocampus(config, specimen, run, stage, review):
         records.append(process_slide(path, vectors, settings, derivatives=crops,
                                      qc=run / "qc", region=region))
     write_json(crops / "section_manifest.json", records)
-    from qnp_hippocampus_atlas import prepare_atlas
+    from qnp_mapping.hippocampus_atlas import prepare_atlas
 
     prepare_atlas(config, specimen, run)
 
@@ -200,7 +201,7 @@ def main(argv=None):
             project_config = args.config.resolve().parent / project_config
         config = load_config(project_config)
         if not atlas:
-            from qnp_regional_native import prepare_reference, reference_record, run_reference_mapping
+            from qnp_mapping.regional_native import prepare_reference, reference_record, run_reference_mapping
 
             reference = reference_record(mapping, reference_name, specimen["donor"])
             if args.stage == "reference":
@@ -241,7 +242,7 @@ def main(argv=None):
                 runner(config, specimen, run, stage, review)
         if args.stage in {"run", "locate"}:
             print("Review localization QC before selecting a candidate or setting calibration.")
-    except (KeyError, ValueError, FileNotFoundError) as error:
+    except (KeyError, ValueError, FileNotFoundError, MissingOptionalDependency) as error:
         parser.exit(2, f"{error}\n")
 
 

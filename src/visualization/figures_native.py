@@ -30,7 +30,7 @@ from matplotlib.transforms import Affine2D
 from scipy.ndimage import map_coordinates
 
 from section_mapping import transform_graph as tg
-from section_mapping.donor_mri import read_json as read, transform_points
+from section_mapping.donor_mri import read_json as read, registration_resolver, require_transport, transform_points
 from section_mapping.regional_records import write_json as write
 
 from . import qnp_cases as qc
@@ -436,21 +436,26 @@ def lgn_views(output, flair, gyral, lgn_xyz, donor):
 
 
 def render_comparison(reference, run, old, saved, stain="AT"):
-    """Direct MRI path vs the conditional atlas path transported back into the scan, same observations."""
+    """Direct MRI path vs the conditional atlas path transported back into the scan, same observations.
+
+    The only figure that transports points itself; it needs the reference's registration backend.
+    """
+    require_transport(reference)
     output = run / "native_hypothesis_comparison"
     output.mkdir(parents=True, exist_ok=True)
     graph_file = run / "transform_graph.json"
     graph = read(graph_file)
     direct_ids = graph["selected_native_paths"][stain][:-1]
     registration = tg.edge_index(graph)[graph["selected_native_paths"][stain][-1]]
-    # ANTs resolves the backwards point evaluation explicitly. The on-disk graph stays intact.
+    # The reference's saved registration evaluates the backwards point map explicitly
+    # (whatever backend estimated it). The on-disk graph stays intact.
     inverse = {**registration, "id": "registration:mni_to_native:point_evaluation",
                "from": registration["to"], "to": registration["from"]}
     inverse_graph = {**graph, "edges": [*graph["edges"], inverse]}
 
     def atlas_to_native(xyz):
         return tg.compose(inverse_graph, [inverse["id"]], xyz, purpose="exploratory",
-                          resolvers={inverse["kind"]: lambda _: lambda p: transform_points(reference, p, False)})["points"]
+                          resolvers={inverse["kind"]: registration_resolver(reference, to_atlas=False)})["points"]
 
     def direct(xy):
         return tg.compose(graph, direct_ids, xy, purpose="exploratory")["points"]

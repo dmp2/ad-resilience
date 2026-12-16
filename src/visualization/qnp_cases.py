@@ -154,7 +154,7 @@ def mtg_raster(donor, stain):
 
 @lru_cache(maxsize=4)
 def hip_job(donor, side):
-    from map_qnp_hippocampus import MappingJob
+    from qnp_mapping.hippocampus_job import MappingJob
 
     job = MappingJob(donor, side, reuse_restricted=True)
     job.model = dict(job.model, device="cpu")
@@ -163,7 +163,7 @@ def hip_job(donor, side):
 
 @lru_cache(maxsize=3)
 def hip_raster(donor, side, stain):
-    from qnp_hippocampus_stage1_qc import section_inputs
+    from qnp_mapping.hippocampus_sections import section_inputs
 
     crop_id = f"{donor}-A12-{stain}_{side}"
     native, crop, rgb, _ = section_inputs(crop_id)
@@ -179,7 +179,7 @@ def hip_layer(donor, side, stain, inverse, alignment=None):
 
 @lru_cache(maxsize=None)
 def load_right_inverse(donor, side, directory):
-    from qnp_hippocampus_xiv_stage2 import NativeFit
+    from qnp_mapping.hippocampus_native_fit import NativeFit
 
     return NativeFit(hip_job(donor, side)).load_inverse(directory)
 
@@ -388,7 +388,7 @@ def atlas_cases(atlas, spacing_um, bundle=DEFAULT_INPUT, *, alternatives=False):
 
 
 def atlas_setup():
-    from qnp_atlas_planes import atlas_setup as setup
+    from qnp_mapping.atlas_planes import atlas_setup as setup
 
     config = scene.load_project_config()
     return setup(config, scene.qnp_job(config)["atlas_scan"])
@@ -440,7 +440,7 @@ def load_native(case, saved):
     annotations, crop_meta, interfaces = {}, None, []
     model_path, feature_labels = None, None
     if roi.startswith("A12"):
-        from qnp_hippocampus_stage1_qc import section_inputs
+        from qnp_mapping.hippocampus_sections import section_inputs
 
         path = Path(saved["sections"][anchor]["source"])
         with np.load(path) as a:
@@ -466,7 +466,7 @@ def load_native(case, saved):
             feature = "Fixed-scan HALO area"
             model_path = job.particles / "sections" / job.crop_id(anchor) / "halo" / "joint_0.5mm.npz"
     elif roi == "MTG":
-        from prepare_qnp_section_particles import LAYER_ORDER
+        from qnp_mapping.particles import LAYER_ORDER
         from skimage.measure import find_contours
 
         config = scene.load_project_config()

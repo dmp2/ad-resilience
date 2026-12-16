@@ -1,9 +1,10 @@
-"""Atlas representation and unpaired QNP/atlas QC for hippocampal preprocessing."""
+"""Hippocampal atlas representation (restricted Brodmann cache, projections) and its QC
+(formerly ``qnp_hippocampus_atlas.py``).
+"""
 
 from __future__ import annotations
 
 import csv
-import json
 import yaml
 
 import matplotlib.pyplot as plt
@@ -12,13 +13,10 @@ import numpy as np
 from matplotlib.colors import to_rgb
 from matplotlib.patches import Patch
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-from PIL import Image
 from scipy import ndimage as ndi
 
 from config_setup.project_config import resolve_path
-from prepare_qnp_hippocampus import COLORS, SUBFIELDS, image_plot, legend, overlay, particle_plot, save_figure, write_json
-from preprocess.qnp_hippocampus import crop_transform, halo_polygons, rasterize
-from preprocess.qnp_particles import read_slide
+from qnp_mapping.hippocampus_preparation import COLORS, SUBFIELDS, particle_plot, save_figure, write_json
 from section_mapping.atlas import project
 from section_mapping.measures import grid_initialization
 
@@ -244,129 +242,6 @@ def build_atlas(output, qc, config):
                                                             if c in terms and c not in codes},
                    "bilateral_spatial_extent_world": report, "representative_planes": records})
         print(f"AHRAv2 {name}: five coronal planes and bilateral geometry", flush=True)
-
-
-def comparison(derivatives, qc):
-    manifests = sorted(derivatives.glob("H*/*/manifest.json"))
-    records = [json.loads(path.read_text()) for path in manifests]
-    write_json(derivatives / "section_manifest.json", records)
-    write_correspondence(derivatives / "atlas")
-    fields = ("area_mm2", "on_tissue_fraction", "positive_rings", "negative_rings")
-    with (derivatives / "annotation_qc.csv").open("w", newline="") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(["slide", "label", "halo_fit", *fields])
-        for record in records:
-            stem = record["public_section_identifier"]
-            fit = "known_180_degree_halo_frame_corrected" if record.get("halo_rotation_180") else "see_overlay"
-            for label, stats in record["annotation_stats"].items():
-                writer.writerow([stem, label, fit, *(stats[field] for field in fields)])
-    if records:
-        figure, axes = plt.subplots((len(records) + 2) // 3, 3, squeeze=False, figsize=(15, 13), layout="constrained")
-        figure.suptitle("Original hippocampal QNP whole-slide overviews · native scan x and y (mm)")
-        for ax in axes.flat:
-            ax.set_visible(False)
-        corrected_slides = []
-        for ax, record in zip(axes.flat, records):
-            slide = read_slide(record["file"])
-            ax.set_visible(True)
-            image_plot(ax, slide.rgb[::5, ::5], np.asarray(slide.px_mm) * 5)
-            ax.set_title(record["public_section_identifier"])
-            if record.get("halo_rotation_180"):
-                corrected_slides.append((record, slide))
-        save_figure(figure, qc / "original_wsi_overviews.png")
-        if corrected_slides:
-            verify_halo_frames(corrected_slides, qc / "halo_coordinate_frames.png")
-    for donor in sorted(p for p in derivatives.glob("H*") if p.is_dir()):
-        slides = sorted(donor.glob("*A12-*"))
-        if not slides:
-            continue
-        fig, axs = plt.subplots(len(slides), 2, figsize=(11, len(slides) * 3.15), squeeze=False, layout="constrained")
-        fig.suptitle(f"{donor.name} · slide-local hippocampal histology and HALO")
-        for slide, pair in zip(slides, axs):
-            for side, ax in zip(("L", "R"), pair):
-                stem = slide / f"{slide.name}_{side}"
-                try:
-                    section_overlay(ax, stem)
-                except FileNotFoundError:
-                    ax.text(.5, .5, "Laterality unresolved", transform=ax.transAxes, ha="center")
-                ax.set_title(f"{slide.name} · {side}")
-        legend(fig, set(SUBFIELDS))
-        save_figure(fig, qc / f"{donor.name}_hemispheres.png")
-
-    fig, axs = plt.subplots(4, 4, figsize=(16, 13), layout="constrained")
-    fig.suptitle("Native NeuN sections and illustrative atlas planes · independent coordinates")
-    examples = sorted(derivatives.glob("H*/*-NEUN/*_[LR].png"))
-    for stem, ax, projected in zip(examples, axs[0], axs[1]):
-        section_overlay(ax, stem.with_suffix(""))
-        ax.set_title(stem.stem)
-        with np.load(stem.with_name(f"{stem.stem}_dense.npz")) as archive:
-            limits = (*ax.get_xlim(), *ax.get_ylim())
-            particle_plot(projected, {"X": archive["X"], "nu": project(archive["nu_Annot"], qnp_projection())},
-                          "nu", PROJECTION_COLORS[:2], limits, 32)
-            projected.set_title("Positive HALO unions · 0.25 mm")
-    for row, variant in zip(axs[2:], ("gyral", "brodmann")):
-        for ax, index in zip(row, (1, 2, 4, 5)):
-            with np.load(derivatives / "atlas" / variant / f"coronal_{index}.npz") as plane:
-                x, z = plane["roi_x_mm"], plane["roi_z_mm"]
-                limits = (x[0] - .25, x[-1] + .25, z[0] - .25, z[-1] + .25)
-                particle_plot(ax, {"X": plane["X"], "nu": plane["nu_Projected"]}, "nu", PROJECTION_COLORS, limits, 9)
-                ax.set_title(f"{variant.capitalize()} · y = {float(plane['y_mm']):g} mm")
-    handles = [Patch(color=COLORS[label], label=label) for label in SUBFIELDS]
-    handles += [Patch(color=PROJECTION_COLORS[0], label="Coarse hippocampal union"),
-                Patch(color=PROJECTION_COLORS[2], label="Other atlas context")]
-    fig.legend(handles=handles, loc="outside lower center", ncol=5, frameon=False)
-    save_figure(fig, qc / "qnp_atlas_comparison.png")
-    resolution_comparison(examples, qc / "neun_resolution_comparison.png")
-
-
-def verify_halo_frames(slides, path):
-    figure, axes = plt.subplots(len(slides), 2, squeeze=False, figsize=(13, len(slides) * 4), layout="constrained")
-    figure.suptitle("Documented HALO coordinate-frame correction · the WSI stays in its native orientation")
-    names = set()
-    for (record, slide), pair in zip(slides, axes):
-        polygons = halo_polygons(record["annotation_files"])
-        names.update(name.split("-")[0] for name in polygons)
-        rgb = slide.rgb[::3, ::3]
-        transform = crop_transform(slide.baseline_shape, rgb.shape[:2])
-        frames = (np.eye(3), np.asarray(record["halo_to_native_baseline_xy"]))
-        for ax, frame, title in zip(pair, frames, ("HALO frame ignored", "HALO converted to native pixels")):
-            overlay(ax, rgb, rasterize(polygons, rgb.shape[:2], transform @ frame), np.asarray(slide.px_mm) * 3)
-            ax.set_title(f"{record['public_section_identifier']} · {title}")
-    legend(figure, names)
-    save_figure(figure, path)
-
-
-def resolution_comparison(examples, path):
-    """Expose sparse high-OD and narrow-label mass that mixture colors can hide."""
-    if not examples:
-        return
-    fig, axs = plt.subplots(len(examples), 4, squeeze=False, figsize=(13, len(examples) * 3), layout="constrained")
-    fig.suptitle("NeuN resolution comparison · CA2, DG and high optical density")
-    labels = [SUBFIELDS.index(name) for name in ("CA2", "DG")]
-    palette = np.array([to_rgb(COLORS[name]) for name in ("CA2", "DG")] + [to_rgb("#303135")])
-    for stem, axes in zip(examples, axs):
-        section_overlay(axes[0], stem.with_suffix(""))
-        limits = (*axes[0].get_xlim(), *axes[0].get_ylim())
-        axes[0].set_title(stem.stem)
-        for key, ax, title in zip(("dense", "reference", "compressed"), axes[1:], ("0.25 mm", "0.5 mm", "1 mm")):
-            with np.load(stem.with_name(f"{stem.stem}_{key}.npz")) as archive:
-                # Offset no particles. The high-OD layer is a translucent black area marker.
-                particle_plot(ax, {"X": archive["X"], "nu": archive["nu_Annot"][:, labels]}, "nu", palette[:2], limits, 38)
-                od = archive["nu_All"][:, 6:].sum(axis=1)
-                ax.scatter(*archive["X"][:, :2].T, s=75 * od, c=[palette[2]], alpha=.55, linewidths=0)
-                ax.set_title(title)
-    fig.legend(handles=[Patch(color=COLORS[k], label=k) for k in ("CA2", "DG")]
-                        + [Patch(color=palette[2], label="OD bins 6–7")], loc="outside lower center", ncol=3, frameon=False)
-    save_figure(fig, path)
-
-
-def section_overlay(ax, stem):
-    with np.load(stem.parent / f"{stem.name}_maps.npz") as maps:
-        masks = dict(zip(maps["annotation_names"], maps["annotation_masks"]))
-    with np.load(stem.parent / f"{stem.name}_dense.npz") as archive:
-        px = json.loads(str(archive["meta_json"]))["pixel_size_mm_rc"]
-    with Image.open(stem.parent / f"{stem.name}.png") as image:
-        overlay(ax, np.asarray(image), masks, px, step=3)
 
 
 def atlas_inputs(config, specimen, run):

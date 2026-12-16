@@ -44,7 +44,7 @@ def _ctx(config, job, region_prior=False, landmark_slab=False, output_dir=None):
     import copy
 
     from config_setup.qnp_jobs import resolve_qnp_job
-    from map_qnp_sections import StackContext
+    from qnp_mapping.stacking_workflow import StackContext
 
     job_cfg = resolve_qnp_job(config, job)
     if output_dir is not None:
@@ -76,7 +76,7 @@ def test_saved_profiles_are_reproduced_by_summarize_level():
                 if not (folder / f"profile_{level}.json").is_file():
                     continue
                 saved = json.loads((folder / f"profile_{level}.json").read_text())
-                from map_qnp_sections import read_rows
+                from qnp_mapping.stacking_workflow import read_rows
 
                 rows = read_rows(folder / f"profile_{level}.csv")
                 inherit = None
@@ -113,7 +113,7 @@ def test_reference_placements_and_verdicts():
 
 
 def test_report_stage_reruns_identically(config, tmp_path):
-    from map_qnp_sections import run_report
+    from qnp_mapping.stacking_workflow import run_report
 
     shutil.copytree(_saved("H20.33.043_MTG"), tmp_path / "run")
     ctx = _ctx(config, "H20.33.043_MTG", region_prior=True, landmark_slab=True, output_dir=tmp_path / "run")
@@ -135,7 +135,7 @@ def test_report_stage_reruns_identically(config, tmp_path):
 def test_stacking_handoff_poses_reproduce_their_scores(config):
     """select_placement re-scores each pose on the plane it was chosen on (direction / composition check)."""
 
-    from map_qnp_sections import select_placement
+    from qnp_mapping.stacking_workflow import select_placement
 
     established = select_placement(_ctx(config, "H20.33.034_MTG"), "NEUN", None)
     assert established["y_mm"] == -27.5 and not established["explicit"] and established["concerns"] == []
