@@ -7,10 +7,9 @@ import json
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.collections import EllipseCollection, LineCollection
+from matplotlib.collections import LineCollection
 from matplotlib.colors import ListedColormap, to_rgb
 from matplotlib.patches import Patch
-from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
 from PIL import Image
 import yaml
 
@@ -19,31 +18,9 @@ from preprocess.qnp_hippocampus import COLORS, SUBFIELDS
 from preprocess.qnp_particles import optical_density
 from qnp_hippocampus_atlas import label_palette
 from reconcile_qnp_hippocampus import OUTPUT, QC, SCALES
+from visualization.panels import APPEARANCE_COLORS, discs, mixtures, scale_bar
 
-APPEARANCE_COLORS = np.array([to_rgb(c) for c in ("#435bb2", "#ea8b36", "#2e9569", "#b75292")])
 ATLAS_CONFIG = "configs/qnp_hippocampus.yaml"
-
-
-def discs(ax, X, w, color, extent, *, radius_scale=.40):
-    """Match xmodmap.plot.plot2d: radius ∝ sqrt(area) in physical coordinates."""
-    keep = w > 0
-    diameter = 2 * radius_scale * np.sqrt(w[keep])
-    collection = EllipseCollection(diameter, diameter, np.zeros_like(diameter), offsets=X[keep, :2],
-                                   units="xy", offset_transform=ax.transData, facecolors=color[keep],
-                                   edgecolors="none", alpha=.8, rasterized=True)
-    ax.add_collection(collection)
-    ax.set(xlim=extent[:2], ylim=extent[2:], aspect="equal")
-
-
-def mixtures(nu, colors):
-    w = nu.sum(1)
-    rgb = np.divide(nu @ colors, w[:, None], out=np.zeros((len(w), 3)), where=w[:, None] > 0)
-    return w, np.clip(rgb, 0., 1.)
-
-
-def scale_bar(ax, mm=2):
-    ax.add_artist(AnchoredSizeBar(ax.transData, mm, f"{mm:g} mm", "lower right", pad=.3,
-                                  color="#262626", frameon=True, size_vertical=.045))
 
 
 def loaded(path):

@@ -45,7 +45,8 @@ def test_known_noncentral_rotated_wsi_landmark_reaches_native_crop_once():
 
 def test_asymmetric_texture_and_halo_share_saved_inverse():
     pytest.importorskip("pyvista")
-    from render_qnp_hippocampus_stage3 import crop_perimeter, textured_section, transform_rings
+    from render_qnp_hippocampus_stage3 import transform_rings
+    from visualization.anatomy3d import crop_perimeter, textured_section
 
     class Plot:
         def add_mesh(self, mesh, **kwargs):
@@ -93,7 +94,7 @@ def test_asymmetric_texture_and_halo_share_saved_inverse():
 
 def test_nonlinear_image_border_preserves_warped_edge_samples(monkeypatch):
     pytest.importorskip("pyvista")
-    import render_qnp_hippocampus_stage3 as renderer
+    import visualization.anatomy3d as renderer
 
     class Plot:
         def add_mesh(self, mesh, **kwargs):

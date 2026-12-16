@@ -11,6 +11,17 @@ ng-serve   serve all scenes (CORS + Range) and print one viewer URL per scene; b
 figures    static figure families A/B/C        (--modality, --family)
 validate   numerical checks against existing trusted outputs
 xiv-outputs export reference-compatible VTK/PT bundles from saved fits
+anatomy    multiscale anatomical QC of saved QNP mappings (--figure, see below)
+
+``anatomy --figure``
+--------------------
+placements     glass-brain overviews + virtual-section sheets of the saved atlas placements (OUTPUT required)
+montage        multiscale montages composed from those sheets (default <bundle>/multiscale_montage)
+linked         linked complete-ROI montages (default <bundle>/multiscale_montage/linked/refined/complete_roi);
+               --specimen restricts to specimen slugs and needs a separate --output
+native         donor-native FLAIR overview + per-region sheets (writes into --native-dir/<donor>/<region>)
+native-roi     linked complete-ROI review of a donor's right A12 mapping (writes <run>/complete_roi)
+compare-paths  direct atlas vs MRI path of the same right A12 section, FLAIR sampled along both surfaces
 """
 
 from __future__ import annotations
@@ -222,6 +233,55 @@ def cmd_xiv_outputs(args) -> None:
     print(export_xiv_prototypes(config(), OUT, args.modality))
 
 
+def cmd_anatomy(args) -> None:
+    from . import figures_anatomy as FA
+    from . import figures_native as FN
+    from . import qnp_cases as qc
+
+    bundle = args.input
+    manifest_path = args.manifest or bundle / "anatomical" / "selected_paths.json"
+    donors = args.donor or list(qc.DONORS)
+    if args.figure == "placements":
+        if args.output is None:
+            raise SystemExit("anatomy --figure placements needs --output")
+        FA.render_placements(args.output, bundle, args.spacing_um)
+    elif args.figure == "montage":
+        FA.render_montage(args.output or bundle / "multiscale_montage", qc.read(manifest_path))
+    elif args.figure == "linked":
+        default = bundle / "multiscale_montage" / "linked" / "refined" / "complete_roi"
+        if args.specimen and (args.output is None or args.output.resolve() == default.resolve()):
+            raise SystemExit("give specimen previews a separate --output directory")
+        FA.render_linked(args.output or default, qc.read(manifest_path), args.specimen)
+    elif args.figure == "native":
+        FN.render_native(args.native_dir, donors, manifest_path)
+    elif args.figure == "native-roi":
+        runs = {donors[0]: args.run_dir} if args.run_dir else None
+        if runs and len(donors) != 1:
+            raise SystemExit("--run-dir needs exactly one --donor")
+        FN.render_native_roi(args.native_dir, donors, manifest_path, runs)
+    elif args.figure == "compare-paths":
+        if len(donors) != 1:
+            raise SystemExit("compare-paths needs exactly one --donor")
+        FN.compare_paths(args.native_dir, donors[0], bundle, manifest_path, args.run_dir)
+
+
+def anatomy_parser(sub) -> None:
+    from .qnp_cases import DEFAULT_INPUT, DONORS, NATIVE_ROOT
+
+    p = sub.add_parser("anatomy", help="multiscale anatomical QC of saved QNP mappings")
+    p.set_defaults(func=cmd_anatomy)
+    p.add_argument("--figure", required=True,
+                   choices=("placements", "montage", "linked", "native", "native-roi", "compare-paths"))
+    p.add_argument("--output", type=Path, help="output directory (atlas figures)")
+    p.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="saved checkpoint placement bundle")
+    p.add_argument("--manifest", type=Path, help="anatomical selected_paths.json (default <input>/anatomical/...)")
+    p.add_argument("--spacing-um", type=float, default=5., help="assumed center-to-center section spacing")
+    p.add_argument("--specimen", action="append", help="linked: restrict to specimen slugs (repeatable)")
+    p.add_argument("--native-dir", type=Path, default=NATIVE_ROOT, help="donor-native reference root")
+    p.add_argument("--donor", action="append", choices=DONORS)
+    p.add_argument("--run-dir", type=Path, help="native mapping run (default <native-dir>/<donor>/A12_R)")
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="visualization.cli", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -246,6 +306,7 @@ def main(argv=None) -> None:
             p.add_argument("--family", nargs="*", choices=("A", "B", "C"))
             p.add_argument("--compressed", action="store_true",
                            help="QNP: Figure A per section with the stacking compressions (h 1.0 / 1.5 mm)")
+    anatomy_parser(sub)
     args = parser.parse_args(argv)
     args.func(args)
 

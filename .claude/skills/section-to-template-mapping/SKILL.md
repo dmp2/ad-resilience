@@ -16,13 +16,47 @@ keep the simpler model and report a range.
 | Calibration numbers, donor results, regression references | `docs/section_mapping_findings.md` |
 | xIV runtime, precision, kernel tuning, pial correspondence | `docs/software/xiv_lddmm_upstream.md` |
 | Acquisition model, topologies, candidate acceptance, explicit-path composition | `docs/transform_graph.md` |
+| Regional routine (config, review JSON, stages, anatomical QC figures) | `docs/qnp_regional_workflow.md` |
+| Donor-native postmortem MRI reference | `docs/qnp_donor_native.md` |
 | Historical reports (old file names) | `docs/archive/section_mapping/` |
 
 ## Run it
 
-For new MTG and hippocampal jobs, use `map_qnp_region.py` and follow the
-[regional QNP routine](../../../docs/qnp_regional_workflow.md). It covers configuration,
-the localization review, optional native fitting, composition and QC.
+Use the consolidated entry points; do not write region-, donor- or reference-specific scripts.
+Regions, references and jobs are entries in `configs/qnp_regions.yaml`.
+
+```bash
+export PYTHONPATH=src:src/config_setup:src/preprocess:src/scripts:src/seaad
+map=src/scripts/map_qnp_region.py
+# AHRAv2 (default reference): specimen preparation + localization, then reviewed fit/compose
+python $map --job H20.33.034_MTG --run-dir RUN --stage run
+python $map --job H20.33.034_MTG --run-dir RUN --stage compose --review reference.json
+python $map --job H20.33.034_MTG --run-dir RUN --stage graph
+# donor-native MRI: reference preparation once per scan, then mapping (exploratory, no review)
+python $map --job H20.33.034_MTG --reference donor_flair --stage reference
+python $map --job H20.33.034_hip_R --reference donor_flair --run-dir results/analysis/qnp_donor_native/H20.33.034/A12_R --stage locate
+python $map --job H20.33.034_hip_R --reference donor_flair --run-dir results/analysis/qnp_donor_native/H20.33.034/A12_R --stage compose
+# multiscale anatomical QC from saved transformations
+python -m visualization.cli anatomy --figure linked          # complete-ROI montages (atlas)
+python -m visualization.cli anatomy --figure native          # donor-MRI sheets
+python -m visualization.cli anatomy --figure compare-paths --donor H20.33.034
+```
+
+In a notebook, call the same functions:
+
+```python
+from visualization import figures_anatomy, figures_native, qnp_cases
+manifest = qnp_cases.read(qnp_cases.DEFAULT_INPUT / "anatomical/selected_paths.json")
+figures_anatomy.render_linked(out_dir, manifest, only=["H20.33.034_A12_L"])
+figures_native.compare_paths(qnp_cases.NATIVE_ROOT, "H20.33.034", qnp_cases.DEFAULT_INPUT,
+                             qnp_cases.DEFAULT_INPUT / "anatomical/selected_paths.json")
+```
+
+Follow the [regional QNP routine](../../../docs/qnp_regional_workflow.md) for configuration,
+the localization review, optional native fitting, composition and QC. A new cortical region is
+a `regions:` block with the `mtg` adapter and its own `atlas_scan` (see `dlpfc`); a new
+reference is a `references:` block. The donor FLAIR scans cover the right hemisphere only:
+left-hemisphere jobs are refused there, and cortical fits are likely contralateral comparisons.
 
 ### Historical MTG commands
 
@@ -135,7 +169,7 @@ Use the same Google Earth–style progression for every anatomical reference, in
 
 Judge placement first against the full ROI. Include hippocampal head, body and tail, or the full extent of the relevant cortical gyri and adjacent context. On donor MRI, identify atlas-transferred labels separately from directly observed image contrast. Link views with projected camera windows and native regions transported through explicit saved graph paths. Use matched scales for detail panels, label changes in view, coordinate frame or display depth, and preserve review states and competing hypotheses. Compare alternate routes in one reference frame with the same section observations wherever possible.
 
-Use the [complete-ROI montages](../../../results/analysis/qnp_checkpoint_placements/multiscale_montage/linked/refined/complete_roi/README.md) as the visual and scientific standard. Reuse the shared surface, camera, cut-face and native-section functions by parameterizing the reference and labels. Include this visualization in anatomical review.
+Use the [complete-ROI montages](../../../results/analysis/qnp_checkpoint_placements/multiscale_montage/linked/refined/complete_roi/README.md) as the visual and scientific standard. Produce them with `python -m visualization.cli anatomy`; the shared surface, camera, cut-face and native-section functions live in `visualization.anatomy3d` and `visualization.panels`, parameterized by reference and labels (`visualization.qnp_cases`). Extend those functions rather than copying them into a script. Include this visualization in anatomical review.
 
 ## Report per section
 

@@ -236,15 +236,11 @@ def sagittal_view(atlas, template, scan, slab_cfg, record, out_dir: Path, window
 
 def _surface(mask: np.ndarray, affine: np.ndarray, step: int = 1):
     import pyvista as pv
-    from skimage.measure import marching_cubes
 
-    if not mask.any():
-        return pv.PolyData()
-    padded = np.pad(mask.astype(np.uint8), 1)
-    verts, faces, _, _ = marching_cubes(padded, 0.5, step_size=step)
-    verts = (verts - 1) @ affine[:3, :3].T + affine[:3, 3]
-    mesh = pv.PolyData(verts, np.column_stack([np.full(len(faces), 3), faces]).ravel())
-    return mesh.smooth(n_iter=30, relaxation_factor=0.1)
+    from .anatomy3d import surface
+
+    mesh = surface(mask, affine, step=step, smooth_iter=30, crop=False)
+    return pv.PolyData() if mesh is None else mesh
 
 
 def slab_3d(atlas, scan, slab_cfg, record, out_dir: Path) -> Path:

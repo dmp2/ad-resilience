@@ -302,6 +302,21 @@ footprint, or by the common score (§1.3). They are never ranked by the native l
 
 ## 2. Workflow (SEA-AD QNP)
 
+**Entry points.** New work uses five commands; the per-stage MTG commands below are the
+historical replay and remain what `map_qnp_region.py` runs underneath.
+
+| purpose | command |
+|---|---|
+| reference preparation (donor MRI: inspect, support, register, QC, landmarks) | `map_qnp_region.py --job J --reference donor_flair --stage reference` |
+| specimen preparation (inventory, particles, inter-stain alignment) | `map_qnp_region.py --job J --run-dir R --stage prepare\|particles\|align` |
+| mapping (localization, fit, composition) into AHRAv2 or a donor MRI | `map_qnp_region.py --job J --run-dir R [--reference donor_flair] --stage locate\|fit\|compose` |
+| transformation-graph operations | `map_qnp_region.py ... --stage graph`; `python -m section_mapping.transform_graph check\|compose\|import-run` |
+| visualization (multiscale anatomical QC) | `python -m visualization.cli anatomy --figure placements\|montage\|linked\|native\|native-roi\|compare-paths` |
+
+Regions and references are configuration (`configs/qnp_regions.yaml`: `regions`, `references`,
+`jobs`), not scripts. See [the regional routine](qnp_regional_workflow.md) and
+[donor-native mapping](qnp_donor_native.md).
+
 **Setup.**
 
 - Environment: `ad-resilience-xiv` (torch + pykeops, GPU first).
@@ -379,17 +394,23 @@ Priors never change the unconstrained run in the base folder.
 
 ### Another ROI, donor-native MRI, or another modality
 
-- **Another ROI:** give the job its own `atlas_scan.fine_regions` (the first entry is the
-  target) and, optionally, its own `stacking.landmark_slab` block. `applies_to_regions` stops
-  the MTG rule from being inherited.
-- **Another atlas or a donor MRI segmentation:** change `annotation_nifti` / `terminology_csv`
-  and the code lists. Nothing in `section_mapping` assumes AHRAv2.
+- **Another ROI:** give the region its own `input.atlas_scan.fine_regions` (the first entry is the
+  target; it replaces the temporal defaults) and, optionally, its own `stacking.landmark_slab`
+  block (`null` disables the LGN rule), as `dlpfc` in `configs/qnp_regions.yaml` does.
+  `applies_to_regions` stops the MTG rule from being inherited.
+- **Another atlas:** change `annotation_nifti` / `terminology_csv` and the code lists. Nothing in
+  `section_mapping` assumes AHRAv2.
+- **Donor-native MRI:** a `references:` entry (`kind: donor_mri`) with per-scan support and
+  initial pose; the region's `reference_labels` and `reference_fit` give the transferred label
+  groups and the native search policy. Atlas labels are transferred by ANTs (affine + masked SyN)
+  and stay *proposals*; FLAIR contrast is the only observed anatomy. Placements are exploratory.
 - **Spatial omics:** the section stays the target and keeps its cell-type channels. Search and
   stacking use the a-priori gray/white collapse; xIV uses a rectangular π_ST.
 - **Physical specimen versus correspondence:** the [transformation graph](transform_graph.md)
   records the acquisition (sections, channels, unknown spacing and order), the requested topology
   (independent, anchor-first, joint specimen) and every realized candidate with its acceptance.
-  Prospective donor-MRI and multimodal paths are declared there, not implemented.
+  Donor-MRI runs write realized graphs (`placement`, `inherit_anchor`, `register_mri_reference`
+  edges); joint-specimen and multimodal paths remain prospective.
 
 ---
 
@@ -422,9 +443,16 @@ General methods live in `src/section_mapping/` (no dataset knowledge). SEA-AD sp
 | stacking → xIV hand-off (selection, checks) | `map_qnp_sections.select_placement`, `run_export_stacking` |
 | xIV input writer (both pose sources), plane scan, evaluate, graph, atlas-feature QC | `scripts/qnp_atlas_planes.py` (`write_xiv_inputs`) |
 | xIV registration driver | `scripts/framework_script_AtlasToSectionCrossModalBoundary.py`; trajectories `scripts/view_xiv_trajectory.py` |
-| figures | `visualization/figures_mapping.py` (slab prior, roles, profiles, pose overlays, candidates) |
+| regional entry point, run identity, reference dispatch | `scripts/map_qnp_region.py`; adapters `qnp_regional_mtg.py`, `qnp_regional_hippocampus.py`, `qnp_regional_native.py`; records `section_mapping/regional_records.py` |
+| donor-MRI reference: header QC, tissue envelope, atlas → MRI registration, point transport, label QC, cut-face lattices, FLAIR features | `section_mapping/donor_mri.py` (`inspect_scan`, `tissue_envelope`, `register_atlas`, `transform_points`, `transfer_qc`, `landmark_qc`, `cut_face_lattice`, `gray_white_features`, `formation_features`, `landing`) |
+| donor-MRI localization, graph, composition | `scripts/qnp_regional_native.py` (`locate`, `write_graph`, `compose`) |
+| mapping figures | `visualization/figures_mapping.py` (slab prior, roles, profiles, pose overlays, candidates) |
+| 3-D anatomy primitives (surfaces, cameras, projection, textured sections, cutaways) | `visualization/anatomy3d.py` |
+| figure panels (particles, scale, linked windows, native RGB/HALO, measurements) | `visualization/panels.py`; palettes `visualization/style.py` |
+| saved-case loading (atlas placements, donor-native runs, label territories) | `visualization/qnp_cases.py` |
+| multiscale anatomical QC (atlas / donor MRI) | `visualization/figures_anatomy.py`, `visualization/figures_native.py`; CLI `visualization.cli anatomy` |
 | transformation graph: acquisition, requested topology, realized candidates, explicit-path composition | `section_mapping/transform_graph.py`; run import `regional_records.regional_run_graph` ([transform_graph.md](transform_graph.md)) |
-| tests | `src/tests/test_atlas.py`, `test_alignment.py`, `test_stacking.py`, `test_qnp_particles.py`, `test_qnp_jobs.py`; regression references against the saved runs: `test_mapping_regression.py` |
+| tests | `src/tests/test_atlas.py`, `test_alignment.py`, `test_stacking.py`, `test_qnp_particles.py`, `test_qnp_jobs.py`, `test_qnp_regional_foundation.py`, `test_qnp_references.py`, `test_transform_graph.py`; regression references against the saved runs: `test_mapping_regression.py` |
 
 **Experiment, not part of the workflow.** `scripts/estimate_qnp_stacking_xiv.py` estimates the
 stacking coordinate by xIV similarity fits, with and without HALO MTG supervision. Its

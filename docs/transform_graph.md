@@ -226,6 +226,10 @@ The MERFISH section has no block. It reaches the MRI on its own path, and the va
 
 ![prospective](figures/transform_graph/prospective_donor_mri.svg)
 
+### Realized donor-MRI runs
+
+`map_qnp_region.py --reference donor_flair --stage graph|compose` writes a realized graph for the postmortem FLAIR route ([donor-native mapping](qnp_donor_native.md)). It records the saved inter-stain alignments, an illustrative stack embedding (assumed 5 µm spacing, hypothesis order), every native candidate as its own `placement` edge, `inherit_anchor` edges for passengers and the ANTs `register_mri_reference` edge to MNI. Every native path is exploratory; the direct atlas paths stay listed under `previous_direct_atlas_paths` so that `visualization.cli anatomy --figure compare-paths` can draw both routes of the same section in one frame. Slab photographs, antemortem-to-postmortem MRI and multimodal sections remain prospective.
+
 ## Limits
 
 **Not implemented.** The graph does not implement joint optimization, stack reconstruction or volumetric registration. It does not select candidates.

@@ -8,35 +8,42 @@ The figures show high signal near the gray ribbon and pial margin, lower signal 
 
 ## Reproduction
 
-Run from the repository root with `ad-resilience-xiv` active. Install ANTsPyX 0.6.3 in an isolated environment or put an isolated installation on `PYTHONPATH`. ANTs provides volumetric registration and point transport. The section fits use the existing QNP GPU search. [ANTsPy registration API](https://antspy.readthedocs.io/en/latest/registration.html)
+Run from the repository root with `ad-resilience-xiv` active. Install ANTsPyX 0.6.3 in an isolated environment or put an isolated installation on `PYTHONPATH` (the December 2026 runs used `/tmp/qnp_native_deps`, which does not survive a reboot). ANTs provides the volumetric atlas → FLAIR registration and point transport only; the section fits use the existing QNP GPU search. A volumetric xIV-LDDMM backend is a planned replacement and is not implemented. [ANTsPy registration API](https://antspy.readthedocs.io/en/latest/registration.html)
+
+The donor scan is a `references.donor_flair` entry in `configs/qnp_regions.yaml`: scan path, output folder, support bounds, medial floor and initial pose per donor. Regions carry their transferred label groups (`reference_labels`) and native fitting policy (`reference_fit`: stains, anchor, features, prior, status). The same `map_qnp_region.py` job runs against AHRAv2 or against the donor scan with `--reference donor_flair`. Reference preparation is separate from specimen mapping and writes only the reference folder.
 
 ```bash
 export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}src:src/scripts:src/config_setup:src/preprocess:src/seaad"
 export MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 export ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS=6
 out=results/analysis/qnp_donor_native
+map="python src/scripts/map_qnp_region.py --reference donor_flair"
 
-python src/scripts/inspect_qnp_donor_mri.py --output-dir "$out/mri_qc"
-python src/scripts/prepare_qnp_donor_mri_support.py --output-dir "$out"
+# 1. reference preparation, once per scan (any job of the donor names the scan)
 for donor in H20.33.034 H20.33.043; do
-    python src/scripts/register_qnp_donor_mri.py --output-dir "$out" --donor "$donor"
-    python src/scripts/review_qnp_donor_native.py --output-dir "$out" --donor "$donor"
+    $map --job "${donor}_MTG" --stage reference      # inspect support register qc landmarks
+    # or a subset, e.g. --steps qc landmarks
 done
 
-run_case() {
-    python src/scripts/map_qnp_donor_native.py --output-dir "$out" --donor "$1" --region "$2"
-    python src/scripts/review_qnp_donor_native.py --output-dir "$out" --donor "$1" --region "$2"
-}
-run_case H20.33.034 MTG
+# 2. specimen mapping: locate (GPU) -> graph -> compose; run = <reference>/<MTG|DLPFC|A12_R>
+run_case() { $map --job "$1" --run-dir "$out/$2" --stage locate
+             $map --job "$1" --run-dir "$out/$2" --stage compose; }   # compose also writes the graph
+run_case H20.33.034_MTG     H20.33.034/MTG
+run_case H20.33.043_MTG     H20.33.043/MTG
 for donor in H20.33.034 H20.33.043; do
-    run_case "$donor" A12_R
-    run_case "$donor" DLPFC
+    run_case "${donor}_hip_R"  "$donor/A12_R"
+    run_case "${donor}_DLPFC"  "$donor/DLPFC"
 done
-run_case H20.33.043 MTG
-python src/scripts/render_qnp_donor_native.py --output-dir "$out"
+
+# 3. multiscale anatomical QC
+python -m visualization.cli anatomy --figure native                    # overview + one sheet per region
+python -m visualization.cli anatomy --figure native-roi                # linked complete right-A12 review
+python -m visualization.cli anatomy --figure compare-paths --donor H20.33.034   # atlas vs MRI path
 ```
 
-Review each `atlas_transfer_qc.png` before interpreting its ROI and search domains. `point_transport_qc.json` records numerical inverse consistency and gross anatomical overlap with the FLAIR-derived support. The ANTs inverse image transform list implements forward native-to-MNI point mapping, with affine inversion as recorded in the review code. The unmasked control is available under `failed_unmasked_registration`. Its temporal labels reached into the bath.
+Left hippocampal jobs are refused: the scans cover the right hemisphere only. A run directory records its resolved job and reference (`resolved_job.json`) and refuses a different one. Native placements carry no review JSON; every one is exploratory and its acceptance stays `unresolved`.
+
+Review each `atlas_transfer_qc.png` before interpreting its ROI and search domains. `point_transport_qc.json` records numerical inverse consistency and gross anatomical overlap with the FLAIR-derived support. The ANTs inverse image transform list implements forward native-to-MNI point mapping, with affine inversion as recorded in `section_mapping.donor_mri.transform_points`. The unmasked control is available under `failed_unmasked_registration`. Its temporal labels reached into the bath.
 
 The section stage loads saved joint-compressed anchors and exact saved inter-stain alignments. In DLPFC the archived LFB area samples supply joint compression and the full-resolution fit, including H20.33.043 whose original DLPFC slides are absent locally. For cortex, propagated gyral and white-matter territories set search support. A local FLAIR contrast likelihood estimated from eroded gray and white seeds supplies two feature channels. Right A12 fits use the existing HALO formation union and, for H20.33.043, EC, with corresponding transported anatomy restricted to observed MRI support. This is a conditional shape comparison. The FLAIR representation supplies no independent CA, dentate gyrus, subiculum or EC labels.
 

@@ -25,6 +25,8 @@ os.environ['PYVISTA_OFF_SCREEN'] = 'true'
 import numpy as np
 import pyvista as pv
 from visualization import scene as S
+from visualization.anatomy3d import add_section_outline
+from visualization.anatomy3d import fit_camera as _fit_biological_camera
 
 
 def digest(path):
@@ -128,34 +130,6 @@ def _draw_biology(plot, layer, detail=False):
             actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
             actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0,offset)
     return np.vstack([layer['cell_xyz'], *layer['polygon_world']])
-
-
-def _fit_biological_camera(plot, points, direction, margin=1.12):
-    """Fit unchanged world geometry in camera coordinates with a modest safety margin."""
-    normal = np.asarray(direction,float)/np.linalg.norm(direction)
-    right = np.cross(-normal, [0,0,1]); right /= np.linalg.norm(right)
-    up = np.cross(right,-normal)
-    projection = points@np.stack([right,up],axis=1)
-    middle = (projection.min(0)+projection.max(0))/2
-    center = right*middle[0]+up*middle[1]+normal*np.mean(points@normal)
-    plot.camera_position = [center+normal*200,center,up]
-    plot.enable_parallel_projection()
-    viewport = plot.renderer.GetViewport()
-    aspect = (plot.window_size[0]*(viewport[2]-viewport[0]) /
-              (plot.window_size[1]*(viewport[3]-viewport[1])))
-    span = np.ptp(projection,axis=0)
-    plot.camera.parallel_scale = .5*max(span[1],span[0]/aspect)*margin
-    plot.reset_camera_clipping_range()
-    return dict(direction=normal.tolist(), focal_point_mm=center.tolist(),
-                parallel_scale_mm=plot.camera.parallel_scale, margin_factor=margin)
-
-
-def add_section_outline(plot, points, color, line_width=1.6):
-    """Draw a closed section perimeter with a display-only depth bias."""
-    actor = plot.add_mesh(pv.lines_from_points(np.vstack([points, points[:1]])),
-                          color=color, line_width=line_width, lighting=False)
-    actor.mapper.SetResolveCoincidentTopologyToPolygonOffset()
-    actor.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -12)
 
 
 def render_biological(scene, mesh, out):

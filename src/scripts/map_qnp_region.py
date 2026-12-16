@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Run equivalent regional QNP stages in a dedicated writable run directory."""
+"""Map a regional QNP specimen into an anatomical reference, in a dedicated writable run directory.
+
+One entry point for every region and reference (``configs/qnp_regions.yaml``):
+
+* ``--reference ahrav2`` (default): the population atlas.  Stages prepare, particles, align,
+  locate, fit, compose, qc and graph run the MTG or hippocampal adapter.
+* ``--reference donor_flair``: the donor's postmortem MRI.  ``--stage reference`` prepares the
+  scan once (inspect, support, register, qc, landmarks; writes only the reference directory);
+  locate, graph and compose then map the saved specimen measures into it.
+
+Figures for every reference: ``python -m visualization.cli anatomy``.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +26,11 @@ from section_mapping.regional_records import file_sha256, open_run, regional_run
 
 PROJECT = Path(__file__).resolve().parents[2]
 ROUTINE_STAGES = ("prepare", "particles", "align", "locate")
+REFERENCE_STEPS = ("inspect", "support", "register", "qc", "landmarks")
+# Keys that only describe other references; kept out of the AHRAv2 run identity so that runs
+# initialized before references were configured still reopen.
+REFERENCE_ONLY = ("reference", "roi", "reference_labels", "reference_fit", "section_order_hypothesis",
+                  "assumed_section_spacing_um")
 
 
 def mtg_job(config, specimen, run):
@@ -147,20 +163,31 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=PROJECT / "configs/qnp_regions.yaml")
     parser.add_argument("--job", required=True)
-    parser.add_argument("--stage", choices=("prepare", "particles", "align", "locate", "fit", "compose", "qc", "graph", "run"),
-                        required=True, help="graph: write the run's realized transformation graph from its saved records")
+    parser.add_argument("--reference", help="Anatomical reference under references: (default: the job's, else ahrav2)")
+    parser.add_argument("--stage", choices=("reference", "prepare", "particles", "align", "locate", "fit", "compose",
+                                            "qc", "graph", "run"),
+                        required=True, help="reference: prepare a donor-MRI reference for the job's donor; "
+                                            "graph: write the run's realized transformation graph from its saved records")
+    parser.add_argument("--steps", nargs="+", choices=REFERENCE_STEPS, default=list(REFERENCE_STEPS),
+                        help="Reference preparation steps for --stage reference (default: all, in order)")
     parser.add_argument("--start-at", choices=ROUTINE_STAGES, default="prepare",
                         help="First compatible stage for --stage run")
     parser.add_argument("--review", type=Path, help="Anatomical review JSON, separate from configuration")
-    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--run-dir", type=Path, help="Run directory (all stages except reference)")
     args = parser.parse_args(argv)
-    if args.stage in {"fit", "compose"} and args.review is None:
-        parser.error(f"--stage {args.stage} requires --review")
     if args.review and args.stage not in {"locate", "fit", "compose"}:
         parser.error("--review applies to locate, fit or compose")
+    if args.stage != "reference" and args.run_dir is None:
+        parser.error(f"--stage {args.stage} requires --run-dir")
     try:
         mapping = yaml.safe_load(args.config.read_text())
         specimen = resolve_specimen(mapping, args.job)
+        reference_name = args.reference or specimen.get("reference", "ahrav2")
+        atlas = reference_name == "ahrav2"
+        if args.stage in {"fit", "compose"} and atlas and args.review is None:
+            raise ValueError(f"--stage {args.stage} requires --review")
+        if not atlas and args.review:
+            raise ValueError("Donor-MRI placements are exploratory; no review JSON applies to them")
         review = json.loads(args.review.read_text()) if args.review else None
         if args.review and (not isinstance(review, dict) or not review.get("decision")):
             raise ValueError("Review JSON requires a decision")
@@ -172,6 +199,26 @@ def main(argv=None):
         if not project_config.is_absolute():
             project_config = args.config.resolve().parent / project_config
         config = load_config(project_config)
+        if not atlas:
+            from qnp_regional_native import prepare_reference, reference_record, run_reference_mapping
+
+            reference = reference_record(mapping, reference_name, specimen["donor"])
+            if args.stage == "reference":
+                prepare_reference(config, mapping, reference, specimen["donor"], args.steps)
+                return
+            side, hemisphere = reference.get("side"), specimen.get("hemisphere")
+            if side and hemisphere and hemisphere != side:
+                raise ValueError(f"{reference_name} covers only the {side} hemisphere; {args.job} is {hemisphere}")
+            identity = {**specimen, "reference": reference,
+                        "config_sha256": {str(project_config.resolve()): file_sha256(project_config)}}
+            run = open_run(args.run_dir, identity)
+            run_reference_mapping(config, mapping, reference, specimen, run, args.stage)
+            return
+        if args.stage == "reference":
+            raise ValueError("AHRAv2 needs no reference preparation; its caches are built by the adapter's prepare stage")
+        if specimen["adapter"] not in {"mtg", "hippocampus"}:
+            raise ValueError(f"{args.job} has no AHRAv2 adapter ({specimen['adapter']}); use a donor reference")
+        specimen = {k: v for k, v in specimen.items() if k not in REFERENCE_ONLY}
         inputs = [project_config.resolve()]
         inputs.extend(resolve_path(config, specimen[key]) for key in ("preparation_config", "fitting_config")
                       if key in specimen)

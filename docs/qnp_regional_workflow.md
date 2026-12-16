@@ -1,6 +1,6 @@
 # Routine regional QNP registration
 
-Use [`configs/qnp_regions.yaml`](../configs/qnp_regions.yaml) to run MTG or hippocampal QNP registration to AHRAv2. Each run stores its own artifacts and reviewed decisions. The [section mapping](section_mapping.md) and [hippocampal mapping](qnp_hippocampus.md) guides contain the historical replay commands and reviewed results.
+Use [`configs/qnp_regions.yaml`](../configs/qnp_regions.yaml) to run cortical (MTG, DLPFC) or hippocampal QNP registration with one command, `src/scripts/map_qnp_region.py`. The reference is a setting: AHRAv2 (default) or a donor-native postmortem MRI (`--reference donor_flair`, see [donor-native mapping](qnp_donor_native.md)). Each run stores its own artifacts and reviewed decisions. The [section mapping](section_mapping.md) and [hippocampal mapping](qnp_hippocampus.md) guides contain the historical replay commands and reviewed results.
 
 ## Set up inputs and a job
 
@@ -10,7 +10,7 @@ Place the selected SEA-AD slides and available HALO exports in `data/raw/sea-ad/
 
 - For a new MTG donor, add a job with `region: mtg` and `donor`. The job inherits the project defaults and uses any project QNP override with the same job ID. Set `legacy_job` only to select an override with a different ID. Review the detected slides and annotation fit in `qc/inventory.json`.
 - For a new hippocampal specimen, copy one hemisphere job and set the donor, hemisphere, exact WSI stems by stain and localization stains. Choose `fitting_support: formation` or `formation_and_ec` from the positive HALO anatomy. The outline reference defaults to NEUN. Include any slides without HALO in `slides` for alignment and transport.
-- For another anatomical region, first check atlas label support, coordinate origin and available localization evidence. The current adapters encode temporal-region priors or hippocampal HALO support. Add a region-specific adapter only where the evidence or geometry calls for one.
+- For another cortical region, add a `regions:` block with the `mtg` adapter and its own `input.atlas_scan` (fine regions, anatomical features, priors, figure ranges), as `dlpfc` does. A region's fine-region table replaces the temporal defaults. Add `roi`, `reference_labels` and `reference_fit` to map it into a donor MRI. First check atlas label support, coordinate origin and localization evidence. Add a new adapter only where the evidence or geometry calls for one; do not add region- or reference-specific scripts.
 
 Keep a custom configuration beside `configs/project_config.yaml` or set an absolute `defaults.project_config` path. Use `--config` to select it. Use a fresh run directory for a different job or input configuration.
 
@@ -55,6 +55,31 @@ Calibration produces fixed and narrow searches with the reviewed orientation. An
 | `qnp --stage qc` | Regenerate the established regional QC. MTG renders profile and candidate reports and native fit QC. Hippocampus renders coronal RGB/HALO overlays and, after a reference is composed, 3D reference and multistain views. |
 
 Read the MTG `reference_based/consolidation.json` or hippocampal `localization/<donor>_<hemisphere>/consolidation.json` for the outcome. The `reference_based/` archives hold source particle coordinates and masses plus mapped MNI RAS coordinates. MTG uses the recorded atlas plane origin and basis. Hippocampus uses MNI x,z at the selected coronal depth. Review mapped ribbons or HALO contours where available alongside the whole-section transport.
+
+## Anatomical QC figures
+
+All anatomical figures come from saved transformations through one entry point, `python -m visualization.cli anatomy --figure <name>`:
+
+| `--figure` | Product |
+| --- | --- |
+| `placements --output DIR` | Glass-brain overviews and per-placement virtual-section sheets of the saved AHRAv2 placements |
+| `montage` | Multiscale montages composed from those sheets (project overview, specimens, alternatives) |
+| `linked [--specimen SLUG ... --output DIR]` | Linked complete-ROI montages: whole brain → complete unclipped ROI → cutaway → cut face → native RGB/HALO → biological measurements, plus the bilateral A12 comparison |
+| `native` | Donor-MRI overview and per-region sheets, atlas-transferred labels kept apart from observed FLAIR |
+| `native-roi [--donor D --run-dir RUN]` | Linked complete right-A12 review in the donor MRI |
+| `compare-paths --donor D` | Direct atlas route vs MRI route of the same section in one frame, FLAIR sampled along both transported surfaces |
+
+The library functions behind them (`visualization.figures_anatomy`, `visualization.figures_native`) can be called from a notebook:
+
+```python
+from pathlib import Path
+from visualization import figures_anatomy, figures_native, qnp_cases
+
+manifest = qnp_cases.read(qnp_cases.DEFAULT_INPUT / "anatomical/selected_paths.json")
+figures_anatomy.render_linked(Path("figures/linked"), manifest, only=["H20.33.034_MTG"])
+figures_native.render_native_roi(qnp_cases.NATIVE_ROOT, ["H20.33.034"],
+                                 qnp_cases.DEFAULT_INPUT / "anatomical/selected_paths.json")
+```
 
 ## Record the transformation graph
 
