@@ -41,6 +41,13 @@ def mtg_job(config, specimen, run):
         },
     }
     configured = {**config, "qnp_section_inputs": {job_id: deep_merge(block, destinations)}}
+    # A frontal atlas must replace the inherited temporal region table and its origin.
+    fine_regions = inputs.get("atlas_scan", {}).get("fine_regions")
+    if fine_regions is not None:
+        defaults = dict(config["qnp_section_defaults"])
+        defaults["atlas_scan"] = dict(defaults["atlas_scan"], fine_regions={})
+        configured["qnp_section_defaults"] = defaults
+        configured["qnp_section_inputs"][job_id]["atlas_scan"]["fine_regions"] = fine_regions
     return resolve_qnp_job(configured, job_id)
 
 

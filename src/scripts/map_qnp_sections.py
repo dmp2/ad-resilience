@@ -159,7 +159,7 @@ class StackContext:
         """Extra named QC structures (e.g. insula) from ``landmark_slab.figure_label_codes``."""
 
         return code_tables(int(self.atlas["labels"].max()) + 1,
-                           self.cfg.get("landmark_slab", {}).get("figure_label_codes") or {})
+                           (self.cfg.get("landmark_slab") or {}).get("figure_label_codes") or {})
 
     @property
     def slab_prior(self) -> dict | None:
@@ -631,11 +631,11 @@ def _slab_report(ctx: StackContext, final: dict, rows: list[dict], anchors: list
 
 
 def _report_markdown(ctx: StackContext, report: dict, level: str) -> list[str]:
+    target = ctx.regions[0]
     lines = [f"# Stacking coordinate: {ctx.job['_name']}", "",
              f"Final level: {level}. δ per level: " + ", ".join(f"{lv} {d:.4f}" for lv, d in report["delta_per_level"].items() if d),
-             "", "| Section | Role | y (mm) | Window (mm) | Deciding level | θ (°) | scale | flip | score | MTG landing (QC) |",
+             "", f"| Section | Role | y (mm) | Window (mm) | Deciding level | θ (°) | scale | flip | score | {target} landing (QC) |",
              "|---|---|---|---|---|---|---|---|---|---|"]
-    target = ctx.regions[0]
     for s, e in report["sections"].items():
         t = e["transform"] if isinstance(e["transform"], dict) else {}
         lines.append(f"| {s} | {e['role']} | {e['stacking_coordinate_y_mm']:+.1f} | {e['window_y_mm'][0]:+.1f} … {e['window_y_mm'][1]:+.1f} | "

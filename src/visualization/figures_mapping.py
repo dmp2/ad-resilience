@@ -327,7 +327,7 @@ def render_slab_figures(atlas, template, scan, slab_cfg, record, out_dir: Path,
 # B. Stacking figures
 # --------------------------------------------------------------------------------------
 
-REGION_COLORS = {"MTG": "#2a78d6", "STG": "#eb6834", "ITG": "#1baf7a", "FuG": "#eda100",
+REGION_COLORS = {"MFG": "#3276b1", "SFG": "#ce8644", "MTG": "#2a78d6", "STG": "#eb6834", "ITG": "#1baf7a", "FuG": "#eda100",
                  "white_matter": "#c4c2b9", "other_gray_matter": "#e6e4dc",
                  "insula": "#b59a1a", "hippocampus": "#8b8a85", "LGN": "#d6246e", "MGN": "#8a5cc2",
                  "temporal_plane": "#c98bb9"}

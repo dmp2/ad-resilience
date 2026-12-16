@@ -27,11 +27,12 @@ def run_reviewed(config, specimen, run, job, stage, review):
     export = run_export_stacking(ctx, section, candidate)
     if export["stacking_handoff"]["host_anchor"] != section:
         raise ValueError("Select the independent anchor as reference and transport the passenger through it")
-    model = config["registrations"][specimen["model_from_registration"]]
-    paths = export["paths"]
-    dest = run / "fits" / ctx.out.name / section / (candidate or "eligible")
-    record = {**model, "source_particles": paths["source_npz"], "target_particles": paths["target_npz"],
-              "qc_strip_cells": paths["qc_points_npz"], "output_dir": str(dest)}
+    if stage == "fit" or action == "fitted":
+        model = config["registrations"][specimen["model_from_registration"]]
+        paths = export["paths"]
+        dest = run / "fits" / ctx.out.name / section / (candidate or "eligible")
+        record = {**model, "source_particles": paths["source_npz"], "target_particles": paths["target_npz"],
+                  "qc_strip_cells": paths["qc_points_npz"], "output_dir": str(dest)}
     if stage == "fit":
         if action != "fit":
             raise ValueError("Use decision: fit to launch native refinement")

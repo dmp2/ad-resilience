@@ -7,6 +7,23 @@ regions:
     acquisition_region: middle-temporal-gyrus
     priors: [region_prior, landmark_slab]
     model_from_registration: ahrav2_tissue_plane_to_qnp_H20.33.034_MTG_A
+  dlpfc:
+    adapter: mtg
+    acquisition_region: dorsolateral-prefrontal-cortex
+    priors: []
+    input:
+      atlas_scan:
+        fine_regions:
+          MFG: {codes: [5], expected_name: middle frontal gyrus}
+          SFG: {codes: [4], expected_name: superior frontal gyrus}
+        anatomical_features:
+          gray_regions: [MFG, SFG]
+        stacking:
+          landmark_slab: null
+          region_prior:
+            regions: [MFG, SFG]
+          figure_x_range_mm: [-75.0, 0.0]
+          figure_z_range_mm: [-15.0, 78.0]
   hippocampus:
     adapter: hippocampus
     acquisition_region: hippocampus-medial-entorhinal-cortex
@@ -22,6 +39,12 @@ jobs:
     donor: H20.33.034
   H20.33.043_MTG:
     region: mtg
+    donor: H20.33.043
+  H20.33.034_DLPFC:
+    region: dlpfc
+    donor: H20.33.034
+  H20.33.043_DLPFC:
+    region: dlpfc
     donor: H20.33.043
   H20.33.034_hip_L:
     region: hippocampus

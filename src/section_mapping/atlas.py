@@ -198,7 +198,8 @@ def projection_metadata(channel_names: Sequence[str]) -> dict[str, dict]:
     """JSON-ready record of every projection for archive metadata."""
 
     out = {}
-    for name in PROJECTIONS:
+    projections = PROJECTIONS if channel_name("MTG") in channel_names else ("gmwm", "anatomical")
+    for name in projections:
         names, M = projection_matrix(name, channel_names)
         out[name] = {"output_names": list(names), "matrix": M.astype(int).tolist()}
     return out
