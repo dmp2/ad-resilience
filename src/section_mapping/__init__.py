@@ -13,6 +13,6 @@ Modules, in the order of the methodology (docs/section_mapping.md):
 
 Deformable registration is xIV-LDDMM (vendored), driven by
 ``src/scripts/framework_script_AtlasToSectionCrossModalBoundary.py``.  Dataset-specific
-workflows (SEA-AD QNP: ``src/scripts/map_qnp_sections.py``) read files, pick sections and call
+workflows (SEA-AD QNP: ``src/scripts/map_qnp_region.py`` and :mod:`qnp_mapping`) read files, pick sections and call
 these functions; nothing here reads a project config or knows a donor.
 """

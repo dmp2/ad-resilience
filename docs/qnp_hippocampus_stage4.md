@@ -1,5 +1,7 @@
 # Hippocampal QNP Stage 4
 
+> **Historical record.** The script names below are those at tag `qnp_anatomy_preconsolidation_20261216`, where they can be recovered and rerun. Current work uses `src/scripts/map_qnp_region.py` ([regional workflow](qnp_regional_workflow.md)), `python -m section_mapping.transform_graph` and `python -m visualization.cli anatomy`. The retained stage functions live in `src/qnp_mapping/` (see its module docstring for the old → new names).
+
 Stage 4 corrects a display-only reflection in the native RGB/HALO panel and audits the saved specimen and atlas coordinates. The numerical mappings in [Stage 2](qnp_hippocampus_stage2.md) and [Stage 3](qnp_hippocampus_stage3.md) stay in their original frames. Corrected figures are in the separate Stage 4 directory.
 
 ## Cause and coordinate chain

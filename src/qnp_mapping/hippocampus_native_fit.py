@@ -1,4 +1,6 @@
-"""Native MTG xIV driver applied to independent hippocampal candidates."""
+"""Native xIV fits of hippocampal candidates with the MTG driver (``NativeFit``; formerly
+``qnp_hippocampus_xiv_stage2.py``).
+"""
 
 from __future__ import annotations
 
@@ -8,13 +10,12 @@ import json
 import numpy as np
 import torch
 
-from prepare_qnp_hippocampus import write_json
+from qnp_mapping.hippocampus_preparation import write_json
 from preprocess.xmodmap_compat import load_xmodmap
-from qnp_hippocampus_stage1_qc import loaded
+from qnp_mapping.hippocampus_sections import loaded
 from scripts import framework_script_AtlasToSectionCrossModalBoundary as driver
 from section_mapping.alignment import FootprintScorer, Similarity2D, compose, similarity_lsq
 from section_mapping.atlas import plane_metadata, voxel_labels
-from section_mapping.stacking import distinct_minima
 
 
 def world(xz, y):
@@ -236,29 +237,3 @@ class NativeFit:
         return out
 
 
-def run(job, stains, stage, review):
-    native = NativeFit(job)
-    reviewed = json.loads(review.read_text()) if review else {}
-    for stain in stains:
-        folder = job.output / stain
-        if stage in ("similarity", "supervised"):
-            if stage == "supervised" and stain == "LFB":
-                continue
-            scan = json.loads((folder / "scan.json").read_text())
-            rows = {r["y_mm"]: r for r in scan["fine"]}
-            depths = distinct_minima(list(rows), [r["score"] for r in rows.values()], job.settings["depth_basins"],
-                                     job.settings["distinct_depth_mm"])
-            for y in depths if stage == "similarity" else depths[:1]:
-                row = rows[y]
-                prefix = "supervised_full" if stage == "supervised" else stage
-                native.fit(stain, y, Similarity2D.from_dict(row["pose"]), "affine", folder / f"{prefix}_y{y:+06.1f}",
-                           supervised=stage == "supervised")
-        else:
-            candidate = reviewed.get(stain)
-            if not candidate:
-                continue
-            anchor = folder / candidate["similarity_directory"] / "fit.json"
-            result = json.loads(anchor.read_text())
-            pose = Similarity2D.from_dict(result["affine_summary_qnp_to_mni_plane"])
-            native.fit(stain, result["y_mm"], pose, "affine+diffeo", folder / f"nonlinear_y{result['y_mm']:+06.1f}",
-                       supervised=result.get("halo_formation_supervision", False))

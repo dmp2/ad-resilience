@@ -1,5 +1,7 @@
 # Hippocampal QNP Stage 1
 
+> **Historical record.** The script names below are those at tag `qnp_anatomy_preconsolidation_20261216`, where they can be recovered and rerun. Current work uses `src/scripts/map_qnp_region.py` ([regional workflow](qnp_regional_workflow.md)), `python -m section_mapping.transform_graph` and `python -m visualization.cli anatomy`. The retained stage functions live in `src/qnp_mapping/` (see its module docstring for the old → new names).
+
 The [Stage 2 decision record](qnp_hippocampus_stage2.md) continues from these outputs through restricted Brodmann mapping and atlas QC.
 
 This stage reconciles the A12 preprocessing with the MTG image-varifold implementation and evaluates one local rigid pilot, H20.33.034-L with NeuN fixed. The [original preprocessing](qnp_hippocampus_preprocessing.md) supplies reviewed crop masks, source and HALO coordinate transforms, and provenance. The Stage 1 paths keep the original products available for historical comparisons.

@@ -1,7 +1,7 @@
 """Declarative transformation graph: physical acquisition, requested computation, realized transforms.
 
 One JSON document extends the repository's existing ``transform_graph.json`` (``{"nodes", "edges"}``,
-written by ``qnp_atlas_planes.run_graph`` and the hippocampal stages) with two optional layers:
+written by the former ``qnp_atlas_planes.run_graph`` and the hippocampal stages) with two optional layers:
 
 ``acquisition``  physical model: donor, blocks, physical sections, measurement channels, relative
                  geometry (thickness, spacing, order, depths) as known / inferred / assumed /

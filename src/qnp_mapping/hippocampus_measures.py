@@ -1,17 +1,16 @@
-#!/usr/bin/env python3
-"""Registration-ready appearance/annotation measures on the reviewed hippocampal crops."""
+"""Registration-ready appearance/annotation measures on the reviewed hippocampal crops
+(formerly ``reconcile_qnp_hippocampus.py``).
+"""
 
 from __future__ import annotations
 
-import argparse
 import json
-from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 from dense_image_utils import _aggregate_by_block
-from prepare_qnp_hippocampus import DERIVATIVES, QC_ROOT, write_json
+from qnp_mapping.hippocampus_preparation import DERIVATIVES, QC_ROOT
 from preprocess.particle_approximation import optimize_particles
 from preprocess.qnp_hippocampus import SUBFIELDS
 from preprocess.qnp_particles import downsample_factor_for, optical_density, pixel_affine
@@ -153,41 +152,3 @@ def sections(device, subset, *, derivatives=DERIVATIVES, output=OUTPUT):
             }, device)
 
 
-def atlas(device):
-    for path in sorted((DERIVATIVES / "atlas" / "brodmann").glob("coronal_*.npz")):
-        with np.load(path) as plane:
-            X, nu, y = plane["X"], plane["nu_Anat"], float(plane["y_mm"])
-            ids, names = plane["atlas_label_ids"], plane["anatomical_feature_names"]
-        joint(X, nu, OUTPUT / "brodmann" / path.stem, {
-            "feature_names": names.tolist(), "atlas_label_ids": ids.tolist(), "MNI_y_mm": y,
-            "native_particles": len(X), "reference": "native 0.5 mm one-hot Brodmann voxel centers",
-            "coordinate_space": "MNI x,z mm; position third column zero, plane y fixed in metadata",
-        }, device)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=("sections", "atlas", "qc", "rigid", "audit", "graph"), required=True)
-    parser.add_argument("--section", action="append", default=[])
-    parser.add_argument("--device", default="cuda")
-    args = parser.parse_args()
-    if args.stage == "sections":
-        sections(args.device, set(args.section))
-    elif args.stage == "atlas":
-        atlas(args.device)
-    elif args.stage == "qc":
-        from qnp_hippocampus_stage1_qc import render
-
-        render(set(args.section))
-    elif args.stage == "rigid":
-        from qnp_hippocampus_rigid import pilot
-
-        pilot(args.device)
-    else:
-        from qnp_hippocampus_stage1_audit import audit, graph
-
-        audit(args.device) if args.stage == "audit" else graph()
-
-
-if __name__ == "__main__":
-    main()

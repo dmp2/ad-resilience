@@ -95,7 +95,7 @@ def test_particle_supports_conserve_area_and_exclude_conflicts():
 
 
 def test_atlas_projection_preserves_context_and_leaves_tec_unknown():
-    from qnp_hippocampus_atlas import fixed_projection, qnp_projection
+    from qnp_mapping.hippocampus_atlas import fixed_projection, qnp_projection
     from section_mapping.atlas import project
 
     atlas = project(np.eye(4), fixed_projection([60, 62, 220, 749], [60, 62, 63], [749]))

@@ -220,6 +220,11 @@ The diagnostics carry no thresholds and decide nothing:
 - the tissue share inside the support;
 - a local ±10° pitch × yaw check.
 
+**Acquisition-informed review.** The [SEA-AD acquisition and DLPFC reassessment](qnp_acquisition_localization.md)
+distinguishes modality-specific dissection rules, atlas phase envelopes and donor block
+provenance. The callosal and commissural domains support review of saved DLPFC candidates.
+The same evidence model applies to HIP–MEC, V1C and later regions.
+
 ### 1.6 Deformable registration (xIV-LDDMM)
 
 The deformable step is handed to the vendored xIV-LDDMM (`vendor/xIV-LDDMM-Particle`; see
@@ -245,9 +250,11 @@ The objective is
     pose: both sections are in the QNP local frame, related by the rigid alignment edge M, so
     slide → plane is A(M x − τ).
   - The target is S's own full-level (500 µm) particles.
-- *Legacy (`--plane`).* A row of the tilted-plane scan table, with the consensus target.
+- *Scanned plane (review `plane`).* A row of the oblique-plane scan table (`locate
+  --plane-scan`), with the consensus target (`atlas_planes.export_scanned_plane`). Fit only:
+  composition and the run graph follow the coronal stacking coordinate.
 
-**Gate (stacking hand-off).** Without `--candidate`, a placement must be *eligible for automatic
+**Gate (stacking hand-off).** Without a review `candidate`, a placement must be *eligible for automatic
 export*: nothing recorded may contest it. It is **not** eligible when:
 
 - the host anchor has search-boundary flags;
@@ -259,8 +266,8 @@ export*: nothing recorded may contest it. It is **not** eligible when:
 
 Otherwise the export refuses and lists the concerns. The user must then name the placement:
 
-- `--candidate report`: the run's report pose;
-- `--candidate unconstrained`, `admissible` or `admissible-refined`: from the prior run's
+- `"candidate": "report"`: the run's report pose;
+- `"candidate": "unconstrained"`, `"admissible"` or `"admissible-refined"`: from the prior run's
   `candidates.json`.
 
 **Eligibility is not established anatomical correspondence.** The atlas is a population
@@ -297,60 +304,85 @@ footprint, or by the common score (§1.3). They are never ranked by the native l
 
 ## 2. Workflow (SEA-AD QNP)
 
+**Entry points.** Mapping work uses three interfaces: `src/scripts/map_qnp_region.py`,
+`python -m section_mapping.transform_graph` and `python -m visualization.cli anatomy`. They call
+the implementation in `src/qnp_mapping/` and `src/section_mapping/` directly.
+
+| purpose | command |
+|---|---|
+| reference preparation (donor MRI: inspect, support, register, QC, landmarks) | `map_qnp_region.py --job J --reference donor_flair --stage reference` |
+| specimen preparation (inventory, particles, inter-stain alignment) | `map_qnp_region.py --job J --run-dir R --stage prepare\|particles\|align` |
+| mapping (localization, fit, composition) into AHRAv2 or a donor MRI | `map_qnp_region.py --job J --run-dir R [--reference donor_flair] --stage locate\|fit\|compose` |
+| transformation-graph operations | `map_qnp_region.py ... --stage graph`; `python -m section_mapping.transform_graph check\|compose\|import-run` |
+| visualization (multiscale anatomical QC) | `python -m visualization.cli anatomy --figure placements\|montage\|linked\|native\|native-roi\|compare-paths` |
+
+Regions and references are configuration (`configs/qnp_regions.yaml`: `regions`, `references`,
+`jobs`), not scripts. See [the regional routine](qnp_regional_workflow.md) and
+[donor-native mapping](qnp_donor_native.md).
+
 **Setup.**
 
 - Environment: `ad-resilience-xiv` (torch + pykeops, GPU first).
-- Every command runs with `PYTHONPATH=src:src/config_setup:src/preprocess:src/scripts`.
-- The settings are in `configs/project_config.yaml`: `qnp_section_defaults` plus one job
-  block under `qnp_section_inputs`. A new donor needs only `{donor, region}`.
+- Every command runs with `PYTHONPATH=src:src/config_setup:src/preprocess:src/scripts:src/seaad`.
+- A job is an entry of `configs/qnp_regions.yaml`; it inherits `qnp_section_defaults` and any
+  `qnp_section_inputs` override of `configs/project_config.yaml`. A new donor needs only
+  `{region, donor}`.
 
 ```bash
-C="--config configs/project_config.yaml --job H20.33.043_MTG"
-python src/scripts/prepare_qnp_section_particles.py $C --stage inventory   # slides, HALO fit-to-tissue
-python src/scripts/prepare_qnp_section_particles.py $C --stage particles   # gray/white + OD particles, maps
-python src/scripts/align_qnp_multistain.py $C                              # every slide -> the NeuN local frame
-python src/scripts/map_qnp_sections.py $C --stage stack                    # roles ... report (unconstrained)
-# optional priors (each in its own sub-folder), then the data-only comparison:
-python src/scripts/map_qnp_sections.py $C --stage landmark                 # LGN, candidate slabs, figures
-for L in h1.5 h1.0 500um; do
-  python src/scripts/map_qnp_sections.py $C --region-prior --landmark-slab --stage profile --level $L; done
-python src/scripts/map_qnp_sections.py $C --region-prior --landmark-slab --stage report
-python src/scripts/map_qnp_sections.py $C --region-prior --landmark-slab --stage candidates
-# stacking -> xIV hand-off (an anchor; a passenger takes its host's pose):
-python src/scripts/map_qnp_sections.py $C --stage export --section NEUN          # automatic only if eligible
-python src/scripts/map_qnp_sections.py $C --region-prior --landmark-slab \
-    --stage export --section NEUN --candidate admissible                        # explicit choice (e.g. H20.33.043)
-# add a registrations.<name> record whose source/target/qc paths are the ones printed in the export record, then:
-python src/scripts/framework_script_AtlasToSectionCrossModalBoundary.py --config configs/project_config.yaml \
-    --registration <name> --stage support-check          # then --stage single
-python src/scripts/map_qnp_sections.py $C [same prior flags] --stage evaluate --section NEUN \
-    [--candidate admissible] --plane p+000_w+000_y-024.5 --fit-dir <init dir>
-# legacy: a plane of the tilted-plane scan table, consensus target
-python src/scripts/map_qnp_sections.py $C --stage export --plane p+000_w+000_y-027.5
+q="python src/scripts/map_qnp_region.py --job H20.33.043_MTG --run-dir RUN"
+$q --stage run                         # prepare -> particles -> align -> locate (roles ... candidates, priors)
+$q --stage compose --review r.json     # reviewed stacking -> xIV hand-off and multistain transport
+$q --stage fit --review f.json         # optional native xIV refinement of the reviewed placement
+$q --stage qc                          # reports, native-fit QC and post-fit anatomical evaluation
+$q --stage graph                       # realized transformation graph
+$q --stage locate --plane-scan         # optional: oblique-plane scan (then --plane-scan dense)
 ```
 
-`scan_atlas_planes_for_qnp.py` is a compatibility alias for `map_qnp_sections.py`, with the
-same flags. `stack-report` is an alias of `report`.
+The review JSON names the anchor, the hashed evidence and an explicit `candidate` when the
+placement is not eligible (§1.6; [regional routine](qnp_regional_workflow.md)). The per-stage
+CLIs used for the November 2026 runs (`map_qnp_sections.py --stage ...`,
+`prepare_qnp_section_particles.py`, `align_qnp_multistain.py`) are at tag
+`qnp_anatomy_preconsolidation_20261216`; `git show <tag>:src/scripts/<file>` recovers them.
 
-### Stages of `map_qnp_sections.py`
+### Stacking stages (`qnp_mapping.stacking_workflow`)
 
-| stage | does | main outputs (`stacking.output_dir[/<prior folder>]`) |
+`map_qnp_region.py --stage locate` runs `run_stack` (and, with priors, `run_landmark`,
+`run_stack`, `run_candidates` in the prior's folder); `--stage qc` runs `run_report`, the
+driver's fit QC and `atlas_planes.evaluate_fit` for every completed fit; `fit`/`compose` run
+`run_export_stacking`.
+
+| function | does | main outputs (`<run>/localization[/<prior folder>]`) |
 |---|---|---|
-| `roles` | feature QC → anchor / passenger | `roles.json`, `roles_gray_white_maps.png` |
-| `compress` | joint compression per level (resumable) | `<aligned>/compressed/*_h1.5*.npz`, `compression.json` |
-| `slabs` | fast pass over search slabs | `slabs.json`, `slabs_h1.5.csv` |
-| `profile --level L` | depth profile, δ, windows, escalation | `profile_L.json`, `profile_L.csv` |
-| `passengers` | inherit via the section↔section edge; direct outline check | `passengers.json` |
-| `report` | report and figures | `report.json`, `REPORT.md`, `depth_profiles.png`, `best_poses.png` |
-| `stack` | roles → compress → slabs → all levels → passengers → report | all of the above |
-| `landmark` | landmark-slab prior and its figures | `landmark_slab.json`, `slab_3d.png`, `slab_coronal_montage.png`, `slab_sagittal.png` |
-| `candidates` | admissible vs unconstrained, data only | `candidates.json`, `candidates.png` |
-| `scan`, `summarize` | tilted-plane scan of the consensus (CPU; `--dense` re-check) | `atlas_scan.output_dir/plane_scores.csv`, `summary.json` |
-| `export --section S [--candidate c]` | stacking → xIV hand-off (gated; §1.6) | `export.stacking_dir/<run>/S_<plane>[_c]/` archives, `<run folder>/export_S_<plane>[_c].json` |
-| `export --plane` | legacy: xIV inputs for one scanned plane (consensus) | archives under `registration_inputs/`, `export_<plane>.json` |
-| `evaluate` | ribbon landing before/after xIV (`--section` for a stacking export) | `<fit dir>/anatomical_evaluation.json`, `atlas_correspondence.png` |
-| `graph` | slides → QNP frame → plane hypotheses → MNI | `transform_graph.json` |
-| `atlas-features` | anatomical-channel checks and figures | `atlas_features/` |
+| `run_roles` | feature QC → anchor / passenger | `roles.json`, `roles_gray_white_maps.png` |
+| `run_compress` | joint compression per level (resumable) | `<aligned>/compressed/*_h1.5*.npz`, `compression.json` |
+| `run_slabs` | fast pass over search slabs | `slabs.json`, `slabs_h1.5.csv` |
+| `run_profile` | depth profile, δ, windows, escalation | `profile_L.json`, `profile_L.csv` |
+| `run_passengers` | inherit via the section↔section edge; direct outline check | `passengers.json` |
+| `run_report` | report and figures | `report.json`, `REPORT.md`, `depth_profiles.png`, `best_poses.png` |
+| `run_stack` | roles → compress → slabs → all levels → passengers → report | all of the above |
+| `run_landmark` | landmark-slab prior and its figures | `landmark_slab.json`, `slab_3d.png`, `slab_coronal_montage.png`, `slab_sagittal.png` |
+| `run_candidates` | admissible vs unconstrained, data only | `candidates.json`, `candidates.png` |
+| `run_export_stacking` | stacking → xIV hand-off (gated; §1.6) | `export.stacking_dir/<run>/S_<plane>[_c]/` archives, `<run folder>/export_S_<plane>[_c].json` |
+
+### Oblique planes and post-fit evaluation (`qnp_mapping.atlas_planes`)
+
+The stacking search is coronal; `run_candidates` only checks tilt locally (±10° pitch × yaw,
+refined from the candidate pose). Global oblique localization is the plane scan:
+
+| function | run by | does | outputs (`<run>/atlas_scan`, fits) |
+|---|---|---|---|
+| `scan_planes` | `locate --plane-scan [grid\|dense]` | CPU similarity search on every (representation, pitch × yaw × y plane); resumable; ribbon landing per plane (not used by the fit) | `plane_scores.csv`, `plane_scores_dense.csv` |
+| `summarize_planes` | same | stain-replicate δ, confidence sets (score ≤ best + δ), dense basins | `summary.json`, `score_profiles.png`, `score_vs_ribbon_landing.png`, `dense_basin_profiles.png` |
+| `export_scanned_plane` | `fit` with a review `plane` (+ `scan_sha256` of `plane_scores.csv`) | xIV inputs for that plane (oblique or coronal) | `registration_inputs/planes/<plane>/`, `atlas_scan/[<record_subdir>/]export_<plane>.json`; fit in `fits/atlas_scan/consensus/<plane>/` |
+| `evaluate_fit` | `qc`, every completed fit | NeuN HALO ribbon (never fitted) on the atlas labels (`fine_regions`, other gray, white, outside) at the rigid placement and after xIV, overall and by depth from pia, and its displacement | `<fit>/anatomical_evaluation.json`, `<fit>/atlas_correspondence.png` |
+
+A scanned plane is a hypothesis, not an estimate of the cutting plane; candidates within δ tie.
+Landing fractions test consistency with a population label, not ground truth; when a fit used
+the HALO anatomical term, the annotated landing in `anatomical_diagnostics.json` is what it
+optimised. These were the `scan`, `summarize`, `export --plane` and `evaluate` stages of the
+retired `map_qnp_sections.py` (numerics unchanged). The atlas-feature figures stay retired at tag
+`qnp_anatomy_preconsolidation_20261216`; their channel checks run in every export
+(`_anatomy_checks`).
 
 The prior folders are `region_prior/`, `landmark_slab/` and `region_prior__landmark_slab/`.
 Priors never change the unconstrained run in the base folder.
@@ -364,8 +396,8 @@ Priors never change the unconstrained run in the base folder.
   or prior bound, or a scale at its bound.
 - **Priors:** read `windows_at_prior_bound` and the `candidates.json` verdict before calling a
   placement anatomical.
-- **Hand-off:** a refused export is a result, not an error to work around. Pick `--candidate`
-  only as a stated choice, and report it with the fit.
+- **Hand-off:** a refused export is a result, not an error to work around. Name a `candidate`
+  in the review only as a stated choice, and report it with the fit.
 - **xIV:**
   - judge `registration_t1.00.png` and `qc_warp.png` visually first;
   - then check `scores.json`, π_ST near-diagonal, mass-ratio p50 and support-weighted area
@@ -374,30 +406,36 @@ Priors never change the unconstrained run in the base folder.
 
 ### Another ROI, donor-native MRI, or another modality
 
-- **Another ROI:** give the job its own `atlas_scan.fine_regions` (the first entry is the
-  target) and, optionally, its own `stacking.landmark_slab` block. `applies_to_regions` stops
-  the MTG rule from being inherited.
-- **Another atlas or a donor MRI segmentation:** change `annotation_nifti` / `terminology_csv`
-  and the code lists. Nothing in `section_mapping` assumes AHRAv2.
+- **Another ROI:** give the region its own `input.atlas_scan.fine_regions` (the first entry is the
+  target; it replaces the temporal defaults) and, optionally, its own `stacking.landmark_slab`
+  block (`null` disables the LGN rule), as `dlpfc` in `configs/qnp_regions.yaml` does.
+  `applies_to_regions` stops the MTG rule from being inherited.
+- **Another atlas:** change `annotation_nifti` / `terminology_csv` and the code lists. Nothing in
+  `section_mapping` assumes AHRAv2.
+- **Donor-native MRI:** a `references:` entry (`kind: donor_mri`) with per-scan support and
+  initial pose; the region's `reference_labels` and `reference_fit` give the transferred label
+  groups and the native search policy. Atlas labels are transferred by ANTs (affine + masked SyN)
+  and stay *proposals*; FLAIR contrast is the only observed anatomy. Placements are exploratory.
 - **Spatial omics:** the section stays the target and keeps its cell-type channels. Search and
   stacking use the a-priori gray/white collapse; xIV uses a rectangular π_ST.
 - **Physical specimen versus correspondence:** the [transformation graph](transform_graph.md)
   records the acquisition (sections, channels, unknown spacing and order), the requested topology
   (independent, anchor-first, joint specimen) and every realized candidate with its acceptance.
-  Prospective donor-MRI and multimodal paths are declared there, not implemented.
+  Donor-MRI runs write realized graphs (`placement`, `inherit_anchor`, `register_mri_reference`
+  edges); joint-specimen and multimodal paths remain prospective.
 
 ---
 
 ## 3. Implementation map
 
-General methods live in `src/section_mapping/` (no dataset knowledge). SEA-AD specifics live in
-`src/scripts/` and `src/preprocess/qnp_particles.py`.
+General methods live in `src/section_mapping/` (no dataset knowledge). SEA-AD QNP specifics live in
+`src/qnp_mapping/` and `src/preprocess/qnp_particles.py`; `src/scripts/` holds executables only.
 
 | operation | where |
 |---|---|
 | kernel inner products, compression, rasterisation | `section_mapping/measures.py`: `gauss_inners`, `grid_initialization`, `compress`, `splat` |
 | label tables, anatomical channels, projections | `section_mapping/atlas.py`: `lookup_tables`, `anatomical_tables`, `projection_matrix`, `project`, `check_gmwm_reproduces` |
-| atlas volume + terminology check | `atlas.load_atlas` (config glue: `qnp_atlas_planes.atlas_setup`) |
+| atlas volume + terminology check | `atlas.load_atlas` (config glue: `qnp_mapping.atlas_planes.atlas_setup`) |
 | plane geometry, reslicing, plane / slab particles | `atlas.plane_basis`, `plane_geometry`, `reslice_labels`, `label_class_masses`, `plane_particles`, `plane_measure`, `slab_measure`, `atlas_plane` |
 | region prior support | `atlas.region_support_mask` |
 | landing of section points on labels | `atlas.classify_points`, `landing_fractions` (counts), `landing` (masses) |
@@ -412,14 +450,25 @@ General methods live in `src/section_mapping/` (no dataset knowledge). SEA-AD sp
 | hand-off gate and candidate poses | `stacking.placement_concerns`, `candidate_pose` |
 | QNP slides → particles, HALO annotation masses | `preprocess/qnp_particles.py` (`tissue_class_particles`, `annotated_tissue_masses`, `section_annotation_masses`) |
 | job resolution | `config_setup/qnp_jobs.py` |
-| section↔section alignment | `scripts/align_qnp_multistain.py` |
-| workflow (stacking stages, priors, candidates) | `scripts/map_qnp_sections.py` |
-| stacking → xIV hand-off (selection, checks) | `map_qnp_sections.select_placement`, `run_export_stacking` |
-| xIV input writer (both pose sources), plane scan, evaluate, graph, atlas-feature QC | `scripts/qnp_atlas_planes.py` (`write_xiv_inputs`) |
-| xIV registration driver | `scripts/framework_script_AtlasToSectionCrossModalBoundary.py`; trajectories `scripts/view_xiv_trajectory.py` |
-| figures | `visualization/figures_mapping.py` (slab prior, roles, profiles, pose overlays, candidates) |
+| QNP slides → particles | `qnp_mapping/particles.py` (`run_inventory`, `run_particles`) |
+| section↔section alignment | `qnp_mapping/multistain.py` (`run_alignment`) |
+| workflow (stacking stages, priors, candidates) | `qnp_mapping/stacking_workflow.py` |
+| stacking → xIV hand-off (selection, checks) | `stacking_workflow.select_placement`, `run_export_stacking` |
+| xIV input writer | `qnp_mapping/atlas_planes.py` (`write_xiv_inputs`) |
+| oblique-plane scan, scanned-plane export, post-fit anatomical evaluation | `qnp_mapping/atlas_planes.py` (`scan_planes`, `summarize_planes`, `export_scanned_plane`, `evaluate_fit`) |
+| xIV registration driver | `scripts/framework_script_AtlasToSectionCrossModalBoundary.py` (registration records); trajectories `visualization.cli xiv-trajectory` |
+| regional entry point, run identity, reference dispatch | `scripts/map_qnp_region.py`; adapters `qnp_mapping/regional_cortex.py`, `regional_hippocampus.py`, `regional_native.py`; records `section_mapping/regional_records.py` |
+| hippocampal crops, atlas cache, measures, matched localization, native fits, review | `qnp_mapping/hippocampus_*.py` |
+| donor-MRI reference: header QC, tissue envelope, atlas → MRI registration, point transport, label QC, cut-face lattices, FLAIR features | `section_mapping/donor_mri.py` (`inspect_scan`, `tissue_envelope`, `register_atlas`, `transform_points`, `transfer_qc`, `landmark_qc`, `cut_face_lattice`, `gray_white_features`, `formation_features`, `landing`) |
+| donor-MRI localization, graph, composition | `qnp_mapping/regional_native.py` (`locate`, `write_graph`, `compose`) |
+| ANTs registration and transform application (optional ANTsPyX) | `section_mapping/ants_registration.py` (only module importing `ants`) |
+| mapping figures | `visualization/figures_mapping.py` (slab prior, roles, profiles, pose overlays, candidates) |
+| 3-D anatomy primitives (surfaces, cameras, projection, textured sections, cutaways) | `visualization/anatomy3d.py` |
+| figure panels (particles, scale, linked windows, native RGB/HALO, measurements) | `visualization/panels.py`; palettes `visualization/style.py` |
+| saved-case loading (atlas placements, donor-native runs, label territories) | `visualization/qnp_cases.py` |
+| multiscale anatomical QC (atlas / donor MRI) | `visualization/figures_anatomy.py`, `visualization/figures_native.py`; CLI `visualization.cli anatomy` |
 | transformation graph: acquisition, requested topology, realized candidates, explicit-path composition | `section_mapping/transform_graph.py`; run import `regional_records.regional_run_graph` ([transform_graph.md](transform_graph.md)) |
-| tests | `src/tests/test_atlas.py`, `test_alignment.py`, `test_stacking.py`, `test_qnp_particles.py`, `test_qnp_jobs.py`; regression references against the saved runs: `test_mapping_regression.py` |
+| tests | `src/tests/test_atlas.py`, `test_alignment.py`, `test_stacking.py`, `test_qnp_particles.py`, `test_qnp_jobs.py`, `test_qnp_regional_foundation.py`, `test_qnp_references.py`, `test_qnp_multistain.py`, `test_qnp_hippocampus*.py`, `test_transform_graph.py`; regression references against the saved runs: `test_mapping_regression.py` |
 
 **Experiment, not part of the workflow.** `scripts/estimate_qnp_stacking_xiv.py` estimates the
 stacking coordinate by xIV similarity fits, with and without HALO MTG supervision. Its

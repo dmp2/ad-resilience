@@ -1,4 +1,4 @@
-"""Figures of the section-to-atlas mapping workflow (``map_qnp_sections.py``).  Nothing is fitted here.
+"""Figures of the section-to-atlas mapping workflow (``qnp_mapping.stacking_workflow``).  Nothing is fitted here.
 
 A. Anatomical slab prior: 3-D slab in the brain, labelled coronal montage around the landmark,
    sagittal localisation (``render_slab_figures``).
@@ -76,7 +76,7 @@ def _brain_box(atlas: Mapping) -> np.ndarray:
     return np.array([world.min(0), world.max(0)])  # [[xmin, ymin, zmin], [xmax, ymax, zmax]]
 
 
-def _overlay(ax, labels2d, template2d, extent, structures, alpha=0.45):
+def _overlay(ax, labels2d, template2d, extent, structures, alpha=0.45, *, colors=None):
     from matplotlib.colors import ListedColormap
 
     t = template2d.astype(float)
@@ -87,7 +87,7 @@ def _overlay(ax, labels2d, template2d, extent, structures, alpha=0.45):
         mask = table[np.clip(labels2d, 0, len(table) - 1)] & (labels2d < len(table))
         if not mask.any():
             continue
-        color = _color(name, k)
+        color = colors[name] if colors is not None else _color(name, k)
         ax.imshow(np.where(mask, 1.0, np.nan), cmap=ListedColormap([color]), alpha=alpha, extent=extent,
                   origin="lower", interpolation="nearest", vmin=0, vmax=1)
         ax.contour(np.linspace(extent[0], extent[1], mask.shape[1]), np.linspace(extent[2], extent[3], mask.shape[0]),
@@ -236,15 +236,11 @@ def sagittal_view(atlas, template, scan, slab_cfg, record, out_dir: Path, window
 
 def _surface(mask: np.ndarray, affine: np.ndarray, step: int = 1):
     import pyvista as pv
-    from skimage.measure import marching_cubes
 
-    if not mask.any():
-        return pv.PolyData()
-    padded = np.pad(mask.astype(np.uint8), 1)
-    verts, faces, _, _ = marching_cubes(padded, 0.5, step_size=step)
-    verts = (verts - 1) @ affine[:3, :3].T + affine[:3, 3]
-    mesh = pv.PolyData(verts, np.column_stack([np.full(len(faces), 3), faces]).ravel())
-    return mesh.smooth(n_iter=30, relaxation_factor=0.1)
+    from .anatomy3d import surface
+
+    mesh = surface(mask, affine, step=step, smooth_iter=30, crop=False)
+    return pv.PolyData() if mesh is None else mesh
 
 
 def slab_3d(atlas, scan, slab_cfg, record, out_dir: Path) -> Path:
@@ -327,7 +323,7 @@ def render_slab_figures(atlas, template, scan, slab_cfg, record, out_dir: Path,
 # B. Stacking figures
 # --------------------------------------------------------------------------------------
 
-REGION_COLORS = {"MTG": "#2a78d6", "STG": "#eb6834", "ITG": "#1baf7a", "FuG": "#eda100",
+REGION_COLORS = {"MFG": "#3276b1", "SFG": "#ce8644", "MTG": "#2a78d6", "STG": "#eb6834", "ITG": "#1baf7a", "FuG": "#eda100",
                  "white_matter": "#c4c2b9", "other_gray_matter": "#e6e4dc",
                  "insula": "#b59a1a", "hippocampus": "#8b8a85", "LGN": "#d6246e", "MGN": "#8a5cc2",
                  "temporal_plane": "#c98bb9"}

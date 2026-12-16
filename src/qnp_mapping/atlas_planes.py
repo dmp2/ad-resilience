@@ -1,25 +1,21 @@
-"""Atlas-plane hypotheses for a QNP block: tilted-plane scan, xIV export, post-xIV evaluation.
+"""Atlas planes for QNP sections: oblique-plane localization, the atlas-plane -> xIV input writer
+and the post-fit anatomical evaluation.
 
-Stages of ``map_qnp_sections.py`` (the workflow entry point) that work on single atlas planes
-rather than on the stacking coordinate:
+* ``scan_planes`` / ``summarize_planes``: the tilted-plane scan.  Every (representation, plane) of a
+  pitch x yaw x y grid is fitted with the CPU similarity search; the summary gives the
+  stain-replicate noise scale, confidence sets and dense basins.  The stacking workflow searches
+  coronal planes only (with a local pitch x yaw check), so this is the workflow's global oblique
+  localization: ``map_qnp_region.py --stage locate --plane-scan``.
+* ``write_xiv_inputs``: the atlas-plane source (``nu_Anat`` one-hot channels), the QNP target in the
+  plane and the ribbon QC points for one placement; called by the stacking hand-off
+  (:func:`qnp_mapping.stacking_workflow.run_export_stacking`) and by ``export_scanned_plane``.
+* ``evaluate_fit``: after an xIV fit, where the independent NeuN HALO ribbon lands on the atlas
+  labels before and after the deformation; run for every fit by ``--stage qc``.
 
-``scan``       fit every (representation, plane) of a pitch x yaw x y grid with the CPU search
-               (``section_mapping.alignment.search``); appends to ``plane_scores.csv`` and resumes.
-               Each row also records where the NeuN HALO cortical ribbon (not used by the fit) lands.
-``summarize``  profiles, the stain-replicate noise scale, confidence sets, and the gray/white vs
-               tissue-only comparison -> ``summary.json`` and figures.
-``export``     xIV inputs for one plane (best scanned plane, or ``--plane``): atlas plane particles
-               (``export.bin_mm``, MNI plane coordinates, ``nu_Anat`` one-hot channels), the QNP
-               consensus mapped into that plane by the fitted similarity (optionally ``nu_Annot``:
-               positive-only HALO-annotated area), and ribbon QC points.
-``evaluate``   after the xIV fit of an exported ``--plane``: ribbon landing before / after xIV and the
-               atlas-correspondence figure.
-``graph``      ``transform_graph.json``: slides -> QNP local frame -> exported plane hypotheses -> MNI.
-``atlas-features``  the one-hot anatomical channels checked against the segmentation, their fixed
-               projections, and figures on representative coronal planes.
-
-Scores share the QNP reference measure, so they are comparable across planes; low scores are not
-anatomical validation.
+Formerly the ``scan``, ``summarize``, ``export --plane`` and ``evaluate`` stages of
+``map_qnp_sections.py`` (``qnp_atlas_planes.py``, tag ``qnp_anatomy_preconsolidation_20261216``);
+numerics unchanged.  Scores share the QNP reference measure, so they are comparable across planes;
+low scores are not anatomical validation.
 """
 
 from __future__ import annotations
@@ -33,14 +29,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy import ndimage as ndi
 
-from config_setup.project_config import load_config, resolve_path
-from config_setup.qnp_jobs import resolve_qnp_job
+from config_setup.project_config import resolve_path
 from section_mapping.atlas import (FINE_ORDER_TAIL, LANDING_CLASSES, classify_points, landing_fractions, load_atlas,
                                    plane_geometry, plane_id, plane_particles)
-
-INK = "#1a1a19"
 
 
 def atlas_setup(config: dict, scan: dict) -> dict[str, Any]:
@@ -65,9 +57,8 @@ def representation_inputs(config: dict, job: dict, scan: dict) -> dict[str, dict
     return out
 
 
-
 # --------------------------------------------------------------------------------------
-# Stage: scan
+# Oblique-plane localization: scan and summary
 # --------------------------------------------------------------------------------------
 
 def effective_scan(scan: dict, dense: bool) -> dict:
@@ -86,12 +77,10 @@ def scores_table(out_dir: Path, dense: bool) -> Path:
 _WORKER: dict[str, Any] = {}
 
 
-def _init_worker(config_path: str, job_name: str, names: list[str], dense: bool = False) -> None:
+def _init_worker(config: dict, job: dict, names: list[str], dense: bool = False) -> None:
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     from section_mapping.alignment import FootprintScorer
 
-    config = load_config(config_path)
-    job = resolve_qnp_job(config, job_name)
     scan = effective_scan(job["atlas_scan"], dense)
     reps = {k: v for k, v in representation_inputs(config, job, scan).items() if k in names}
     sigmas = [float(s) for s in scan.get("score_sigmas_mm", [2.0, 1.0, 0.5])]
@@ -138,17 +127,26 @@ def _fit_plane(task: tuple[float, float, float]) -> list[dict[str, Any]]:
     return rows
 
 
-def run_scan(args, config, job, scan, out_dir: Path) -> None:
-    if args.dense:
-        dense = scan["dense_search"]
-        names = args.representation or list(dense["representations"])
-        planes = [(float(p), float(w), float(y)) for p, w, ys in dense["planes"] for y in ys]
+def scan_planes(config: dict, job: dict, *, dense: bool = False, representations: list[str] | None = None) -> Path:
+    """Fit every (representation, plane) of the pitch x yaw x y grid (``dense``: the
+    ``atlas_scan.dense_search`` planes) and append the rows to ``plane_scores[_dense].csv``.
+
+    Resumes: planes already in the table are skipped.  Each row also records where the NeuN HALO
+    ribbon (never seen by the fit) lands on the atlas labels.  Returns the table path.
+    """
+
+    scan = job["atlas_scan"]
+    out_dir = resolve_path(config, scan["output_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if dense:
+        names = representations or list(scan["dense_search"]["representations"])
+        planes = [(float(p), float(w), float(y)) for p, w, ys in scan["dense_search"]["planes"] for y in ys]
     else:
-        names = args.representation or list(scan["representations"])
+        names = representations or list(scan["representations"])
         planes = list(product([float(v) for v in scan["pitch_deg"]], [float(v) for v in scan["yaw_deg"]],
                               np.arange(float(scan["y_range_mm"][0]), float(scan["y_range_mm"][1]) + 1e-9,
                                         float(scan["y_step_mm"])).round(2).tolist()))
-    table = scores_table(out_dir, args.dense)
+    table = scores_table(out_dir, dense)
     done = set()
     if table.exists():
         with open(table, newline="") as stream:
@@ -160,7 +158,7 @@ def run_scan(args, config, job, scan, out_dir: Path) -> None:
                    "score", "status", "theta_deg", "scale", "flip", "tau_x", "tau_y", "best_other_flip_score"]
                   + [f"ribbon_on_{k}" for k in regions + list(LANDING_CLASSES)])
     with ProcessPoolExecutor(int(scan.get("workers", 8)), initializer=_init_worker,
-                             initargs=(args.config, args.job, names, args.dense)) as pool:
+                             initargs=(config, job, names, dense)) as pool:
         for count, rows in enumerate(pool.map(_fit_plane, todo, chunksize=1), start=1):
             rows = [r for r in rows if (r["representation"], r["plane_id"]) not in done]
             with open(table, "a", newline="") as stream:
@@ -172,11 +170,8 @@ def run_scan(args, config, job, scan, out_dir: Path) -> None:
                 best = min(rows, key=lambda r: r["score"])
                 print(f"{count}/{len(todo)} planes; last {best['plane_id']} best {best['representation']} "
                       f"{best['score']:.3f}", flush=True)
+    return table
 
-
-# --------------------------------------------------------------------------------------
-# Stage: summarize
-# --------------------------------------------------------------------------------------
 
 def load_scores(out_dir: Path) -> dict[str, list[dict]]:
     by_rep: dict[str, list[dict]] = {}
@@ -191,7 +186,12 @@ def load_scores(out_dir: Path) -> dict[str, list[dict]]:
     return by_rep
 
 
-def run_summarize(config, job, scan, out_dir: Path) -> dict[str, Any]:
+def summarize_planes(config: dict, job: dict, out_dir: Path | None = None) -> dict[str, Any]:
+    """Profiles, the stain-replicate noise scale delta, confidence sets (score <= best + delta) and,
+    when the dense table exists, its basins -> ``summary.json`` and figures in the scan directory."""
+
+    scan = job["atlas_scan"]
+    out_dir = Path(out_dir) if out_dir is not None else resolve_path(config, scan["output_dir"])
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -337,38 +337,8 @@ def summarize_dense(out_dir: Path, scan: dict, delta: float | None, target_regio
 
 
 # --------------------------------------------------------------------------------------
-# Stage: export
+# xIV inputs for one plane
 # --------------------------------------------------------------------------------------
-
-def run_export(args, config, job, scan, out_dir: Path) -> None:
-    """xIV inputs for one plane of the tilted-plane scan table (``--plane``, default the best)."""
-
-    from preprocess.particle_utils import load_particle_archive
-    from section_mapping.alignment import Similarity2D
-
-    by_rep = load_scores(out_dir)
-    primary = scan["primary_representation"]
-    rows = [r for r in by_rep[primary] if r.get("status") == "ok"]
-    row = (next(r for r in rows if r["plane_id"] == args.plane) if args.plane else min(rows, key=lambda r: r["score"]))
-    t = Similarity2D(row["theta_deg"], row["scale"], row["flip"] == "True", (row["tau_x"], row["tau_y"]))
-    export = scan["export"]
-    target_file = resolve_path(config, export["target_particles"])
-    X_q, nu_q, meta_q = load_particle_archive(target_file, "nu_Sub")
-    annotation = None  # (masses in QNP local mm^2 or None, record); None without export.annotation_maps
-    if export.get("annotation_maps"):
-        from preprocess.qnp_particles import annotated_tissue_masses
-        annotation = annotated_tissue_masses(resolve_path(config, export["annotation_maps"]), X_q, nu_q,
-                                             meta_q["particles"]["downsample_factor"])
-    paths = {k: resolve_path(config, export[k].format(plane_id=row["plane_id"]))
-             for k in ("source_npz", "target_npz", "qc_points_npz")}
-    # export.record_subdir (default: the scan directory itself) keeps a second export set's records apart from the
-    # original ones, which --stage graph globs in the scan directory.
-    record_dir = out_dir / str(export.get("record_subdir", ""))
-    write_xiv_inputs(config, scan, atlas_setup(config, scan), (row["pitch_deg"], row["yaw_deg"], row["y0_mm"]), t,
-                     (X_q, nu_q, meta_q, target_file), annotation, paths, record_dir / f"export_{row['plane_id']}.json",
-                     plane_status="best plane of a discrete scan; a hypothesis, not an estimate of the cutting plane",
-                     uncertainty="one member of the scan's confidence set; see summary.json")
-
 
 def write_xiv_inputs(config, scan, atlas, plane, t, target, annotation, paths, record_file: Path, *, plane_status: str,
                      uncertainty: str, record_extra: dict | None = None) -> dict:
@@ -478,13 +448,38 @@ def write_xiv_inputs(config, scan, atlas, plane, t, target, annotation, paths, r
     return record
 
 
-# --------------------------------------------------------------------------------------
-# Stage: atlas-features (canonical one-hot anatomical channels: checks and figures)
-# --------------------------------------------------------------------------------------
+def export_scanned_plane(config: dict, job: dict, plane: str | None = None) -> dict:
+    """xIV inputs for one plane of the scan table (``plane`` id, default the primary's best), oblique
+    or coronal, written by :func:`write_xiv_inputs`.  Returns the export record."""
 
-ANATOMY_COLORS = {"STG_gray_matter": "#eb6834", "MTG_gray_matter": "#2a78d6", "ITG_gray_matter": "#1baf7a",
-                  "other_gray_matter": "#e6e4dc", "white_matter": "#c4c2b9"}
-GMWM_COLORS = {"gray_matter": "#8c8a82", "white_matter": "#dcdad2"}
+    scan = job["atlas_scan"]
+    out_dir = resolve_path(config, scan["output_dir"])
+
+    from preprocess.particle_utils import load_particle_archive
+    from section_mapping.alignment import Similarity2D
+
+    by_rep = load_scores(out_dir)
+    primary = scan["primary_representation"]
+    rows = [r for r in by_rep[primary] if r.get("status") == "ok"]
+    row = (next(r for r in rows if r["plane_id"] == plane) if plane else min(rows, key=lambda r: r["score"]))
+    t = Similarity2D(row["theta_deg"], row["scale"], row["flip"] == "True", (row["tau_x"], row["tau_y"]))
+    export = scan["export"]
+    target_file = resolve_path(config, export["target_particles"])
+    X_q, nu_q, meta_q = load_particle_archive(target_file, "nu_Sub")
+    annotation = None  # (masses in QNP local mm^2 or None, record); None without export.annotation_maps
+    if export.get("annotation_maps"):
+        from preprocess.qnp_particles import annotated_tissue_masses
+        annotation = annotated_tissue_masses(resolve_path(config, export["annotation_maps"]), X_q, nu_q,
+                                             meta_q["particles"]["downsample_factor"])
+    paths = {k: resolve_path(config, export[k].format(plane_id=row["plane_id"]))
+             for k in ("source_npz", "target_npz", "qc_points_npz")}
+    # export.record_subdir (default: the scan directory itself) keeps a second export set's records apart from the
+    # original ones, which --stage graph globs in the scan directory.
+    record_dir = out_dir / str(export.get("record_subdir", ""))
+    return write_xiv_inputs(config, scan, atlas_setup(config, scan), (row["pitch_deg"], row["yaw_deg"], row["y0_mm"]), t,
+                     (X_q, nu_q, meta_q, target_file), annotation, paths, record_dir / f"export_{row['plane_id']}.json",
+                     plane_status="best plane of a discrete scan; a hypothesis, not an estimate of the cutting plane",
+                     uncertainty="one member of the scan's confidence set; see summary.json")
 
 
 def _anatomy_checks(atlas: dict, scan: dict, config: dict) -> dict[str, Any]:
@@ -526,158 +521,20 @@ def _anatomy_checks(atlas: dict, scan: dict, config: dict) -> dict[str, Any]:
             "gmwm_projection_voxels_differing": int((gm_index[labels] != coarse_index[labels]).sum())}
 
 
-def _other_gray_codes(atlas: dict, ys, half: float, hemisphere_sign: float) -> list[dict[str, Any]]:
-    """Codes that make up other_gray_matter on the figure planes (one hemisphere), by area."""
-
-    from section_mapping.atlas import reslice_labels
-
-    counts: dict[int, int] = {}
-    for y in ys:
-        origin, u, v, _ = plane_geometry(atlas, 0.0, 0.0, y)
-        grid, axis = reslice_labels(atlas["labels"], atlas["affine"], origin, u, v, half, 0.5)
-        same_side = np.sign(atlas["centroid"][0] + axis)[None, :] == hemisphere_sign
-        codes = grid[atlas["anatomical"]["other_gray_matter"][np.clip(grid, 0, None)] & same_side]
-        for c, n in zip(*np.unique(codes, return_counts=True)):
-            counts[int(c)] = counts.get(int(c), 0) + int(n)
-    return [{"code": c, "name": atlas["names"].get(c), "area_mm2": n * 0.25}
-            for c, n in sorted(counts.items(), key=lambda item: -item[1])]
-
-
-def _channel_image(atlas: dict, y: float, half: float, res: float = 0.25):
-    from section_mapping.atlas import label_channel_index, reslice_labels
-
-    origin, u, v, _ = plane_geometry(atlas, 0.0, 0.0, y)
-    grid, axis = reslice_labels(atlas["labels"], atlas["affine"], origin, u, v, half, res)
-    index = label_channel_index(atlas["anatomical"])
-    return index[np.clip(grid, 0, len(index) - 1)], atlas["centroid"][0] + axis, atlas["centroid"][2] + axis
-
-
-def _draw_channels(ax, img, xs, zs, names, colors, label_names=()):
-    from matplotlib.colors import ListedColormap
-
-    step = xs[1] - xs[0]
-    ax.imshow(img + 1, origin="lower", extent=(xs[0] - step / 2, xs[-1] + step / 2, zs[0] - step / 2, zs[-1] + step / 2),
-              cmap=ListedColormap(["#ffffff"] + [colors[n] for n in names]), vmin=-0.5, vmax=len(names) + 0.5,
-              interpolation="nearest")
-    ax.contour(xs, zs, (img >= 0).astype(float), [0.5], colors="#52514e", linewidths=0.5)
-    for k, name in enumerate(names):
-        if name not in label_names:
-            continue
-        mask = img == k
-        if mask.sum() < 40:
-            continue
-        lab, n = ndi.label(mask)
-        biggest = 1 + int(np.argmax(ndi.sum(mask, lab, range(1, n + 1))))
-        iz, ix = np.unravel_index(np.argmax(ndi.distance_transform_edt(lab == biggest)), mask.shape)
-        ax.text(xs[ix], zs[iz], name.split("_")[0], fontsize=7, ha="center", va="center", color=INK,
-                bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.8))
-    ax.set_aspect("equal")
-    ax.tick_params(labelsize=7)
-
-
-def run_atlas_features(config, job, scan, out_dir: Path) -> None:
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.patches import Patch
-
-    from section_mapping.atlas import PROJECTIONS, label_channel_index, project, projection_matrix
-
-    atlas = atlas_setup(config, scan)
-    feats = scan.get("anatomical_features", {})
-    ys = [float(y) for y in feats.get("figure_y_mm", np.linspace(*atlas["region_extent_y"], 7)[1:-1].round(1))]
-    reference_y = float(feats.get("reference_y_mm", ys[len(ys) // 2]))
-    half = float(feats.get("figure_half_width_mm", scan["half_width_mm"]))
-    names = list(atlas["anatomical"])
-    target = f"{next(iter(scan['fine_regions']))}_gray_matter"
-    sign = -1.0 if scan.get("hemisphere", "left") == "left" else 1.0
-    fig_dir = out_dir / "atlas_features"
-    fig_dir.mkdir(parents=True, exist_ok=True)
-
-    # Plane-level checks at the particle level the scan and export use (reslice_mm pixels).
-    spacing = float(scan["reslice_mm"])
-    planes = []
-    for y in sorted(set(ys + [reference_y])):
-        origin, u, v, _ = plane_geometry(atlas, 0.0, 0.0, y)
-        P, nu_coarse = plane_particles(atlas, scan, origin, u, v, spacing, 1, "coarse")
-        P2, nu_fine = plane_particles(atlas, scan, origin, u, v, spacing, 1, "fine")
-        P3, nu_anat = plane_particles(atlas, scan, origin, u, v, spacing, 1, "anatomical")
-        if not (np.array_equal(P, P3) and np.array_equal(P2, P3)):
-            raise RuntimeError(f"plane y {y}: particle sets differ between feature tables")
-        row = {"y_mm": y, "particles": int(len(P)),
-               "one_hot": bool(np.all((nu_anat > 0).sum(1) == 1)),
-               "area_mm2": dict(zip(names, nu_anat.sum(0).round(3).tolist()))}
-        for name in PROJECTIONS:
-            row[f"max_abs_diff_{name}"] = float(np.abs(project(nu_anat, projection_matrix(name, names)[1]) - {
-                "gmwm": nu_coarse, "mtg_gm": nu_fine[:, [list(atlas["fine"]).index(target.split("_")[0])]],
-                "anatomical": nu_anat}[name]).max())
-        planes.append(row)
-
-    volume = _anatomy_checks(atlas, scan, config)
-    other = _other_gray_codes(atlas, ys, half, sign)
-    unnamed = sorted(int(c) for c in np.unique(atlas["labels"]) if c and c not in atlas["names"])
-    index = label_channel_index(atlas["anatomical"])
-    record = {
-        "channels": names, "gray_regions": feats.get("gray_regions", ["STG", "MTG", "ITG"]),
-        "volume_checks": volume, "plane_checks": planes,
-        "other_gray_matter_codes_on_figure_planes": {
-            "hemisphere": scan.get("hemisphere", "left"), "half_width_mm": half, "codes": other[:25]},
-        "unnamed_codes": [{"code": c, "voxels": int((atlas["labels"] == c).sum()),
-                           "channel": names[index[c]] if index[c] >= 0 else None} for c in unnamed],
-        "passed": bool(all(ch["voxels_differing"] == 0 and ch.get("allen_parcellation_voxels", ch["voxels"]) == ch["voxels"]
-                           for ch in volume["channels"].values())
-                       and volume["unassigned_nonzero_voxels"] == 0 and volume["gmwm_projection_voxels_differing"] == 0
-                       and all(p["one_hot"] and max(p[f"max_abs_diff_{n}"] for n in PROJECTIONS) == 0 for p in planes)),
-    }
-    (fig_dir / "atlas_features.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-
-    # Figure 1: the five channels on representative coronal planes.
-    fig, axes = plt.subplots(1, len(ys), figsize=(3.1 * len(ys), 3.9), constrained_layout=True, squeeze=False)
-    for ax, y in zip(axes[0], ys):
-        img, xs, zs = _channel_image(atlas, y, half)
-        _draw_channels(ax, img, xs, zs, names, ANATOMY_COLORS, label_names=names[:-2])
-        ax.set_title(f"coronal y = {y:g} mm", fontsize=9)
-        ax.set_xlabel("MNI x (mm)", fontsize=8)
-    axes[0][0].set_ylabel("MNI z (mm)", fontsize=8)
-    fig.legend([Patch(fc=ANATOMY_COLORS[n], ec="#52514e", lw=0.4) for n in names],
-               [n.replace("_", " ") for n in names], loc="outside lower center", ncol=len(names), frameon=False, fontsize=8)
-    fig.suptitle("AHRAv2 anatomical atlas channels (one-hot; dropped codes and background white)", fontsize=10)
-    fig.savefig(fig_dir / "anatomical_channels.png", dpi=150)
-    plt.close(fig)
-
-    # Figure 2: the three fixed projections of one plane.
-    img, xs, zs = _channel_image(atlas, reference_y, half)
-    fig, axes = plt.subplots(1, 3, figsize=(10.5, 4.2), constrained_layout=True)
-    for ax, name in zip(axes, ("gmwm", "mtg_gm", "anatomical")):
-        out_names, M = projection_matrix(name, names)
-        # Pixel-level projection: a one-hot pixel takes the projected channel that receives it.
-        proj = np.full(img.shape, -1, int)
-        for j, row in enumerate(M):
-            proj[np.isin(img, np.flatnonzero(row))] = j
-        colors = {**GMWM_COLORS, **ANATOMY_COLORS}
-        gyri = [n for n in out_names if n not in ("gray_matter", "other_gray_matter", "white_matter")]
-        _draw_channels(ax, proj, xs, zs, list(out_names), colors, label_names=gyri)
-        if name == "mtg_gm":
-            ax.contour(xs, zs, (img >= 0).astype(float), [0.5], colors="#52514e", linewidths=0.5)
-        ax.set_title(f"{name}: {len(out_names)} channel{'s' if len(out_names) > 1 else ''}", fontsize=9)
-        ax.set_xlabel("MNI x (mm)", fontsize=8)
-        ax.legend([Patch(fc=colors[n], ec="#52514e", lw=0.4) for n in out_names],
-                  [n.replace("_", " ") for n in out_names], loc="lower left", fontsize=6, frameon=True)
-    axes[0].set_ylabel("MNI z (mm)", fontsize=8)
-    fig.suptitle(f"Fixed projections of the anatomical channels, coronal y = {reference_y:g} mm "
-                 "(gmwm = the original gray/white atlas features)", fontsize=10)
-    fig.savefig(fig_dir / "feature_projections.png", dpi=150)
-    plt.close(fig)
-    print(json.dumps({"passed": record["passed"], "volume_checks": volume,
-                      "figures": [str(fig_dir / "anatomical_channels.png"), str(fig_dir / "feature_projections.png")]},
-                     indent=2))
-
-
 # --------------------------------------------------------------------------------------
-# Stage: evaluate
+# Post-fit anatomical evaluation
 # --------------------------------------------------------------------------------------
 
-def run_evaluate(args, config, job, scan, out_dir: Path, record_file: Path | None = None) -> None:
+def evaluate_fit(config: dict, scan: dict, record: dict, fit_dir: Path, output_dir: Path | None = None) -> dict:
+    """Post-fit anatomical evaluation of one xIV fit on an atlas plane (coronal or oblique).
+
+    The NeuN HALO ribbon (never seen by any fit) is classified on the atlas labels (``fine_regions``,
+    other gray matter, white matter, outside) at the rigid placement and after the xIV deformation,
+    overall and by depth from pia, with its displacement.  ``record`` is the fit's registration
+    record: the plane embedding comes from its source archive, the rigidly placed ribbon from
+    ``qc_strip_cells`` and the deformed one from ``qc_points_pulled_back.npz``.  Writes
+    ``anatomical_evaluation.json`` and ``atlas_correspondence.png`` to ``output_dir`` (default: the fit).
+    """
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -686,17 +543,18 @@ def run_evaluate(args, config, job, scan, out_dir: Path, record_file: Path | Non
 
     from section_mapping.atlas import reslice_labels
 
-    fit_dir = Path(args.fit_dir)
-    record_file = record_file or out_dir / str(scan["export"].get("record_subdir", "")) / f"export_{args.plane}.json"
-    export = json.loads(Path(record_file).read_text())
-    plane = export["plane"]
+    from preprocess.particle_utils import load_particle_archive
+
+    fit_dir = Path(fit_dir)
+    output_dir = Path(output_dir) if output_dir is not None else fit_dir
+    plane = load_particle_archive(resolve_path(config, record["source_particles"]), "nu_Sub")[2]["plane"]
     origin, u, v = (np.asarray(plane[k]) for k in ("origin_mm", "u_axis", "v_axis"))
     atlas = atlas_setup(config, scan)
     regions = list(scan["fine_regions"]) + list(FINE_ORDER_TAIL)
     with np.load(fit_dir / "qc_points_pulled_back.npz") as archive:
         pulled = archive["X_plane"][:, :2].astype(np.float64)
         depth_um = archive["depth"].astype(np.float64)
-    with np.load(export["paths"]["qc_points_npz"]) as archive:
+    with np.load(resolve_path(config, record["qc_strip_cells"])) as archive:
         rigid = archive["X"][:, :2].astype(np.float64)
     names = regions + list(LANDING_CLASSES)
     bins = [(0, 1000), (1000, 2000), (2000, 3000), (3000, 6000)]
@@ -721,7 +579,7 @@ def run_evaluate(args, config, job, scan, out_dir: Path, record_file: Path | Non
     for name in ("plausibility.json", "scores.json", "COMPLETED.json"):
         if (fit_dir / name).exists():
             evaluation[name.replace(".json", "")] = json.loads((fit_dir / name).read_text())
-    (fit_dir / "anatomical_evaluation.json").write_text(json.dumps(evaluation, indent=2) + "\n", encoding="utf-8")
+    (output_dir / "anatomical_evaluation.json").write_text(json.dumps(evaluation, indent=2) + "\n", encoding="utf-8")
 
     # ---- atlas-correspondence figure: template + labels on the plane, QNP on top -------
     half, step = float(scan["half_width_mm"]), 0.25
@@ -746,89 +604,9 @@ def run_evaluate(args, config, job, scan, out_dir: Path, record_file: Path | Non
     handles = [plt.Line2D([], [], color=c) for c in colors]
     fig.legend(handles, regions, loc="lower center", ncol=len(regions), frameon=False, fontsize=9)
     fig.suptitle(f"AHRAv2 plane {plane['plane_id']} (MNI ICBM 2009b T1, label outlines) with the QNP section", fontsize=11)
-    fig.savefig(fit_dir / "atlas_correspondence.png", dpi=130)
+    fig.savefig(output_dir / "atlas_correspondence.png", dpi=130)
     plt.close(fig)
     print(json.dumps({k: evaluation[k] for k in ("ribbon_displacement_by_xiv_mm",)}, indent=2))
     print("rigid:", json.dumps({k: round(v, 3) for k, v in evaluation["ribbon_landing_rigid"]["all"].items()}))
     print("xIV:  ", json.dumps({k: round(v, 3) for k, v in evaluation["ribbon_landing_after_xiv"]["all"].items()}))
-
-
-def run_graph(config, job, scan, out_dir: Path) -> None:
-    """Edges of the Allen <-> QNP transformation graph, with their uncertainty."""
-
-    from section_mapping.regional_records import alignment_edge_status
-
-    within = json.loads((resolve_path(config, job["alignment"]["output_dir"]) / "transforms.json").read_text())
-    summary = json.loads((out_dir / "summary.json").read_text()) if (out_dir / "summary.json").exists() else {}
-    nodes = {"mni_icbm2009b_symmetric": "AHRAv2 / MNI ICBM 2009b symmetric, mm",
-             "qnp_local_mm": within["local_frame"]}
-    edges = []
-    for stain, edge in within["edges"].items():
-        node = f"qnp_slide_mm:{edge['slide']}"
-        nodes[node] = "slide mm of one QNP slide (x right, y down)"
-        edges.append({"from": node, "to": "qnp_local_mm", "type": "2-D rigid (+ reflection), scale 1",
-                      "matrix_3x3": edge["slide_mm_to_local_mm"], "score": edge["score_fine"],
-                      "checks": edge["independent_checks"], "status": alignment_edge_status(edge)})
-    hypotheses = []
-    for export_file in sorted(out_dir.glob("export_*.json")):
-        export = json.loads(export_file.read_text())
-        plane = export["plane"]
-        node = f"atlas_plane:{plane['plane_id']}"
-        nodes[node] = "in-plane mm of a resliced AHRAv2 plane; world = origin + a u + b v"
-        sim = export["similarity_qnp_local_to_plane"]
-        fit = None
-        for name, record in config.get("registrations", {}).items():
-            if plane["plane_id"] in str(record.get("source_particles", "")):
-                done = resolve_path(config, record["output_dir"]) / f"init_{record['reference_initialization']}"
-                if (done / "COMPLETED.json").exists():
-                    fit = {"registration": name, "directory": str(done),
-                           "variables": str(done / "optimized_variables.pt"),
-                           "transform_chain": str(done / "transform_chain.json"),
-                           "evaluation": str(done / "anatomical_evaluation.json")}
-        edges.append({"from": "qnp_local_mm", "to": node, "type": "2-D similarity from the plane scan, then "
-                      "(optionally) xIV LDDMM on the plane", "similarity": sim, "xiv_fit": fit,
-                      "status": "competing hypothesis"})
-        edges.append({"from": node, "to": "mni_icbm2009b_symmetric", "type": "plane embedding (exact by definition)",
-                      "origin_mm": plane["origin_mm"], "u_axis": plane["u_axis"], "v_axis": plane["v_axis"],
-                      "status": "exact given the hypothesis"})
-        hypotheses.append({"plane_id": plane["plane_id"], "rigid_ribbon_landing": export["rigid_ribbon_landing"]})
-    graph = {
-        "nodes": nodes, "edges": edges, "hypotheses": hypotheses,
-        "placement_uncertainty": {
-            "stain_replicate_noise_delta": summary.get("stain_replicate_noise_delta"),
-            "dense_basins": summary.get("dense_basins"),
-            "interpretation": "competing planes are alternative constraints, not a posterior; no hypothesis is "
-                              "certified by the image data alone",
-        },
-        "attachable_later": {"merfish": "SEA-AD MERFISH sections of the same donor/region -> qnp_local_mm "
-                                        "(no shared physical section; would be another uncertain edge)",
-                             "donor_mri": "donor MRI -> mni_icbm2009b_symmetric or directly -> atlas planes"},
-    }
-    (out_dir / "transform_graph.json").write_text(json.dumps(graph, indent=2) + "\n", encoding="utf-8")
-    print(f"{len(nodes)} nodes, {len(edges)} edges -> {out_dir / 'transform_graph.json'}")
-
-
-
-
-def run_stage(args, config: dict, job: dict) -> None:
-    """Dispatch one plane stage (called by ``map_qnp_sections.main``)."""
-
-    scan = job["atlas_scan"]
-    out_dir = resolve_path(config, scan["output_dir"])
-    out_dir.mkdir(parents=True, exist_ok=True)
-    if args.stage == "scan":
-        run_scan(args, config, job, scan, out_dir)
-    elif args.stage == "summarize":
-        run_summarize(config, job, scan, out_dir)
-    elif args.stage == "export":
-        run_export(args, config, job, scan, out_dir)
-    elif args.stage == "graph":
-        run_graph(config, job, scan, out_dir)
-    elif args.stage == "atlas-features":
-        run_atlas_features(config, job, scan, out_dir)
-    else:
-        if not args.fit_dir:
-            raise SystemExit("--stage evaluate needs --fit-dir")
-        if not args.plane:
-            raise SystemExit("--stage evaluate needs --plane (the exported plane id)")
-        run_evaluate(args, config, job, scan, out_dir)
+    return evaluation

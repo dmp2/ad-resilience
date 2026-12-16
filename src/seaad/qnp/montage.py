@@ -5,6 +5,8 @@ data/raw/sea-ad/qnp/<region>/<donor>/, outlines its HALO analysis regions (corti
 layers or hippocampal subfields; excluded holes dashed), and writes
 data/derivatives/sea-ad/qnp/montages/<region>/<donor>.png. The slide-label image
 embedded in some .svs files is never read.
+With --individuals, also saves each annotated slide and the shared legend under
+data/derivatives/sea-ad/qnp/annotated/<region>/<donor>/<slide>.png.
 
 Needs tifffile + imagecodecs (the Aperio JPEG tiles), e.g. the wsi-pipeline env.
 """
@@ -66,7 +68,7 @@ def outlines(svs: Path) -> list[tuple[str, np.ndarray, bool]]:
     return polygons
 
 
-def make_montage(donor_dir: Path, out: Path) -> None:
+def make_montage(donor_dir: Path, out: Path, individual_dir: Path | None = None) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -85,10 +87,25 @@ def make_montage(donor_dir: Path, out: Path) -> None:
         ax.axis("off")
     for ax, svs in zip(axes.flat, slides):
         image, scale = overview(svs)
-        ax.imshow(image)
-        for name, xy, hole in polygons[svs]:
-            ax.plot(*(xy * scale).T, color=colors[name], lw=0.6, ls="--" if hole else "-")
-        ax.set_title(STAINS.get(stain(svs), svs.stem), fontsize=11)
+        panel_axes = [ax]
+        if individual_dir is not None:
+            single_fig, single_ax = plt.subplots(figsize=(10, 7))
+            single_ax.axis("off")
+            panel_axes.append(single_ax)
+        for panel_ax in panel_axes:
+            panel_ax.imshow(image)
+            for name, xy, hole in polygons[svs]:
+                panel_ax.plot(*(xy * scale).T, color=colors[name], lw=0.6, ls="--" if hole else "-")
+            panel_ax.set_title(STAINS.get(stain(svs), svs.stem), fontsize=11)
+        if individual_dir is not None:
+            single_fig.suptitle(f"SEA-AD QNP  ·  {donor_dir.name}  ·  {donor_dir.parent.name}", fontsize=11)
+            if names:
+                single_fig.legend([plt.Line2D([], [], color=colors[n]) for n in names], names,
+                                  loc="lower center", ncol=min(len(names), 6), frameon=False, fontsize=9)
+            single_fig.tight_layout(rect=(0, 0.08 if names else 0, 1, 1))
+            individual_dir.mkdir(parents=True, exist_ok=True)
+            single_fig.savefig(individual_dir / f"{svs.stem}.png", dpi=150, facecolor="white")
+            plt.close(single_fig)
     fig.suptitle(f"SEA-AD QNP  ·  {donor_dir.name}  ·  {donor_dir.parent.name}", fontsize=14)
     if names:
         fig.legend([plt.Line2D([], [], color=colors[n]) for n in names], names,
@@ -106,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Restrict to this region prefix; repeatable. Default: all downloaded")
     parser.add_argument("--donor", action="append", help="Restrict to this donor ID; repeatable")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--individuals", action="store_true",
+                        help="Also export individual slides with annotations and the montage legend")
     args = parser.parse_args(argv)
 
     root = find_project_root(Path.cwd())
@@ -116,11 +135,17 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"No downloaded slides match the selection under {root / RAW_ROOT}")
     for donor_dir in donor_dirs:
         out = root / OUTPUT_ROOT / donor_dir.parent.name / f"{donor_dir.name}.png"
-        if out.exists() and not args.overwrite:
+        individual_dir = (root / OUTPUT_ROOT.parent / "annotated" / donor_dir.parent.name / donor_dir.name
+                          if args.individuals else None)
+        individuals_exist = individual_dir is None or all(
+            (individual_dir / f"{svs.stem}.png").exists() for svs in donor_dir.glob("*.svs"))
+        if out.exists() and individuals_exist and not args.overwrite:
             print(f"exists, skipped: {out.relative_to(root)}")
             continue
-        make_montage(donor_dir, out)
+        make_montage(donor_dir, out, individual_dir)
         print(f"wrote {out.relative_to(root)}", flush=True)
+        if individual_dir is not None:
+            print(f"wrote individual slides to {individual_dir.relative_to(root)}", flush=True)
     return 0
 
 

@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 """Rigidly align one donor's QNP stains into a donor-local 2-D frame (gate 3).
 
-Inputs: the particles and 32 um maps from ``prepare_qnp_section_particles.py``.
+Inputs: the particles and 32 um maps from :mod:`qnp_mapping.particles`.
 
 The reference stain's slide frame (``qnp_section_inputs.<job>.reference_stain``, NeuN)
 is the donor-local frame ``qnp_local_mm``.  Every other slide is aligned to it with a
@@ -26,15 +25,12 @@ scores, runner-up gaps and checks), per-stain particles in ``qnp_local_mm``, a g
 white consensus over the structural stains, a multistain feature table on the
 consensus grid, and overlay figures.  No z position is assigned to any slide.
 
-Usage::
-
-    PYTHONPATH=src:src/config_setup:src/preprocess python src/scripts/align_qnp_multistain.py \
-        --config configs/project_config.yaml --job H20.33.034_MTG
+Run through ``map_qnp_region.py --job <job> --run-dir <run> --stage align`` (the historical
+CLI is at tag ``qnp_anatomy_preconsolidation_20261216``).
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 from typing import Any
@@ -45,8 +41,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy import ndimage as ndi
 
-from config_setup.project_config import load_config, resolve_path
-from config_setup.qnp_jobs import resolve_qnp_job
+from config_setup.project_config import resolve_path
 from preprocess.dense_image_utils import save_dense_particle_archive
 from preprocess.particle_utils import FeatureDefinition, load_particle_archive, save_particle_archive
 from preprocess.qnp_particles import tissue_class_particles
@@ -60,14 +55,6 @@ STAIN_COLORS = {"NEUN": "#1a1a19", "LFB": "#2a78d6", "AT": "#eb6834", "ASYN": "#
                 "GFAP": "#eda100", "I6": "#e87ba4"}
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", required=True)
-    parser.add_argument("--job", required=True)
-    parser.add_argument("--overwrite", action="store_true")
-    parser.add_argument("--export-od-only", action="store_true",
-                        help="Export native OD archives to qnp_local_mm using saved transforms; no fitting or figures.")
-    return parser.parse_args()
 
 
 def homogeneous(t: Similarity2D, direction: str) -> list[list[float]]:
@@ -175,11 +162,6 @@ def fit_registration_stages(scorer_coarse, scorer_fine, P, mu, Pf, muf, settings
     return ranked, best_score, best, runner, free_score, free
 
 
-def main() -> None:
-    args = parse_args()
-    config = load_config(args.config)
-    job = resolve_qnp_job(config, args.job)
-    run_alignment(config, job, export_od_only=args.export_od_only, overwrite=args.overwrite)
 
 
 def run_alignment(config, job, *, export_od_only=False, overwrite=False):
@@ -413,7 +395,3 @@ def overlay_figure(sampled, structural, reference, origin_mm, px, transforms, pa
                  "HALO ribbons purple (moving solid, reference dotted)", fontsize=11)
     fig.savefig(path, dpi=110)
     plt.close(fig)
-
-
-if __name__ == "__main__":
-    main()

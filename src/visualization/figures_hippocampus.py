@@ -1,48 +1,33 @@
-#!/usr/bin/env python3
 """Standard 3D compositions of archived hippocampal crop-to-MNI mappings."""
 
-import argparse
 import os
 from pathlib import Path
 os.environ.setdefault("PYVISTA_OFF_SCREEN", "true")
 
 import matplotlib.pyplot as plt
-import nibabel as nib
 import numpy as np
 import pyvista as pv
 from matplotlib.patches import Patch
-from scipy import ndimage as ndi
-from skimage.measure import marching_cubes
 
-from map_qnp_hippocampus import MappingJob, STAINS
-from map_qnp_hippocampus_stage3 import ANCHORS, OUTPUT, ROOT, read
-from prepare_qnp_hippocampus import halo_contours, image_plot, save_figure, write_json
-from qnp_hippocampus_rigid import apply
-from qnp_hippocampus_stage1_qc import loaded, scale_bar, section_inputs
-from qnp_hippocampus_stage3_style import ATLAS_COLORS, ATLAS_REVIEW_LABELS, HALO_COLORS, HALO_STYLES, palette_review
-from qnp_hippocampus_xiv_stage2 import NativeFit, world
-from render_mtg_multimodal_3d import _fit_biological_camera, add_section_outline
-from review_qnp_hippocampus_stage3 import ReviewAtlas, transport_rings
+from qnp_mapping.hippocampus_job import MappingJob, STAINS
+from qnp_mapping.hippocampus_matched import read
+from qnp_mapping.hippocampus_preparation import halo_contours, image_plot, save_figure
+from qnp_mapping.hippocampus_rigid import apply
+from qnp_mapping.hippocampus_sections import loaded, section_inputs
+from visualization.panels import scale_bar
+from visualization.style import ATLAS_COLORS, ATLAS_REVIEW_LABELS, HALO_COLORS, HALO_STYLES
+from qnp_mapping.hippocampus_native_fit import NativeFit, world
+from qnp_mapping.hippocampus_review import transport_rings
 from section_mapping.alignment import Similarity2D
+from visualization.anatomy3d import (IMAGE_BORDER_COLOR, IMAGE_BORDER_WIDTH, IMAGE_GRID_SIZE,  # noqa: F401
+                                     add_section_outline, crop_perimeter, draw_image_border, image_border_key,
+                                     image_grid, image_perimeter_index, render_pixels, surface, textured_section)
+from visualization.anatomy3d import brain_envelope as atlas_brain_envelope
+from visualization.anatomy3d import fit_camera as _fit_biological_camera
+from visualization.panels import scale_note
 
 STAIN_COLORS = dict(zip(STAINS, ("#2166ac", "#a66500", "#7b3f95", "#ac3300", "#008578", "#444444")))
-IMAGE_BORDER_COLOR = "#2a78d6"
-IMAGE_BORDER_WIDTH = 3.
-IMAGE_GRID_SIZE = 41
 VIEWS = {"Oblique": np.array([-.65, 1.6, .55]), "Oblique lateral": np.array([-1., .22, .24])}
-
-
-def surface(mask, affine):
-    bounds = np.where(mask)
-    if not len(bounds[0]):
-        return None
-    lo = [int(i.min()) for i in bounds]
-    hi = [int(i.max()) + 1 for i in bounds]
-    part = np.pad(mask[tuple(slice(a, b) for a, b in zip(lo, hi))], 1)
-    vertices, faces, _, _ = marching_cubes(part.astype(np.uint8), level=.5)
-    vertices = vertices + np.asarray(lo) - 1
-    vertices = vertices @ affine[:3, :3].T + affine[:3, 3]
-    return pv.PolyData(vertices, np.column_stack((np.full(len(faces), 3), faces)))
 
 
 def scene(job, brain, regions, local, view="Oblique"):
@@ -62,57 +47,6 @@ def scene(job, brain, regions, local, view="Oblique"):
         plot.camera.parallel_scale = 38.
     # The camera's parallel scale is half the vertical view in mm.
     return plot
-
-
-def render_pixels(plot):
-    pixels = plot.screenshot(return_img=True)
-    plot.close()
-    return pixels
-
-
-def image_grid(shape):
-    h, w = shape
-    return np.meshgrid(np.linspace(-.5, w - .5, IMAGE_GRID_SIZE),
-                       np.linspace(-.5, h - .5, IMAGE_GRID_SIZE))
-
-
-def image_perimeter_index(shape):
-    """Indices of the texture mesh boundary in crop order, without duplicate corners."""
-    grid = np.arange(np.prod(shape)).reshape(shape)
-    return np.concatenate((grid[0, :-1], grid[:-1, -1], grid[-1, :0:-1], grid[:0:-1, 0]))
-
-
-def crop_perimeter(shape, px):
-    c, r = image_grid(shape)
-    edge = image_perimeter_index(c.shape)
-    return np.column_stack((c.ravel()[edge] * px[1], r.ravel()[edge] * px[0]))
-
-
-def draw_image_border(plot, xyz, color=IMAGE_BORDER_COLOR):
-    add_section_outline(plot, xyz, color, line_width=IMAGE_BORDER_WIDTH)
-
-
-def image_border_key():
-    return plt.Line2D([], [], color=IMAGE_BORDER_COLOR, linewidth=IMAGE_BORDER_WIDTH, label="QNP image border")
-
-
-def textured_section(plot, rgb, tissue, px, apply_map, y):
-    h, w = tissue.shape
-    rgba = np.dstack((rgb, tissue.astype(np.uint8) * 255))
-    # The 2-D texture is attached to a sampled native inverse. Triangle interpolation
-    # is exact for a similarity and approximates a nonlinear inverse between samples.
-    cc, rr = image_grid(tissue.shape)
-    xy = np.column_stack((cc.ravel() * px[1], rr.ravel() * px[0]))
-    xyz = world(apply_map(xy), y)
-    q = np.arange(cc.size).reshape(cc.shape)
-    corners = np.stack((q[:-1, :-1], q[:-1, 1:], q[1:, 1:], q[1:, :-1]), axis=-1).reshape(-1, 4)
-    mesh = pv.PolyData(xyz, np.column_stack((np.full(len(corners), 4), corners)))
-    mesh.active_texture_coordinates = np.column_stack(((cc.ravel() + .5) / w, 1 - (rr.ravel() + .5) / h))
-    texture = pv.numpy_to_texture(rgba)
-    texture.interpolate = True
-    plot.add_mesh(mesh, texture=texture, lighting=False)
-    draw_image_border(plot, xyz[image_perimeter_index(cc.shape)])
-    return xyz
 
 
 def ring_lines(plot, rings):
@@ -141,14 +75,6 @@ def transform_rings(rings, apply_map, depth):
                             np.split(mapped, np.cumsum([len(a) for a in crop])[:-1]), strict=True):
         ring["xyz_mni"] = points
     return rings, discrepancy
-
-
-def scale_note(ax, img, mm, span):
-    h, w = img.shape[:2]
-    x, y = .88 * w, .92 * h
-    length = mm * h / span
-    ax.plot([x - length, x], [y, y], color="#202b36", linewidth=2)
-    ax.text(x - length / 2, y - 8, f"{mm:g} mm", ha="center", va="bottom", fontsize=9)
 
 
 def principal(atlas, brain, regions, stain, directory, label, output, scan=None):
@@ -335,77 +261,4 @@ def medial_temporal_surfaces(atlas):
 
 
 def brain_envelope(job):
-    full = nib.load(job.atlas_cfg["brodmann"])
-    grid = np.asanyarray(full.dataobj)[::4, ::4, ::4] > 0
-    envelope = ndi.binary_fill_holes(ndi.binary_closing(grid, iterations=2))
-    display_affine = full.affine.copy()
-    display_affine[:3, :3] *= 4
-    return surface(envelope, display_affine).smooth(n_iter=25, relaxation_factor=.18).decimate(.35)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=OUTPUT / "3d")
-    parser.add_argument("--preview", action="store_true", help="Render only the H20.33.034-L GFAP review and its Stage 3 comparison.")
-    args = parser.parse_args()
-    output = args.output_dir
-    manifest = read(ROOT.parent / "section_manifest.json")
-    crops = {crop["id"]: crop for slide in manifest for crop in slide["crops"]}
-    brain = None
-    rendered = {}
-    for (donor, side), (stain, y, informative) in ANCHORS.items():
-        if args.preview and (donor, side) != ("H20.33.034", "L"):
-            continue
-        job = MappingJob(donor, side, reuse_restricted=True)
-        atlas = ReviewAtlas(job)
-        if brain is None:
-            brain = brain_envelope(job)
-        regions = medial_temporal_surfaces(atlas)
-        initial = job.output / stain / f"supervised_full_y{y:+06.1f}"
-        fits = [(stain, initial, "Stage 2 similarity")]
-        if job.name == "H20.33.034_L":
-            fits.append((stain, job.output / stain / "nonlinear_y-036.5", "Stage 2 nonlinear reference"))
-        if job.name == "H20.33.043_R":
-            fits.append(("I6", job.output / "I6" / "supervised_full_y-012.5", "Stage 2 unresolved similarity"))
-        stage3 = ROOT / job.name
-        scan_reference = None
-        if (stage3 / "consolidation.json").exists():
-            decision = read(stage3 / "consolidation.json")
-            if "scan_pose" in decision:
-                scan_reference = decision
-            elif decision.get("reference"):
-                fits.append((decision["reference"], stage3 / decision["reference"] / decision["directory"],
-                             "Stage 3 common reference"))
-        for folder in sorted((stage3 / stain).glob("matched_rigid*/fit.json")):
-            if any(folder.parent == path for _, path, _ in fits):
-                continue
-            fits.append((stain, folder.parent, "Stage 3 matched rigid"))
-        for independent_stain in informative:
-            if independent_stain == stain:
-                continue
-            options = sorted((stage3 / independent_stain).glob("matched_rigid*/fit.json"))
-            if options:
-                native = min(options, key=lambda p: read(p)["scores"]["primary_end"])
-                fits.append((independent_stain, native.parent, "Stage 3 independent rigid"))
-        if args.preview:
-            fits = [fit for fit in fits if fit[2] == "Stage 2 nonlinear reference"]
-        rendered[job.name] = [principal(atlas, brain, regions, s, path, label, output) for s, path, label in fits]
-        if scan_reference:
-            rendered[job.name].append(principal(atlas, brain, regions, scan_reference["reference"],
-                                                stage3 / "reference_based", "Stage 3 scan reference",
-                                                output, scan=scan_reference))
-        if not args.preview:
-            multistain(job, brain, regions, job.output, "stage2", output, crops)
-        if (stage3 / "consolidation.json").exists():
-            multistain(job, brain, regions, stage3, "stage3", output, crops)
-    write_json(output / "scene_provenance.json", rendered)
-    write_json(output / "cvd_palette_review.json", palette_review())
-    write_json(output / "anatomical_color_key.json", {
-        "Brodmann": {c: {"label": ATLAS_REVIEW_LABELS[c], "color": ATLAS_COLORS[c]} for c in ATLAS_REVIEW_LABELS},
-        "HALO": {n: {"color": color, "line": HALO_STYLES[n]} for n, color in HALO_COLORS.items()},
-        "appearance": "Section-local OD classes use the separate QNP appearance palette.",
-    })
-
-
-if __name__ == "__main__":
-    main()
+    return atlas_brain_envelope(job.atlas_cfg["brodmann"])

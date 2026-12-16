@@ -134,7 +134,7 @@ from preprocess.xmodmap_compat import (
     write_particle_vtk_xyz,
     write_vtk_xyz,
 )
-from scripts.view_xiv_trajectory import load_trajectory, render_registration, write_trajectory
+from visualization.xiv_trajectory import load_trajectory, render_registration, write_trajectory
 from scripts.framework_script_HighFieldToLowFieldIndividual import (
     _registration_record,
     _save_original,
@@ -184,7 +184,7 @@ def project_source_features(archive, projection: str) -> tuple[np.ndarray, list[
 
     if "nu_Anat" not in archive.files:
         raise KeyError("source_feature_projection needs a source archive with nu_Anat; re-run "
-                       "map_qnp_sections.py --stage export")
+                       "the stacking hand-off (map_qnp_region.py --stage fit)")
     nu_anat = np.asarray(archive["nu_Anat"])
     names, M = projection_matrix(projection, [str(v) for v in archive["anatomical_feature_names"]])
     nu = project(nu_anat, M)
@@ -546,7 +546,7 @@ def _plane_axis_labels(plane: dict | None) -> tuple[str, str]:
 
 
 def save_trajectory(api, built: dict, stages: list[dict], pi: torch.Tensor, path: Path, inputs: dict) -> None:
-    """Save the forward flow in mm for ``view_xiv_trajectory.py`` (xmodmap.plot viewers).
+    """Save the forward flow in mm for ``visualization.xiv_trajectory`` (xmodmap.plot viewers).
 
     Frames run through every stage in order (stage boundaries repeat one state). Positions
     are in the initialized target frame, like ``atlas_deformationSummary``.
@@ -1048,7 +1048,7 @@ def registration_qc_payload(api, built: dict, inputs: dict, fit_dir: Path, devic
 
     from section_mapping.atlas import projection_matrix
     from scipy.spatial import cKDTree
-    from scripts.view_xiv_trajectory import load_trajectory
+    from visualization.xiv_trajectory import load_trajectory
 
     trajectory = load_trajectory(fit_dir / "trajectory.pt")
     to_np = lambda x: x.detach().cpu().numpy() if torch.is_tensor(x) else np.asarray(x)
@@ -1277,7 +1277,7 @@ def write_registration_qc(api, built: dict, inputs: dict, fit_dir: Path, device,
 
     import warnings
 
-    from scripts.view_xiv_trajectory import registration_qc_figure
+    from visualization.xiv_trajectory import registration_qc_figure
 
     try:
         payload = registration_qc_payload(api, built, inputs, fit_dir, device, dtype, title=title)

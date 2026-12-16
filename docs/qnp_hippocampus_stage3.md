@@ -1,5 +1,7 @@
 # Hippocampal QNP Stage 3
 
+> **Historical record.** The script names below are those at tag `qnp_anatomy_preconsolidation_20261216`, where they can be recovered and rerun. Current work uses `src/scripts/map_qnp_region.py` ([regional workflow](qnp_regional_workflow.md)), `python -m section_mapping.transform_graph` and `python -m visualization.cli anatomy`. The retained stage functions live in `src/qnp_mapping/` (see its module docstring for the old → new names).
+
 The [Stage 4 coordinate audit](qnp_hippocampus_stage4.md) documents the original native-panel contour reflection, corrected figures, and why the saved numerical mappings remain usable.
 
 Stage 3 compares anatomically matched QNP and Brodmann measures, tests whether one scale and orientation branch per block change the coronal localization, and standardizes physical-frame visual QC. The [Stage 2 record](qnp_hippocampus_stage2.md) retains the full-target fits, rejected deformations, and historical multistain maps. Stage 3 uses separate derivative and figure directories.
@@ -53,7 +55,7 @@ Across the matched native trials, the archived inverse consistency checks remain
 
 ## Standard 3D and 2D QC
 
-The 3D renderer follows the [MTG composition source](../src/scripts/render_mtg_multimodal_3d.py) for PyVista rendering and its physical parallel-camera fit. The envelope uses the complete AHRAv2 Brodmann volume and is closed and smoothed for display. The highlighted hippocampal and medial temporal surfaces retain native MNI coordinates. Each RGB texture is attached to a tissue-masked grid carried through the saved inverse or calibrated scan matrix. For a nonlinear endpoint the rendered surface interpolates between the mapped grid samples. Native RGB and HALO are shown beside the template and local 3D views. The stain depth, stage, scale, axes and physical bars are explicit.
+The 3D renderer follows the [MTG composition source](../src/visualization/figures_multimodal.py) (formerly `render_mtg_multimodal_3d.py`) for PyVista rendering and its physical parallel-camera fit. The envelope uses the complete AHRAv2 Brodmann volume and is closed and smoothed for display. The highlighted hippocampal and medial temporal surfaces retain native MNI coordinates. Each RGB texture is attached to a tissue-masked grid carried through the saved inverse or calibrated scan matrix. For a nonlinear endpoint the rendered surface interpolates between the mapped grid samples. Native RGB and HALO are shown beside the template and local 3D views. The stain depth, stage, scale, axes and physical bars are explicit.
 
 The fixed Stage 3 palette distinguishes head, body, tail and relevant EC/area subdivisions, with subdued surrounding context. HALO uses its own labels and boundary styles. OD has a separate within-slide legend. The [protan/deutan swatches](../results/qc/qnp/hippocampus/stage3/palette_cvd_check.png) and numerical checks preserve the same key at all stages. Closely spaced EC colors require their label codes or boundaries. The archived Stage 2 figures retain their original palette.
 

@@ -1,6 +1,6 @@
 import numpy as np
 
-from map_qnp_hippocampus import MappingJob
+from qnp_mapping.hippocampus_job import MappingJob
 
 
 def test_restricted_plane_preserves_distinct_native_label_mass_and_mni_coordinates():

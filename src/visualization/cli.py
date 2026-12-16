@@ -11,6 +11,19 @@ ng-serve   serve all scenes (CORS + Range) and print one viewer URL per scene; b
 figures    static figure families A/B/C        (--modality, --family)
 validate   numerical checks against existing trusted outputs
 xiv-outputs export reference-compatible VTK/PT bundles from saved fits
+anatomy    multiscale anatomical QC of saved QNP mappings (--figure, see below)
+xiv-trajectory  view an xIV fit's saved forward flow (own options: xiv-trajectory --help)
+multimodal MTG QNP + MERFISH 3-D figures / Neuroglancer scene (own options: multimodal --help)
+
+``anatomy --figure``
+--------------------
+placements     glass-brain overviews + virtual-section sheets of the saved atlas placements (OUTPUT required)
+montage        multiscale montages composed from those sheets (default <bundle>/multiscale_montage)
+linked         linked complete-ROI montages (default <bundle>/multiscale_montage/linked/refined/complete_roi);
+               --specimen restricts to specimen slugs and needs a separate --output
+native         donor-native FLAIR overview + per-region sheets (writes into --native-dir/<donor>/<region>)
+native-roi     linked complete-ROI review of a donor's right A12 mapping (writes <run>/complete_roi)
+compare-paths  direct atlas vs MRI path of the same right A12 section, FLAIR sampled along both surfaces
 """
 
 from __future__ import annotations
@@ -55,7 +68,7 @@ def cmd_ng_build(args) -> None:
 
     out = {}
     if args.modality in ("qnp", "all"):
-        out.update(ng_scenes.build_qnp(config(), QNP_JOB, level=args.level, overwrite=args.overwrite))
+        out.update(ng_scenes.build_qnp(config(), args.job, level=args.level, overwrite=args.overwrite))
     if args.modality in ("omics", "all"):
         polygons, transform, _ = merfish_polygons()
         xiv = S.load_merfish_xiv(S.PROJECT / MERFISH["xiv_fit"])
@@ -106,15 +119,25 @@ def cmd_figures(args) -> None:
     if args.modality in ("qnp", "all"):
         from . import figures_qnp
 
+        if args.compressed:
+            # Figure A per section with the image-varifold compressions (no binned panels),
+            # beside the reference donor's optimised variant.
+            job = S.qnp_job(config(), args.job)
+            for stain in job["stains"]:
+                rep = figures_qnp.compressed_representation(config(), args.job, stain)
+                paths = figures_qnp.figure_a(config(), args.job, OUT / "qnp" / "iv_structural", representation=rep,
+                                             stain=stain)
+                print("qnp A compressed", stain, [str(p.relative_to(S.PROJECT)) for p in paths])
+            return
         for family in families:
-            paths = getattr(figures_qnp, f"figure_{family.lower()}")(config(), QNP_JOB, OUT / "qnp")
+            paths = getattr(figures_qnp, f"figure_{family.lower()}")(config(), args.job, OUT / "qnp")
             print("qnp", family, [str(p.relative_to(S.PROJECT)) for p in paths])
 
 
 def cmd_validate(args) -> None:
     from . import validate
 
-    report = validate.run(config(), merfish_cells, QNP_JOB, MERFISH, OUT)
+    report = validate.run(config(), merfish_cells, args.job, MERFISH, OUT)
     print(json.dumps(report["summary"], indent=2))
     sys.exit(0 if report["summary"]["all_passed"] else 1)
 
@@ -212,7 +235,75 @@ def cmd_xiv_outputs(args) -> None:
     print(export_xiv_prototypes(config(), OUT, args.modality))
 
 
+def cmd_anatomy(args) -> None:
+    from section_mapping.ants_registration import MissingOptionalDependency
+
+    try:
+        _anatomy(args)
+    except MissingOptionalDependency as error:
+        raise SystemExit(str(error)) from None
+
+
+def _anatomy(args) -> None:
+    from . import figures_anatomy as FA
+    from . import figures_native as FN
+    from . import qnp_cases as qc
+
+    bundle = args.input
+    manifest_path = args.manifest or bundle / "anatomical" / "selected_paths.json"
+    donors = args.donor or list(qc.DONORS)
+    if args.figure == "placements":
+        if args.output is None:
+            raise SystemExit("anatomy --figure placements needs --output")
+        FA.render_placements(args.output, bundle, args.spacing_um)
+    elif args.figure == "montage":
+        FA.render_montage(args.output or bundle / "multiscale_montage", qc.read(manifest_path))
+    elif args.figure == "linked":
+        default = bundle / "multiscale_montage" / "linked" / "refined" / "complete_roi"
+        if args.specimen and (args.output is None or args.output.resolve() == default.resolve()):
+            raise SystemExit("give specimen previews a separate --output directory")
+        FA.render_linked(args.output or default, qc.read(manifest_path), args.specimen)
+    elif args.figure == "native":
+        FN.render_native(args.native_dir, donors, manifest_path)
+    elif args.figure == "native-roi":
+        runs = {donors[0]: args.run_dir} if args.run_dir else None
+        if runs and len(donors) != 1:
+            raise SystemExit("--run-dir needs exactly one --donor")
+        FN.render_native_roi(args.native_dir, donors, manifest_path, runs)
+    elif args.figure == "compare-paths":
+        if len(donors) != 1:
+            raise SystemExit("compare-paths needs exactly one --donor")
+        FN.compare_paths(args.native_dir, donors[0], bundle, manifest_path, args.run_dir)
+
+
+def anatomy_parser(sub) -> None:
+    from .qnp_cases import DEFAULT_INPUT, DONORS, NATIVE_ROOT
+
+    p = sub.add_parser("anatomy", help="multiscale anatomical QC of saved QNP mappings")
+    p.set_defaults(func=cmd_anatomy)
+    p.add_argument("--figure", required=True,
+                   choices=("placements", "montage", "linked", "native", "native-roi", "compare-paths"))
+    p.add_argument("--output", type=Path, help="output directory (atlas figures)")
+    p.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="saved checkpoint placement bundle")
+    p.add_argument("--manifest", type=Path, help="anatomical selected_paths.json (default <input>/anatomical/...)")
+    p.add_argument("--spacing-um", type=float, default=5., help="assumed center-to-center section spacing")
+    p.add_argument("--specimen", action="append", help="linked: restrict to specimen slugs (repeatable)")
+    p.add_argument("--native-dir", type=Path, default=NATIVE_ROOT, help="donor-native reference root")
+    p.add_argument("--donor", action="append", choices=DONORS)
+    p.add_argument("--run-dir", type=Path, help="native mapping run (default <native-dir>/<donor>/A12_R)")
+
+
+# Commands that keep their own argument parsers; the rest of the command line is passed through.
+PASSTHROUGH = {"xiv-trajectory": "visualization.xiv_trajectory", "multimodal": "visualization.figures_multimodal"}
+
+
 def main(argv=None) -> None:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in PASSTHROUGH:
+        import importlib
+
+        importlib.import_module(PASSTHROUGH[argv[0]]).main(argv[1:])
+        return
     parser = argparse.ArgumentParser(prog="visualization.cli", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -221,6 +312,7 @@ def main(argv=None) -> None:
         p = sub.add_parser(name)
         p.set_defaults(func=func)
         p.add_argument("--modality", choices=("omics", "qnp", "all"), default="all")
+        p.add_argument("--job", default=QNP_JOB, help=f"QNP job under qnp_section_inputs (default {QNP_JOB})")
         if name == "ng-build":
             p.add_argument("--level", type=int, default=1, help="Aperio level for QNP images (1 = ~2 um/px)")
             p.add_argument("--overwrite", action="store_true", help="rewrite existing OME-Zarr images")
@@ -233,6 +325,9 @@ def main(argv=None) -> None:
             p.add_argument("--viewer-port", type=int, default=0, help="fixed Neuroglancer viewer port (0 = any)")
         if name == "figures":
             p.add_argument("--family", nargs="*", choices=("A", "B", "C"))
+            p.add_argument("--compressed", action="store_true",
+                           help="QNP: Figure A per section with the stacking compressions (h 1.0 / 1.5 mm)")
+    anatomy_parser(sub)
     args = parser.parse_args(argv)
     args.func(args)
 

@@ -91,7 +91,7 @@ def file_sha256(path: Path) -> str:
 
 
 def alignment_edge_status(edge: dict) -> str:
-    """Status of a section-alignment edge in ``transforms.json`` (rule of ``qnp_atlas_planes.run_graph``)."""
+    """Status of a section-alignment edge in ``transforms.json`` (rule of the former ``qnp_atlas_planes.run_graph``)."""
 
     reliable = edge["structural"] or "halo_ribbon_dice_vs_reference" in edge["independent_checks"]
     return "accepted" if reliable and edge["score_fine"] < 0.25 else "unreliable (not used)"
@@ -287,7 +287,7 @@ def regional_run_graph(run: Path, depth_profiles: bool = False) -> dict:
                 chosen["to"] = placed
                 edges.append({"id": f"xiv:{record['reference']}", "from": placed, "to": plane, "kind": "xiv_plane_flow",
                               "provenance": "computed", "acceptance": "accepted", "accepted_by": chosen["accepted_by"],
-                              "artifact": {"path": record["fit_directory"]}, "runtime": "qnp_regional_mtg_export.native_inverse",
+                              "artifact": {"path": record["fit_directory"]}, "runtime": "qnp_mapping.regional_cortex.native_inverse",
                               "support": "section tissue support (density-censored)",
                               "optimization": {"template": plane, "target": placed}})
                 through.append(f"xiv:{record['reference']}")

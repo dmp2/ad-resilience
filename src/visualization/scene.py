@@ -35,6 +35,20 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 PROJECT = Path(__file__).resolve().parents[2]
+
+
+def project_relative(path: Path) -> Path:
+    """``path`` relative to the project, also when ``data``/``results`` are symlinks (e.g. in a worktree)."""
+    path = Path(path)
+    try:
+        return path.relative_to(PROJECT)
+    except ValueError:
+        for root in ("data", "results"):
+            try:
+                return Path(root) / path.relative_to((PROJECT / root).resolve())
+            except ValueError:
+                continue
+        raise
 STATUSES = ("measured", "transformed", "derived", "inferred")
 
 
@@ -469,7 +483,7 @@ def load_qnp_transforms(job: Mapping) -> dict[str, Affine2D]:
         slide = edge["slide"]
         out[stain] = Affine2D(np.asarray(edge["slide_mm_to_local_mm"], float), f"qnp_slide_mm:{slide}", "qnp_local_mm",
                               "2-D rigid (+reflection)", status.get(slide, "accepted"),
-                              f"{path.relative_to(PROJECT)} edges.{stain} (score {edge['score_fine']:.3f})")
+                              f"{project_relative(path)} edges.{stain} (score {edge['score_fine']:.3f})")
     return out
 
 
@@ -492,9 +506,9 @@ def load_halo_polygons(annotation_path: str | Path, mpp_um: float) -> Polygons:
 
 
 def load_qnp_map(job: Mapping, stain: str) -> dict[str, Raster]:
-    """The 32 um overlay maps of one slide (``prepare_qnp_section_particles``), slide frame."""
+    """The 32 um overlay maps of one slide (``qnp_mapping.particles``), slide frame."""
 
-    from prepare_qnp_section_particles import MAP_REDUCTION
+    from qnp_mapping.particles import MAP_REDUCTION
 
     slide = job["_slides"][stain]
     path = job["_particle_dir"] / f"{slide.stem}_maps_32um.npz"
@@ -508,7 +522,7 @@ def load_qnp_map(job: Mapping, stain: str) -> dict[str, Raster]:
                        ("mask", "tissue"), ("layers", "HALO layer index (0 = none)")):
         if key in maps:
             out[key] = Raster(f"{slide.stem} {key}", slide_frame(slide), maps[key], origin, (px, py),
-                              "derived" if key != "rgb" else "measured", f"{path.relative_to(PROJECT)}:{key}", units)
+                              "derived" if key != "rgb" else "measured", f"{project_relative(path)}:{key}", units)
     return out
 
 
@@ -520,7 +534,7 @@ def load_qnp_particles(path: str | Path, frame: str) -> Points:
         X, nu = archive["X"][:, :2].astype(np.float64), archive["nu_Sub"].astype(np.float64)
         meta = json.loads(str(archive["metadata_json"]))
     area = nu.sum(1)
-    return Points(path.stem, frame, X, "derived", str(path.relative_to(PROJECT)),
+    return Points(path.stem, frame, X, "derived", str(project_relative(path)),
                   scalars={"area_mm2": Scalar(area, "mm^2"),
                            "white_fraction": Scalar(nu[:, 1] / np.maximum(area, 1e-12), "fraction of area")},
                   meta={"bin_mm": float(meta.get("particles", {}).get("bin_mm_actual", np.nan)), "metadata": meta})
@@ -535,7 +549,7 @@ def load_ribbon_points(job: Mapping) -> Points:
         frame = str(archive["coordinate_space"])
     if frame != "qnp_slide_mm":
         raise ValueError(f"Unexpected ribbon frame {frame}")
-    return Points("NeuN HALO ribbon points", "qnp_local_mm", X, "derived", str(path.relative_to(PROJECT)),
+    return Points("NeuN HALO ribbon points", "qnp_local_mm", X, "derived", str(project_relative(path)),
                   categories={"layer": Categorical(layer.astype(int) - 1, QNP_LAYERS)},
                   scalars={"depth_from_pia_um": Scalar(depth.astype(float), "um",
                                                        "distance to the layer-1 outer edge (QC, not laminar depth)")})
@@ -575,7 +589,7 @@ def atlas_plane_classes(config: Mapping, job: Mapping, plane: Mapping, spacing_m
     import nibabel as nib
     from scipy import ndimage as ndi
 
-    from qnp_atlas_planes import atlas_setup
+    from qnp_mapping.atlas_planes import atlas_setup
     from section_mapping.atlas import FINE_ORDER_TAIL, reslice_labels
 
     scan = job["atlas_scan"]
@@ -634,7 +648,7 @@ def build_mtg_multimodal_3d(config: Mapping, rotations: Mapping[str, float] | No
     Display z means the coronal plane normal (MNI -Y), not MNI superior Z.
     Optional donor sections inherit the reviewed section's affine without fitting.
     """
-    from qnp_atlas_planes import atlas_setup
+    from qnp_mapping.atlas_planes import atlas_setup
     from skimage.measure import marching_cubes
 
     rotations = dict(rotations or {})

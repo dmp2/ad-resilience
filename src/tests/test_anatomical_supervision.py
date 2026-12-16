@@ -299,7 +299,7 @@ def test_registration_qc_figure_renders(tmp_path, anatomical, channels):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from preprocess.xmodmap_compat import load_xmodmap
-    from scripts.view_xiv_trajectory import registration_qc_figure
+    from visualization.xiv_trajectory import registration_qc_figure
 
     load_xmodmap({"_project_root": str(REPO), "software": {"xiv_lddmm_repository": "vendor/xIV-LDDMM-Particle"}})
     figure = registration_qc_figure(_qc_payload(anatomical, channels))

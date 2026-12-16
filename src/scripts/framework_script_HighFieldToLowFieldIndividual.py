@@ -67,7 +67,7 @@ import torch
 
 from preprocess.particle_utils import load_particle_archive
 from config_setup.project_config import load_config, resolve_path, write_resolved_config
-from scripts.view_xiv_trajectory import has_pyvista, load_trajectory, render_registration, write_trajectory
+from visualization.xiv_trajectory import has_pyvista, load_trajectory, render_registration, write_trajectory
 from preprocess.xmodmap_compat import (
     load_xmodmap,
     resume_model,
@@ -601,7 +601,7 @@ def run_registration(
     )
 
     # Upstream's source | target | deformed view (pyvista when installed); the flow is
-    # kept in trajectory.pt for scripts/view_xiv_trajectory.py.
+    # kept in trajectory.pt for ``python -m visualization.cli xiv-trajectory``.
     to_mm = lambda q: resizeData(q.detach(), scale, minimum)
     write_trajectory(
         output_dir / "trajectory.pt",

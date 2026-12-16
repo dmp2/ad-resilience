@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
-"""Restricted Brodmann hippocampus mapping with the MTG scan and native xIV driver."""
+"""Hippocampal mapping job: crops, restricted Brodmann atlas, coronal planes and search settings
+(``MappingJob``; formerly ``map_qnp_hippocampus.py``).
+"""
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 
@@ -13,10 +13,9 @@ from scipy import ndimage as ndi
 import yaml
 
 from config_setup.project_config import load_config
-from prepare_qnp_hippocampus import DERIVATIVES, QC_ROOT, write_json
-from qnp_hippocampus_stage1_qc import loaded
-from reconcile_qnp_hippocampus import OUTPUT as STAGE1, joint
-from section_mapping.stacking import distinct_minima, make_scorer, noise_delta, search_depths, window
+from qnp_mapping.hippocampus_preparation import DERIVATIVES, QC_ROOT, write_json
+from qnp_mapping.hippocampus_sections import loaded
+from qnp_mapping.hippocampus_measures import OUTPUT as STAGE1, joint
 
 ROOT = DERIVATIVES / "stage2"
 QC = QC_ROOT / "stage2"
@@ -158,71 +157,3 @@ class MappingJob:
         return formation
 
 
-def scan(job):
-    summaries = {}
-    valid_y = [float(y) for y in job.ys if np.isin(job.restricted[:, job.plane_index(y), :], job.hip).any()]
-    stride = int(job.settings["coarse_step_mm"] / job.spacing)
-    coarse = sorted(set(valid_y[::stride] + valid_y[-1:]))
-    planes = {y: job.plane(y, compressed=True) for y in coarse}
-    for stain in STAINS:
-        path = job.output / stain / "scan.json"
-        if path.exists():
-            summaries[stain] = json.loads(path.read_text())
-            continue
-        px, mu, feature = job.target_scan(stain, 1.)
-        coarse_scores = search_depths(make_scorer(px, mu, (2., 1., .5)),
-                                      [job.source_scan(planes[y], stain) for y in coarse], job.search)
-        seeds = distinct_minima(coarse, [r[0][0] for r in coarse_scores], int(job.settings["depth_basins"]),
-                                float(job.settings["distinct_depth_mm"]))
-        fine = sorted({y for y in valid_y if any(abs(y - v) <= job.settings["fine_half_window_mm"] for v in seeds)})
-        px, mu, _ = job.target_scan(stain, .5)
-        measures = [job.source_scan(job.plane(y), stain) for y in fine]
-        fine_scores = search_depths(make_scorer(px, mu, (2., 1., .5)), measures, job.search)
-
-        def rows(depths, scores):
-            return [{"y_mm": y, "score": float(r[0][0]), "pose": r[0][1].as_dict(),
-                     "alternate_poses": [{"score": float(v), "pose": t.as_dict()} for v, t in r[1:]]}
-                    for y, r in zip(depths, scores)]
-
-        result = {"feature": feature, "domain_y_mm": [valid_y[0], valid_y[-1]],
-                  "coarse": rows(coarse, coarse_scores), "fine": rows(fine, fine_scores)}
-        write_json(path, result)
-        summaries[stain] = result
-        print(f"{job.name} {stain} scan: {len(coarse)} coarse / {len(fine)} fine; "
-              f"best y={min(result['fine'], key=lambda r:r['score'])['y_mm']}", flush=True)
-    # Use the shared coarse y grid for the MTG replicate-noise rule, keeping the
-    # independently acquired LFB outline score out of HALO-based calibration.
-    delta = noise_delta({s: {r["y_mm"]: r["score"] for r in v["coarse"]} for s, v in summaries.items() if s != "LFB"})
-    if delta["delta"] is not None:
-        windows = {s: window({r["y_mm"]: r["score"] for r in v["fine"]}, delta["delta"], job.spacing)
-                   for s, v in summaries.items() if s != "LFB"}
-        write_json(job.output / "windows.json", {"coarse_stain_repeatability": delta, "fine_halo_windows": windows,
-                   "scope": "relative within-job search tolerance; HALO may share upstream correspondence"})
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=("scan", "similarity", "supervised", "nonlinear", "qc", "consolidate"), required=True)
-    parser.add_argument("--donor", choices=("H20.33.034", "H20.33.043"), required=True)
-    parser.add_argument("--side", choices=("L", "R"), required=True)
-    parser.add_argument("--stain", action="append", choices=STAINS)
-    parser.add_argument("--review", type=Path, help="Reviewed nonlinear candidates or reference mapping decision JSON")
-    args = parser.parse_args()
-    job = MappingJob(args.donor, args.side)
-    if args.stage == "scan":
-        scan(job)
-    elif args.stage in ("similarity", "supervised", "nonlinear"):
-        from qnp_hippocampus_xiv_stage2 import run
-
-        run(job, args.stain or STAINS, args.stage, args.review)
-    else:
-        from qnp_hippocampus_stage2_qc import render, consolidate
-
-        if args.stage == "qc":
-            render(job)
-        else:
-            consolidate(job, args.review)
-
-
-if __name__ == "__main__":
-    main()
